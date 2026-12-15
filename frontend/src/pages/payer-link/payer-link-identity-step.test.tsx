@@ -1,5 +1,3 @@
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -24,9 +22,7 @@ function render(documentData: boolean, lang: "ru" | "de" | "uk" = "ru") {
     documentData,
   };
   return renderToStaticMarkup(
-    <LocalizationProvider dateAdapter={AdapterDayjs}>
-      <IdentityStep context={context} uploads={uploads} />
-    </LocalizationProvider>,
+    <IdentityStep context={context} uploads={uploads} />,
   );
 }
 

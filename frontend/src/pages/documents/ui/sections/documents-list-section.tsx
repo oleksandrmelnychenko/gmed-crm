@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import {
   RotateCcw,
   Search,
@@ -6,7 +6,7 @@ import {
   UserRoundCheck,
 } from "lucide-react";
 
-import { DocumentsGrid } from "@/components/documents-grid";
+import { DocumentsGrid, type DocumentsGridItem } from "@/components/documents-grid";
 import { EmptyCell, TabLoader } from "@/components/ui-shell";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -135,6 +135,93 @@ export function DocumentsListSection({
 }: DocumentsListSectionProps) {
   const [mobileDocumentFiltersOpen, setMobileDocumentFiltersOpen] = useState(false);
   const [consentChangePatientId, setConsentChangePatientId] = useState<string | null>(null);
+
+  const canChangeConsents = canChangePatientConsents(userRole);
+
+  const renderRowActions = useCallback(
+    (item: DocumentsGridItem) => (
+      <div className="flex items-center justify-end gap-1">
+        <DocumentPortalVisibilityBadge
+          document={item}
+          lang={lang}
+          compact
+        />
+        {canChangeConsents &&
+        isPatientConsentFormRow(item, item.patient_id) &&
+        item.patient_id ? (
+          <PatientConsentChangeRowButton
+            title={localizeDocumentCode(item.auto_name, l)}
+            onOpen={() => setConsentChangePatientId(item.patient_id ?? null)}
+          />
+        ) : null}
+      </div>
+    ),
+    [canChangeConsents, l, lang],
+  );
+
+  const handleTranslateDocument = useCallback(
+    (id: string, title: string, language: string | null) =>
+      onTranslateDocument({ id, title, language }),
+    [onTranslateDocument],
+  );
+
+  const translateLabel = useMemo(() => documentTranslationActionLabel(lang), [lang]);
+
+  const {
+    visibilityHeader,
+    current: currentVersionLabel,
+    pidFallback,
+    needsCategorization,
+  } = text;
+
+  const gridLabels = useMemo(
+    () => ({
+      selectBulkShare: t.documents_select_bulk_share,
+      preview: t.documents_preview,
+      filename: t.documents_filename,
+      patient: t.orders_patient,
+      category: t.documents_category,
+      status: t.users_status,
+      visibility: visibilityHeader,
+      uploadedBy: t.documents_uploaded_by,
+      unclassified: t.documents_unclassified,
+      current: currentVersionLabel,
+      pidFallback,
+      notSet: t.common_not_set,
+      unknownUploader: t.documents_unknown_uploader,
+      needsCategorization,
+      lead: l("documents_grid_lead"),
+    }),
+    [
+      currentVersionLabel,
+      l,
+      needsCategorization,
+      pidFallback,
+      t,
+      visibilityHeader,
+    ],
+  );
+
+  const localizeCode = useCallback(
+    (value: string) => localizeDocumentCode(value, l),
+    [l],
+  );
+
+  const formatStatus = useCallback(
+    (value: string) => formatDocumentStatusLabel(value, t),
+    [t],
+  );
+
+  const formatVisibility = useCallback(
+    (value: string, portalReleased?: boolean, status?: string | null) =>
+      formatVisibilityLabel(value, t, portalReleased, status),
+    [t],
+  );
+
+  const formatSensitivity = useCallback(
+    (value: string) => formatSensitivityLabel(value, lang),
+    [lang],
+  );
 
   return (
     <DocumentSection className={documentSectionClassName}>
@@ -538,55 +625,21 @@ export function DocumentsListSection({
         <EmptyCell>{t.documents_no_documents_match}</EmptyCell>
       ) : (
         <DocumentsGrid
-          rowActions={(item) => (
-            <div className="flex items-center justify-end gap-1">
-              <DocumentPortalVisibilityBadge
-                document={item}
-                lang={lang}
-                compact
-              />
-              {canChangePatientConsents(userRole) &&
-              isPatientConsentFormRow(item, item.patient_id) &&
-              item.patient_id ? (
-                <PatientConsentChangeRowButton
-                  title={localizeDocumentCode(item.auto_name, l)}
-                  onOpen={() => setConsentChangePatientId(item.patient_id ?? null)}
-                />
-              ) : null}
-            </div>
-          )}
-          rowActionsWidth={canChangePatientConsents(userRole) ? 76 : 40}
+          rowActions={renderRowActions}
+          rowActionsWidth={canChangeConsents ? 76 : 40}
           onSigned={onSigned}
           onTranslateDocument={
-            canUpdateTranslation
-              ? (id, title, language) => onTranslateDocument({ id, title, language })
-              : undefined
+            canUpdateTranslation ? handleTranslateDocument : undefined
           }
-          translateLabel={documentTranslationActionLabel(lang)}
+          translateLabel={translateLabel}
           documents={documents}
           paginated
           showSelection={canManage}
           paginationResetKey={documentsPath}
           selectedDocumentIds={selectedDocumentIds}
           selectedId={selectedId}
-          labels={{
-            selectBulkShare: t.documents_select_bulk_share,
-            preview: t.documents_preview,
-            filename: t.documents_filename,
-            patient: t.orders_patient,
-            category: t.documents_category,
-            status: t.users_status,
-            visibility: text.visibilityHeader,
-            uploadedBy: t.documents_uploaded_by,
-            unclassified: t.documents_unclassified,
-            current: text.current,
-            pidFallback: text.pidFallback,
-            notSet: t.common_not_set,
-            unknownUploader: t.documents_unknown_uploader,
-            needsCategorization: text.needsCategorization,
-            lead: l("documents_grid_lead"),
-          }}
-          localizeCode={(value) => localizeDocumentCode(value, l)}
+          labels={gridLabels}
+          localizeCode={localizeCode}
           onSelectionChange={setSelectedDocumentIds}
           onToggleSelection={onToggleSelection}
           onOpenDocument={onOpenDocument}
@@ -594,15 +647,13 @@ export function DocumentsListSection({
           statusBadge={statusBadge}
           visibilityBadge={visibilityBadge}
           sensitivityBadge={sensitivityBadge}
-          formatStatusLabel={(value) => formatDocumentStatusLabel(value, t)}
-          formatVisibilityLabel={(value, portalReleased, status) =>
-            formatVisibilityLabel(value, t, portalReleased, status)
-          }
-          formatSensitivityLabel={(value) => formatSensitivityLabel(value, lang)}
+          formatStatusLabel={formatStatus}
+          formatVisibilityLabel={formatVisibility}
+          formatSensitivityLabel={formatSensitivity}
           formatDateTime={formatDateTime}
         />
       )}
-      {canChangePatientConsents(userRole) && consentChangePatientId ? (
+      {canChangeConsents && consentChangePatientId ? (
         <PatientConsentChangeHost
           patientId={consentChangePatientId}
           onClose={() => setConsentChangePatientId(null)}

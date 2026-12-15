@@ -1,4 +1,4 @@
-import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -67,6 +67,7 @@ const LIST_MOBILE_DETAIL_COLS_FULL = [
   "status",
   "created_at",
 ];
+const getOrderRowId = (row: OrderSummary) => row.id;
 
 export type OrdersListSectionProps = {
   orders: OrderSummary[];
@@ -148,110 +149,144 @@ export function OrdersListSection({
   ].filter(Boolean).length;
   const providerFiltersShown = moreFiltersOpen || providerFiltersCount > 0;
 
-  const allOrderTableColumns: ColumnDef<OrderSummary>[] = [
-    {
-      id: "order_number",
-      label: l("orders_auftrag"),
-      accessor: (row) => row.order_number,
-      filterType: "text",
-      group: "identity",
-      sortable: true,
-      searchable: true,
-      required: true,
-      pinned: "left",
-      width: 160,
-      render: (row) => (
-        <span className="font-mono text-xs tracking-[0.12em] text-foreground">
-          {row.order_number}
-        </span>
-      ),
-    },
-    {
-      id: "patient",
-      label: t.orders_patient,
-      accessor: (row) => row.patient_name,
-      filterType: "text",
-      group: "identity",
-      sortable: true,
-      searchable: true,
-      required: true,
-      pinned: "left",
-      width: 220,
-      render: (row) => (
-        <span className="truncate font-mono text-xs text-foreground">
-          {row.patient_name}
-        </span>
-      ),
-    },
-    {
-      id: "total_estimated",
-      label: l("orders_geschaftsvolumen"),
-      accessor: (row) => numberFromUnknown(row.total_estimated) ?? 0,
-      filterType: "number",
-      group: "finance",
-      sortable: true,
-      width: 170,
-      render: (row) => (
-        <span className="block text-right font-mono text-xs tabular-nums text-foreground">
-          {formatMoney(row.total_estimated)}
-        </span>
-      ),
-    },
-    {
-      id: "phase",
-      label: t.orders_phase,
-      accessor: (row) => phaseLabel(row.phase),
-      filterType: "enum",
-      filterOptions: ORDER_PHASES.map((phase) => ({
-        value: phase,
-        label: phaseLabel(phase),
-      })),
-      group: "workflow",
-      sortable: true,
-      width: 170,
-      render: (row) => (
-        <StatusBadge tone={orderPhaseTone(row.phase)}>
-          {phaseLabel(row.phase)}
-        </StatusBadge>
-      ),
-    },
-    {
-      id: "status",
-      label: t.users_status,
-      accessor: (row) => orderStatusLabel(row.status),
-      filterType: "enum",
-      filterOptions: ORDER_STATUSES.map((status) => ({
-        value: status,
-        label: orderStatusLabel(status),
-      })),
-      group: "workflow",
-      sortable: true,
-      width: 150,
-      render: (row) => (
-        <StatusBadge tone={orderStatusTone(row.status)}>
-          {orderStatusLabel(row.status)}
-        </StatusBadge>
-      ),
-    },
-    {
-      id: "created_at",
-      label: l("orders_erstellt"),
-      accessor: (row) => row.created_at,
-      filterType: "date",
-      group: "audit",
-      sortable: true,
-      width: 160,
-      render: (row) => (
-        <span className="text-xs text-foreground">
-          {formatDateOnlyLabel(row.created_at)}
-        </span>
-      ),
-    },
-  ];
+  const allOrderTableColumns = useMemo<ColumnDef<OrderSummary>[]>(
+    () => [
+      {
+        id: "order_number",
+        label: l("orders_auftrag"),
+        accessor: (row) => row.order_number,
+        filterType: "text",
+        group: "identity",
+        sortable: true,
+        searchable: true,
+        required: true,
+        pinned: "left",
+        width: 160,
+        render: (row) => (
+          <span className="font-mono text-xs tracking-[0.12em] text-foreground">
+            {row.order_number}
+          </span>
+        ),
+      },
+      {
+        id: "patient",
+        label: t.orders_patient,
+        accessor: (row) => row.patient_name,
+        filterType: "text",
+        group: "identity",
+        sortable: true,
+        searchable: true,
+        required: true,
+        pinned: "left",
+        width: 220,
+        render: (row) => (
+          <span className="truncate font-mono text-xs text-foreground">
+            {row.patient_name}
+          </span>
+        ),
+      },
+      {
+        id: "total_estimated",
+        label: l("orders_geschaftsvolumen"),
+        accessor: (row) => numberFromUnknown(row.total_estimated) ?? 0,
+        filterType: "number",
+        group: "finance",
+        sortable: true,
+        width: 170,
+        render: (row) => (
+          <span className="block text-right font-mono text-xs tabular-nums text-foreground">
+            {formatMoney(row.total_estimated)}
+          </span>
+        ),
+      },
+      {
+        id: "phase",
+        label: t.orders_phase,
+        accessor: (row) => phaseLabel(row.phase),
+        filterType: "enum",
+        filterOptions: ORDER_PHASES.map((phase) => ({
+          value: phase,
+          label: phaseLabel(phase),
+        })),
+        group: "workflow",
+        sortable: true,
+        width: 170,
+        render: (row) => (
+          <StatusBadge tone={orderPhaseTone(row.phase)}>
+            {phaseLabel(row.phase)}
+          </StatusBadge>
+        ),
+      },
+      {
+        id: "status",
+        label: t.users_status,
+        accessor: (row) => orderStatusLabel(row.status),
+        filterType: "enum",
+        filterOptions: ORDER_STATUSES.map((status) => ({
+          value: status,
+          label: orderStatusLabel(status),
+        })),
+        group: "workflow",
+        sortable: true,
+        width: 150,
+        render: (row) => (
+          <StatusBadge tone={orderStatusTone(row.status)}>
+            {orderStatusLabel(row.status)}
+          </StatusBadge>
+        ),
+      },
+      {
+        id: "created_at",
+        label: l("orders_erstellt"),
+        accessor: (row) => row.created_at,
+        filterType: "date",
+        group: "audit",
+        sortable: true,
+        width: 160,
+        render: (row) => (
+          <span className="text-xs text-foreground">
+            {formatDateOnlyLabel(row.created_at)}
+          </span>
+        ),
+      },
+    ],
+    [
+      formatDateOnlyLabel,
+      formatMoney,
+      l,
+      orderStatusLabel,
+      phaseLabel,
+      t.orders_patient,
+      t.orders_phase,
+      t.users_status,
+    ],
+  );
 
-  const orderTableColumns = readsOnlyOrderPart
-    ? allOrderTableColumns.filter((column) => column.group !== "finance")
-    : allOrderTableColumns;
+  const orderTableColumns = useMemo(
+    () =>
+      readsOnlyOrderPart
+        ? allOrderTableColumns.filter((column) => column.group !== "finance")
+        : allOrderTableColumns,
+    [allOrderTableColumns, readsOnlyOrderPart],
+  );
+
+  const pagination = useMemo(
+    () => ({
+      pageSize: ORDER_PAGE_SIZE,
+      resetKey: orderPaginationResetKey,
+    }),
+    [orderPaginationResetKey],
+  );
+
+  const handleOrderRowClick = useCallback(
+    (row: OrderSummary) => onOpenOrder(row.id),
+    [onOpenOrder],
+  );
+
+  const getOrderRowAccent = useCallback(
+    (row: OrderSummary) => orderListRowAccent(row, selectedOrderId),
+    [selectedOrderId],
+  );
 
   return (
     <>
@@ -375,12 +410,9 @@ export function OrdersListSection({
         ) : null}
         <DataTableSurface
           rows={orders}
-          pagination={{
-            pageSize: ORDER_PAGE_SIZE,
-            resetKey: orderPaginationResetKey,
-          }}
+          pagination={pagination}
           columns={orderTableColumns}
-          rowId={(row) => row.id}
+          rowId={getOrderRowId}
           defaultDensity="compact"
           defaultFrozenColumns={ORDER_DEFAULT_FROZEN_COLUMNS}
           dictionary={tx}
@@ -670,8 +702,8 @@ export function OrdersListSection({
             ) : undefined
           }
           activeRowId={selectedOrderId}
-          onRowClick={(row) => onOpenOrder(row.id)}
-          rowAccent={(row) => orderListRowAccent(row, selectedOrderId)}
+          onRowClick={handleOrderRowClick}
+          rowAccent={getOrderRowAccent}
           emptyState={
             <EmptyState
               title={

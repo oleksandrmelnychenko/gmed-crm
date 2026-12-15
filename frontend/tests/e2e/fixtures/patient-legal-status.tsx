@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import "dayjs/locale/de";
 import "dayjs/locale/ru";
 import "../../../src/index.css";
@@ -45,7 +43,6 @@ function PatientLegalStatusFixture() {
   if (!detail) return <p>…</p>;
   const tr = t as unknown as Record<string, string>;
   return (
-    <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale={lang}>
     <div className="mx-auto max-w-5xl p-4" data-testid="patient-legal-status-harness" data-reloads={reloads}>
       <PatientProfileTab
         profileControls={{
@@ -84,7 +81,6 @@ function PatientLegalStatusFixture() {
         tr={tr}
       />
     </div>
-    </LocalizationProvider>
   );
 }
 

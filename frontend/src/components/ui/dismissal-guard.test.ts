@@ -77,10 +77,10 @@ describe("dismissal guard", () => {
     expect(isInternalOverlayInteractionEvent(undefined)).toBe(false)
   })
 
-  it("treats MUI picker poppers as internal overlay interactions", () => {
+  it("treats picker popovers as internal overlay interactions", () => {
     class FakeElement {
       closest(selector: string) {
-        return selector.includes(".MuiPickerPopper-root") ? this : null
+        return selector.includes(".gmed-picker-paper") ? this : null
       }
     }
     vi.stubGlobal("Element", FakeElement)
@@ -90,13 +90,10 @@ describe("dismissal guard", () => {
     expect(isInternalOverlayInteractionEvent(event)).toBe(true)
   })
 
-  it("treats MUI mobile picker dialogs as internal overlay interactions", () => {
+  it("treats overlay interaction roots as internal overlay interactions", () => {
     class FakeElement {
       closest(selector: string) {
-        return selector.includes(".MuiDialog-root") ||
-          selector.includes(".MuiPickersModalDialog-root")
-          ? this
-          : null
+        return selector.includes("[data-overlay-interaction-root]") ? this : null
       }
     }
     vi.stubGlobal("Element", FakeElement)

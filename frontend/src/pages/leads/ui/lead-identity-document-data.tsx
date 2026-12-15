@@ -54,7 +54,7 @@ const identitySelectClass = cn(selectClass, "bg-card text-foreground disabled:op
 
 const WARNING_TEXT = "text-amber-700 dark:text-amber-300";
 
-const POPUP_SELECTOR = '[data-overlay-interaction-root], .MuiPopper-root, .MuiPickersPopper-root, .MuiDialog-root, [role="listbox"]';
+const POPUP_SELECTOR = '[data-overlay-interaction-root], .gmed-picker-paper, [role="listbox"]';
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 

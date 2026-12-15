@@ -1,8 +1,6 @@
 import React, { useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import "dayjs/locale/de";
 import "dayjs/locale/ru";
 import "../../../src/index.css";
@@ -31,7 +29,7 @@ function PatientProfileEditorFixture() {
   const detail = new URLSearchParams(location.search).has("minor")
     ? { ...patient, birth_date: "2016-07-06" }
     : patient;
-  return <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale={lang}>
+  return <>
     <button onClick={() => setOpen(true)}>Open profile editor</button>
     {saved ? <p role="status">Profile saved</p> : null}
     <MemoizedPatientProfileEditorSheet
@@ -39,7 +37,7 @@ function PatientProfileEditorFixture() {
       dictionary={t as unknown as Record<string, string>} lang={lang} statusLabel={status => status}
       onOpenChange={setOpen} onSaved={() => setSaved(true)} onError={() => {}}
     />
-  </LocalizationProvider>;
+  </>;
 }
 
 const fixtureWindow = window as Window & { patientProfileEditorRoot?: Root };

@@ -133,4 +133,33 @@ describe("transit line warning on the order page and in the invoice dialog (C-2)
     expect(rebilledOrderExpenses("order-1", workspaceExpenses, []).map((item) => item.id))
       .toEqual(["expense-1", "expense-2", "expense-3"]);
   });
+
+  it("accepts prebuilt ordersById Map and deduplicates repeated selected expenses for the same order", () => {
+    const ordersById = new Map(orders.map((order) => [order.id, order]));
+    const warnings = doubleBillingWarnings({
+      orders,
+      ordersById,
+      expenses: [
+        receipt({ id: "e-1", proposed_order_id: "order-1" }),
+        receipt({ id: "e-2", proposed_order_id: "order-1" }),
+        receipt({ id: "e-3", proposed_order_id: "order-2" }),
+      ],
+      selectedExpenseIds: ["e-1", "e-2", "e-3"],
+      orderId: "",
+      selectedQuoteLines: [],
+    });
+    expect(warnings.transitForSelectedExpenses).toHaveLength(1);
+    expect(warnings.transitForSelectedExpenses[0]?.order.id).toBe("order-1");
+
+    expect(proposedOrderForExpense(receipt(), ordersById)?.id).toBe("order-1");
+    expect(proposedOrderForExpense(receipt({ currency: "USD" }), ordersById)).toBeNull();
+    // Repeated array lookups reuse the cached (orderId, currency) map cleanly.
+    expect(proposedOrderForExpense(receipt(), orders)?.id).toBe("order-1");
+    expect(
+      proposedOrderForExpense(
+        receipt({ proposed_order_id: null, source_order_id: "order-2" }),
+        orders,
+      )?.id,
+    ).toBe("order-2");
+  });
 });

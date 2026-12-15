@@ -1,244 +1,317 @@
-use crate::access;
-use crate::audit;
-use crate::auth::middleware::AuthUser;
-use crate::money::{self, CommercialRounding};
-use crate::routes::invoices::{payer, service_reversal};
-use crate::services::contracting_party;
-use crate::state::AppState;
-use axum::{
-    Json, Router,
-    extract::{Extension, Path, Query, State},
-    http::StatusCode,
-    response::IntoResponse,
-    routing::{get, post},
+use axum::{Router, response::Response};
+use gmed_db::DbPool;
+use gmed_mod_appointments::appointments::{OrderAppointmentCancellation, PatientViewRuleSummary};
+use gmed_mod_invoices::invoices::service_reversal::{
+    ReverseServiceRequest, ServiceReversalPreview,
 };
-use gmed_domain::access::capabilities::Capability;
-use gmed_domain::role::Role;
-use serde::Deserialize;
-use sqlx::Row;
-use std::str::FromStr;
+use gmed_mod_orders::PatientRecheckReadinessSummary;
+use serde_json::Value;
+use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
-mod access_helpers;
-mod amendments_groups;
-mod amendments_groups_parties;
-pub(crate) mod basket;
-mod basket_create;
-mod basket_mutations;
-mod budget;
-pub(crate) mod client_terms;
-mod crud;
-mod crud_detail;
-mod economics;
-mod economics_calc;
-mod external_invoices;
-mod external_invoices_ops;
-mod incoming_invoices;
-mod leistungen;
-mod leistungen_lifecycle;
-mod lifecycle_flows;
-mod lifecycle_phase_updates;
-pub(crate) mod line_tax;
-mod line_terms;
-mod listing;
-mod models;
-mod pipeline;
-#[cfg(test)]
-mod tests;
-mod unassigned_invoices;
-mod visit_drafts;
-mod visit_invoices;
-mod workflow_gates;
-mod workflow_readiness;
-
-use access_helpers::*;
-use amendments_groups::*;
-use amendments_groups_parties::*;
-use crud::*;
-use crud_detail::*;
-use economics::*;
-use economics_calc::*;
-use external_invoices::*;
-use external_invoices_ops::*;
-use leistungen::*;
-use leistungen_lifecycle::*;
-use lifecycle_flows::*;
-use lifecycle_phase_updates::*;
-use listing::*;
-use models::*;
-use workflow_gates::*;
-use workflow_readiness::*;
+use crate::auth::middleware::AuthUser;
+use crate::routes::invoices::service_reversal;
+use crate::state::AppState;
 
 #[allow(unused_imports)]
-pub(crate) use access_helpers::{
-    OrderReadScope, can_access_order_preparation, order_closed_for_new_services,
-    order_paused_for_new_work, owns_lead_order, reads_full_orders, require_full_order_read,
-};
-#[allow(unused_imports)]
-pub(crate) use amendments_groups::sync_order_total_estimated;
-#[allow(unused_imports)]
-pub(crate) use crud::{carry_lead_needs_into_order_planning, ensure_created_order_state};
-#[allow(unused_imports)]
-pub(crate) use crud_detail::order_line_notes_for_reader;
-#[allow(unused_imports)]
-pub(crate) use external_invoices::{
-    EXTERNAL_INVOICE_ALLOCATIONS_BLOCK_CANCELLATION, EXTERNAL_INVOICE_SERVICE_REQUIRED,
-    external_invoice_active_allocation_count, external_invoice_guard_response,
-};
-pub use external_invoices::{
-    ExternalInvoiceDeadlineRunSummary, run_external_invoice_deadline_scheduler_once,
-    spawn_external_invoice_deadline_scheduler,
-};
-#[allow(unused_imports)]
-pub(crate) use leistungen::SIGNATURE_RESET_REASON;
-#[allow(unused_imports)]
-pub(crate) use lifecycle_flows::{
-    LEAD_ARCHIVED_CANCELLATION_REASON, LEAD_DELETED_CANCELLATION_REASON, WithdrawnLeadOrder,
-    publish_withdrawn_lead_orders, reopen_withdrawn_lead_orders_in_tx, withdraw_lead_orders_in_tx,
-};
-#[allow(unused_imports)]
-pub(super) use models::ensure_due_not_before_invoice_date;
-#[allow(unused_imports)]
-pub(crate) use models::gen_order_number;
-#[allow(unused_imports)]
-pub(crate) use workflow_gates::{ESTIMATE_OUTDATED_REASON, ensure_order_steps_open};
+pub use gmed_mod_orders::orders::*;
+
+#[derive(Clone, Copy)]
+struct ServerOrdersDeps;
+
+impl OrdersDeps for ServerOrdersDeps {
+    type ServiceReversal = service_reversal::ServiceReversal;
+
+    fn ensure_assigned_patient_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<(), Response>> + Send {
+        super::patients::ensure_assigned_patient_access(state, auth, patient_id)
+    }
+
+    fn ensure_patient_processing_allows(
+        &self,
+        state: &AppState,
+        patient_id: Uuid,
+        blocked: &str,
+    ) -> impl std::future::Future<Output = Result<(), Response>> + Send {
+        super::patients::ensure_patient_processing_allows(state, patient_id, blocked)
+    }
+
+    fn has_patient_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, Response>> + Send {
+        super::patients::has_patient_access(state, auth, patient_id)
+    }
+
+    fn has_patient_edit_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, Response>> + Send {
+        super::patients::has_patient_edit_access(state, auth, patient_id)
+    }
+
+    async fn load_patient_view_rule_scope(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+    ) -> Result<PatientViewRuleSummary, Response> {
+        let scope = super::patients::load_patient_view_rule_scope(state, auth).await?;
+        let denied_record_ids = scope
+            .record_rule_ids()
+            .filter(|id| scope.decision(*id) == Some(false))
+            .collect();
+        let allowed_record_ids = scope.allowed_record_ids().collect();
+        let all_decision = scope.all_decision();
+        Ok(PatientViewRuleSummary {
+            denied_record_ids,
+            allowed_record_ids,
+            all_decision,
+        })
+    }
+
+    fn patient_not_denied_sql(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_col: &str,
+    ) -> impl std::future::Future<Output = Result<String, Response>> + Send {
+        super::patients::patient_not_denied_sql(state, auth, patient_col)
+    }
+
+    async fn load_patient_recheck_readiness(
+        &self,
+        state: &AppState,
+        patient_id: Uuid,
+    ) -> Result<Option<PatientRecheckReadinessSummary>, Response> {
+        let Some(readiness) =
+            super::patients::load_patient_recheck_readiness(state, patient_id).await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(PatientRecheckReadinessSummary {
+            can_create_order: readiness.can_create_order,
+            blocking_reasons: readiness.blocking_reasons,
+            payload: readiness.payload,
+        }))
+    }
+
+    fn cancel_open_appointments_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        appointment_ids: &[Uuid],
+        cancelled_by: Uuid,
+    ) -> impl std::future::Future<Output = Result<Vec<Uuid>, Response>> + Send {
+        super::appointments::cancel_open_appointments_in_tx(tx, appointment_ids, cancelled_by)
+    }
+
+    fn cancel_open_order_appointments_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        order_id: Uuid,
+        cancelled_by: Uuid,
+    ) -> impl std::future::Future<Output = Result<OrderAppointmentCancellation, Response>> + Send
+    {
+        super::appointments::cancel_open_order_appointments_in_tx(tx, order_id, cancelled_by)
+    }
+
+    fn publish_cancelled_order_appointments(
+        &self,
+        state: &AppState,
+        actor_user_id: Uuid,
+        order_id: Uuid,
+        appointment_ids: &[Uuid],
+        reason: &'static str,
+    ) -> impl std::future::Future<Output = ()> + Send {
+        super::appointments::publish_cancelled_order_appointments(
+            state,
+            actor_user_id,
+            order_id,
+            appointment_ids,
+            reason,
+        )
+    }
+
+    fn preview_order_service_reversal(
+        &self,
+        conn: &mut PgConnection,
+        leistung_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<Option<ServiceReversalPreview>, sqlx::Error>> + Send
+    {
+        service_reversal::preview_order_service_reversal(conn, leistung_id)
+    }
+
+    fn reverse_order_service_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        request: &ReverseServiceRequest<'_>,
+    ) -> impl std::future::Future<Output = Result<Self::ServiceReversal, Response>> + Send {
+        service_reversal::reverse_order_service_in_tx(tx, request)
+    }
+
+    fn reversal_to_json(&self, reversal: &Self::ServiceReversal) -> Value {
+        reversal.to_json()
+    }
+
+    async fn discard_reversal_documents(&self, reversal: &mut Self::ServiceReversal) {
+        reversal.discard_documents().await;
+    }
+
+    async fn publish_reversal(
+        &self,
+        state: &AppState,
+        user_id: Uuid,
+        reversal: &Self::ServiceReversal,
+    ) {
+        reversal.publish(state, user_id).await;
+    }
+
+    fn contact_organisation_shown(
+        &self,
+        contact_name: Option<String>,
+        answer: Option<bool>,
+    ) -> Option<bool> {
+        super::invoices::payer::contact_organisation_shown(contact_name, answer)
+    }
+
+    fn sync_lead_order_payers(
+        &self,
+        db: &DbPool,
+        lead_id: Uuid,
+        actor: Uuid,
+    ) -> impl std::future::Future<Output = Result<(), sqlx::Error>> + Send {
+        super::lead_payer::sync_lead_order_payers(db, lead_id, actor)
+    }
+
+    fn preset_patient_order_payer(
+        &self,
+        db: &DbPool,
+        order_id: Uuid,
+        patient_id: Uuid,
+        actor: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, sqlx::Error>> + Send {
+        super::lead_payer::preset_patient_order_payer(db, order_id, patient_id, actor)
+    }
+
+    fn check_order_agency_signature(
+        &self,
+        db: &DbPool,
+        order_id: Uuid,
+        signed_patient: Option<bool>,
+    ) -> impl std::future::Future<Output = Result<(), Response>> + Send {
+        super::lead_payer::check_order_agency_signature(db, order_id, signed_patient)
+    }
+
+    fn contract_subject_details_missing(
+        &self,
+        conn: &mut PgConnection,
+        lead_id: Option<Uuid>,
+        patient_id: Option<Uuid>,
+        order_id: Option<Uuid>,
+    ) -> impl std::future::Future<Output = Result<Vec<String>, sqlx::Error>> + Send {
+        super::lead_representatives::contract_subject_details_missing(
+            conn, lead_id, patient_id, order_id,
+        )
+    }
+
+    fn contract_details_incomplete(&self, missing: &[String]) -> Response {
+        super::lead_representatives::contract_details_incomplete(missing)
+    }
+
+    fn resolve_self_patient_id(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+    ) -> impl std::future::Future<Output = Result<Uuid, Response>> + Send {
+        super::me::resolve_self_patient_id(state, auth)
+    }
+
+    fn can_discard_draft(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        order_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, Response>> + Send {
+        super::order_intakes::can_discard_draft(state, auth, order_id)
+    }
+
+    async fn order_sanctions_hold(
+        &self,
+        state: &AppState,
+        patient_id: Option<Uuid>,
+        lead_id: Option<Uuid>,
+    ) -> Option<&'static str> {
+        let scope = crate::sanctions::gate::Scope {
+            patient_ids: patient_id.into_iter().collect(),
+            lead_ids: lead_id.into_iter().collect(),
+            ..Default::default()
+        };
+        if scope.is_empty() {
+            return None;
+        }
+        match crate::sanctions::gate::evaluate(
+            state,
+            scope,
+            crate::sanctions::gate::GateAction::OrderContractWork,
+        )
+        .await
+        {
+            Ok(block) => block.map(|block| block.code),
+            Err(error) => {
+                tracing::error!(%error, "order sanctions hold");
+                None
+            }
+        }
+    }
+
+    fn order_cost_coverage_pending_sql(&self) -> &'static str {
+        crate::document_signatures::ORDER_COST_COVERAGE_PENDING_SQL
+    }
+}
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .merge(incoming_invoices::router())
-        .merge(unassigned_invoices::router())
-        .merge(budget::router())
-        .merge(pipeline::router())
-        .merge(visit_invoices::router())
-        .merge(visit_drafts::router())
-        .route("/me/followup-milestones", get(list_my_followup_milestones))
-        .route("/orders", get(list_orders).post(create_order))
-        .route("/orders/debt-management", get(list_debt_management_queue))
-        .route("/orders/{order_id}", get(get_order))
-        .route("/orders/{order_id}/economics", get(get_order_economics))
-        .route("/orders/{order_id}/status", post(update_status))
-        .route(
-            "/orders/{order_id}/cancellation-preview",
-            get(preview_order_cancellation),
-        )
-        .route(
-            "/orders/{order_id}/debt-management",
-            post(update_debt_management),
-        )
-        .route("/orders/{order_id}/phase", post(update_phase))
-        .route(
-            "/orders/{order_id}/execution-flow",
-            post(update_execution_flow),
-        )
-        .route(
-            "/orders/{order_id}/followup-flow",
-            post(update_followup_flow),
-        )
-        .route(
-            "/orders/{order_id}/planning-preparation",
-            post(update_planning_preparation),
-        )
-        .route(
-            "/orders/{order_id}/process-gates",
-            post(update_process_gates),
-        )
-        .route(
-            "/orders/{order_id}/leistungen",
-            get(list_leistungen).post(add_leistung),
-        )
-        .route(
-            "/orders/{order_id}/basket",
-            get(basket::list_basket).post(basket::create_basket_item),
-        )
-        .route(
-            "/orders/{order_id}/basket/{leistung_id}",
-            axum::routing::patch(basket::update_basket_item).delete(basket::delete_basket_item),
-        )
-        .route(
-            "/orders/{order_id}/basket/{leistung_id}/split",
-            post(basket::split_basket_item),
-        )
-        .route(
-            "/orders/{order_id}/leistungen/sync-lead-wizard",
-            post(sync_lead_wizard_leistungen),
-        )
-        .route(
-            "/orders/{order_id}/external-invoices",
-            get(list_external_invoices).post(create_external_invoice),
-        )
-        .route(
-            "/external-invoices/company",
-            post(create_company_external_invoice),
-        )
-        .route(
-            "/patients/{patient_id}/external-invoices",
-            post(create_patient_external_invoice),
-        )
-        .route(
-            "/orders/{order_id}/external-invoices/{external_invoice_id}/update",
-            post(update_external_invoice),
-        )
-        .route(
-            "/orders/{order_id}/external-invoices/{external_invoice_id}/allocations",
-            get(get_external_invoice_allocations).post(create_external_invoice_allocation),
-        )
-        .route(
-            "/orders/{order_id}/external-invoices/{external_invoice_id}/allocations/{allocation_id}/reverse",
-            post(reverse_external_invoice_allocation),
-        )
-        .route(
-            "/orders/{order_id}/leistungen/{leistung_id}/approve",
-            post(approve_leistung),
-        )
-        .route(
-            "/orders/{order_id}/leistungen/{leistung_id}/deliver",
-            post(deliver_leistung),
-        )
-        .route(
-            "/orders/{order_id}/leistungen/{leistung_id}/service-date",
-            post(set_leistung_service_date),
-        )
-        .route(
-            "/orders/{order_id}/leistungen/{leistung_id}/planned-cost",
-            post(update_leistung_planned_cost),
-        )
-        .route(
-            "/orders/{order_id}/leistungen/{leistung_id}/cancel",
-            post(cancel_leistung),
-        )
-        .route(
-            "/orders/{order_id}/leistungen/{leistung_id}/terms",
-            post(line_terms::update_leistung_terms),
-        )
-        .route(
-            "/orders/{order_id}/leistungen/{leistung_id}/cancellation-preview",
-            get(leistung_cancellation_preview),
-        )
-        .route(
-            "/orders/{order_id}/amendments",
-            get(list_order_amendments).post(create_order_amendment),
-        )
-        .route(
-            "/orders/{order_id}/amendments/{amendment_id}/decision",
-            post(decide_order_amendment),
-        )
-        .route(
-            "/orders/{order_id}/amendments/{amendment_id}/billing-line",
-            post(bill_order_amendment),
-        )
-        .route(
-            "/orders/{order_id}/group",
-            get(get_order_group).post(group_order),
-        )
-        .route("/orders/{order_id}/ungroup", post(ungroup_order))
-        .route("/orders/{order_id}/merge", post(merge_orders))
-        .route("/orders/{order_id}/payer", post(set_order_payer))
-        .route(
-            "/orders/{order_id}/contracting-party",
-            get(get_order_contracting_party).post(set_order_contracting_party),
-        )
-        .route(
-            "/orders/{order_id}/commercial-basis",
-            post(update_order_commercial_basis),
-        )
+    router_with_deps(ServerOrdersDeps)
+}
+
+pub(crate) async fn can_access_order_preparation(
+    state: &AppState,
+    auth: &AuthUser,
+    order_id: Uuid,
+    patient_id: Option<Uuid>,
+) -> Result<bool, Response> {
+    can_access_order_preparation_with_deps(state, auth, order_id, patient_id, &ServerOrdersDeps)
+        .await
+}
+
+pub(crate) async fn withdraw_lead_orders_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    lead_id: Uuid,
+    actor_id: Uuid,
+    reason: &'static str,
+    lead_reason: &str,
+) -> Result<Vec<WithdrawnLeadOrder>, Response> {
+    withdraw_lead_orders_in_tx_with_deps(
+        tx,
+        lead_id,
+        actor_id,
+        reason,
+        lead_reason,
+        &ServerOrdersDeps,
+    )
+    .await
+}
+
+pub(crate) async fn publish_withdrawn_lead_orders(
+    state: &AppState,
+    actor_id: Uuid,
+    withdrawn: &[WithdrawnLeadOrder],
+) {
+    publish_withdrawn_lead_orders_with_deps(state, actor_id, withdrawn, &ServerOrdersDeps).await;
 }

@@ -1364,10 +1364,9 @@ svg.lucide:is(.text-primary, .text-\[var\(--brand\)\], [class^="text-muted-foreg
     font-size: 16px;
   }
   :is(
-    .MuiPickersInputBase-input,
-    .MuiPickersInputBase-sectionsContainer,
-    .MuiPickersSectionList-sectionContent,
-    .MuiPickersInputBase-sectionContent
+    [data-slot="picker-input"],
+    [data-slot="picker-sections"],
+    [data-slot="picker-segment"]
   ) {
     font-size: 16px;
   }

@@ -1,12 +1,10 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 
 import "../../../src/index.css";
 import "../../../src/components/app-shell/staff-portal-theme.css";
 import { DocumentsGrid } from "../../../src/components/documents-grid";
-import { AppAdapterDayjs } from "../../../src/lib/app-date-adapter";
 import { isPatientConsentFormRow } from "../../../src/pages/documents/model/document-versions";
 import {
   PatientConsentChangeHost,
@@ -80,11 +78,9 @@ function Fixture() {
 }
 
 createRoot(document.getElementById("root")!).render(
-  <LocalizationProvider dateAdapter={AppAdapterDayjs} adapterLocale="ru">
-    <MemoryRouter>
-      <main className="staff-portal-theme min-h-dvh bg-background p-4 text-foreground">
-        <Fixture />
-      </main>
-    </MemoryRouter>
-  </LocalizationProvider>,
+  <MemoryRouter>
+    <main className="staff-portal-theme min-h-dvh bg-background p-4 text-foreground">
+      <Fixture />
+    </main>
+  </MemoryRouter>,
 );

@@ -1,5 +1,3 @@
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -33,18 +31,16 @@ function state(patch: Record<string, unknown> = {}): LeadPayerLinkState {
 
 function render(value: LeadPayerLinkState, options: { canEdit?: boolean; tx?: typeof ru; leadLanguage?: string; leadSubmitted?: boolean } = {}) {
   return renderToStaticMarkup(
-    <LocalizationProvider dateAdapter={AdapterDayjs}>
-      <LeadPayerLinkPanel
-        leadId="lead-1"
-        state={value}
-        controller={controller}
-        canEdit={options.canEdit ?? true}
-        leadLanguage={options.leadLanguage ?? "uk"}
-        tx={options.tx ?? ru}
-        errorText={() => "error"}
-        leadSubmitted={options.leadSubmitted}
-      />
-    </LocalizationProvider>,
+    <LeadPayerLinkPanel
+      leadId="lead-1"
+      state={value}
+      controller={controller}
+      canEdit={options.canEdit ?? true}
+      leadLanguage={options.leadLanguage ?? "uk"}
+      tx={options.tx ?? ru}
+      errorText={() => "error"}
+      leadSubmitted={options.leadSubmitted}
+    />,
   );
 }
 
@@ -199,17 +195,15 @@ describe("LeadPayerLinkPanel", () => {
     });
     const line = (summary: Parameters<typeof LeadPayerLinkPanel>[0]["packageSummary"], tx = ru) =>
       renderToStaticMarkup(
-        <LocalizationProvider dateAdapter={AdapterDayjs}>
-          <LeadPayerLinkPanel
-            leadId="lead-1"
-            state={answered}
-            controller={controller}
-            canEdit
-            tx={tx}
-            errorText={() => "error"}
-            packageSummary={summary}
-          />
-        </LocalizationProvider>,
+        <LeadPayerLinkPanel
+          leadId="lead-1"
+          state={answered}
+          controller={controller}
+          canEdit
+          tx={tx}
+          errorText={() => "error"}
+          packageSummary={summary}
+        />,
       );
     expect(line(null)).toContain("ещё не подготовлен");
     expect(line(null)).toContain("Договор и смета");
@@ -336,21 +330,19 @@ const thirdParty = {
 
 function section(declaration: PayerDeclaration, payerLink: LeadPayerLinkController | undefined) {
   return renderToStaticMarkup(
-    <LocalizationProvider dateAdapter={AdapterDayjs}>
-      <LeadPayerDeclarationSection
-        leadId="lead-1"
-        data={{ declaration, status }}
-        loading={false}
-        loadError={null}
-        disabled={false}
-        canEdit
-        lang="ru"
-        tx={ru}
-        onSave={async () => undefined}
-        errorText={() => "error"}
-        payerLink={payerLink}
-      />
-    </LocalizationProvider>,
+    <LeadPayerDeclarationSection
+      leadId="lead-1"
+      data={{ declaration, status }}
+      loading={false}
+      loadError={null}
+      disabled={false}
+      canEdit
+      lang="ru"
+      tx={ru}
+      onSave={async () => undefined}
+      errorText={() => "error"}
+      payerLink={payerLink}
+    />,
   );
 }
 

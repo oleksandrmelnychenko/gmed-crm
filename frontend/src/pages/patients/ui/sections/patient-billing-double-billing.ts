@@ -42,23 +42,32 @@ export function rebilledOrderExpenses<E extends DoubleBillingExpense>(
 
 export function doubleBillingWarnings<O extends DoubleBillingOrder, E extends DoubleBillingExpense>(input: {
   orders: O[];
+  ordersById?: ReadonlyMap<string, O>;
   expenses: E[];
   selectedExpenseIds: string[];
   orderId: string;
   selectedQuoteLines: DoubleBillingQuoteLine[];
 }) {
   const selectedExpenseIdSet = new Set(input.selectedExpenseIds);
-  const ordersById = new Map<string, O>();
-  for (const candidate of input.orders) {
-    if (!ordersById.has(candidate.id)) ordersById.set(candidate.id, candidate);
+  let ordersById = input.ordersById;
+  if (!ordersById) {
+    const map = new Map<string, O>();
+    for (const candidate of input.orders) {
+      if (!map.has(candidate.id)) map.set(candidate.id, candidate);
+    }
+    ordersById = map;
   }
+  const checkedOrderIds = new Set<string>();
   const transitByOrder = new Map<string, { order: O; names: string[] }>();
   for (const expense of input.expenses) {
     if (!selectedExpenseIdSet.has(expense.id)) continue;
     const orderId = expenseOrderId(expense) ?? input.orderId;
+    if (!orderId || checkedOrderIds.has(orderId)) continue;
+    checkedOrderIds.add(orderId);
     const order = ordersById.get(orderId);
+    if (!order) continue;
     const transit = orderTransitLines(order);
-    if (order && transit.length && !transitByOrder.has(order.id)) {
+    if (transit.length) {
       transitByOrder.set(order.id, {
         order,
         names: transit.map((line) => line.name?.trim() || order.order_number),
@@ -77,13 +86,48 @@ export function doubleBillingWarnings<O extends DoubleBillingOrder, E extends Do
   };
 }
 
+type OrderCurrencyCacheEntry = {
+  length: number;
+  byOrderCurrency: Map<string, { id: string; currency: string }>;
+};
+
+const proposedOrderLookupCache = new WeakMap<
+  readonly { id: string; currency: string }[],
+  OrderCurrencyCacheEntry
+>();
+
+function getOrderCurrencyMap<T extends { id: string; currency: string }>(
+  orders: readonly T[],
+): Map<string, T> {
+  const cached = proposedOrderLookupCache.get(orders);
+  if (cached && cached.length === orders.length) {
+    return cached.byOrderCurrency as Map<string, T>;
+  }
+  const byOrderCurrency = new Map<string, T>();
+  for (const order of orders) {
+    const key = `${order.id}\u0000${order.currency}`;
+    if (!byOrderCurrency.has(key)) {
+      byOrderCurrency.set(key, order);
+    }
+  }
+  proposedOrderLookupCache.set(orders, {
+    length: orders.length,
+    byOrderCurrency,
+  });
+  return byOrderCurrency;
+}
+
 export function proposedOrderForExpense<T extends { id: string; currency: string }>(
   expense: DoubleBillingExpense & { currency: string },
-  orders: T[],
-) {
+  orders: readonly T[] | ReadonlyMap<string, T>,
+): T | null {
   const orderId = expenseOrderId(expense);
   if (!orderId) return null;
-  return orders.find((order) => order.id === orderId && order.currency === expense.currency) ?? null;
+  if (orders instanceof Map) {
+    const match = orders.get(orderId);
+    return match && match.currency === expense.currency ? match : null;
+  }
+  return getOrderCurrencyMap(orders as readonly T[]).get(`${orderId}\u0000${expense.currency}`) ?? null;
 }
 
 export type RebilledReceipt = DoubleBillingExpense & {

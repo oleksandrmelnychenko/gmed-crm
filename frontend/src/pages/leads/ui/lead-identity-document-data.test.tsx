@@ -1,5 +1,3 @@
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -32,7 +30,7 @@ const ru = (text: string) => text;
 const de = (_ru: string, text: string) => text;
 
 const withPickers = (node: ReactNode) =>
-  renderToStaticMarkup(<LocalizationProvider dateAdapter={AdapterDayjs}>{node}</LocalizationProvider>);
+  renderToStaticMarkup(<>{node}</>);
 
 const stored = {
   id_document_type: "passport",

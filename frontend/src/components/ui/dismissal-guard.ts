@@ -13,16 +13,7 @@ const DIRTY_DISMISS_REASONS = new Set([
 export const CONFIRMED_DISMISS_REASON = "confirmed-dismiss"
 const AUXILIARY_OVERLAY_SELECTOR = [
   "[data-overlay-interaction-root]",
-  ".MuiPickerPopper-root",
-  ".MuiPickersPopper-root",
-  ".MuiPickersModalDialog-root",
-  ".MuiPickersLayout-root",
-  ".MuiDateCalendar-root",
-  ".MuiTimeClock-root",
-  ".MuiDigitalClock-root",
-  ".MuiMultiSectionDigitalClock-root",
-  ".MuiDialog-root",
-  ".MuiModal-root",
+  ".gmed-picker-paper",
 ].join(", ")
 const FLOATING_WINDOW_EXCLUDED = ":not([data-overlay-floating-window])"
 const OPEN_AUXILIARY_OVERLAY_SELECTOR = AUXILIARY_OVERLAY_SELECTOR.split(", ")

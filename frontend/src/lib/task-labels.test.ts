@@ -5,6 +5,7 @@ function readRustRouteModule(name: string): string {
     new URL("../../../crates/server/src/routes/", import.meta.url),
     new URL("../../../crates/mod-concierge/src/", import.meta.url),
     new URL("../../../crates/mod-appointments/src/", import.meta.url),
+    new URL("../../../crates/mod-orders/src/", import.meta.url),
   ];
   const parts: string[] = [];
   for (const baseDir of searchDirs) {

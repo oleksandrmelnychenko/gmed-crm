@@ -1,5 +1,3 @@
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -35,15 +33,13 @@ const form = (
 );
 
 function render(node: ReactNode) {
-  return renderToStaticMarkup(
-    <LocalizationProvider dateAdapter={AdapterDayjs}>{node}</LocalizationProvider>,
-  );
+  return renderToStaticMarkup(<>{node}</>);
 }
 
 function isDisabled(html: string, ariaLabel: string) {
   const match = new RegExp(`<[^>]*aria-label="${ariaLabel}"[^>]*>`).exec(html);
   if (!match) throw new Error(`no element with aria-label="${ariaLabel}"`);
-  return /\sdisabled(=""|\s|>|\/)/.test(match[0]) || /class="[^"]*\bMui-disabled\b/.test(match[0]);
+  return /\sdisabled(=""|\s|>|\/)/.test(match[0]) || /\sdata-disabled(=""|\s|>|\/)/.test(match[0]) || /\saria-disabled="true"/.test(match[0]);
 }
 
 function isButtonDisabled(html: string, text: string) {

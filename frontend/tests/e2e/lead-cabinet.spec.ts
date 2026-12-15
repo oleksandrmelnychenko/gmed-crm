@@ -765,7 +765,7 @@ async function setup(
     }
     // The saved theme belongs to the account: a lead login may read and save it.
     if (path === "/me/appearance") return route.fulfill({ json: [] });
-    if (mode === "lead" && (path.startsWith("/me/") || path.startsWith("/notifications"))) {
+    if (mode === "lead" && path.startsWith("/me/")) {
       // The server closes the rest of the portal to a lead login.
       calls.blocked.push(path);
       return route.fulfill({ status: 403, json: { error: "Forbidden", code: "lead_portal_only", message: "Lead portal only" } });
@@ -1028,7 +1028,7 @@ test.describe("lead cabinet", () => {
     await expect(nav.getByRole("link", { name: "Ihre Anfrage" })).toBeVisible();
     await expect(nav.getByRole("link", { name: "Konto" })).toBeVisible();
     await expect(nav.getByRole("link", { name: "Meine Dokumente" })).toHaveCount(0);
-    await expect(page.getByTitle("Benachrichtigungen", { exact: true })).toHaveCount(0);
+    await expect(page.getByTitle("Benachrichtigungen", { exact: true })).toBeVisible();
     // One entry for the portal to come, not ten locked ones (owner 2026-10-26, C1).
     await expect(nav.getByTestId("lead-portal-locked-after_request")).toHaveAttribute("aria-haspopup", "dialog");
     await expect(nav.getByTestId("lead-portal-locked-notifications")).toHaveCount(0);
@@ -1286,7 +1286,7 @@ test.describe("lead cabinet", () => {
     const { calls } = await setup(page, "lead");
     await page.goto("/");
     await page.getByTestId("lead-request-inquiry-consent").getByRole("checkbox").click();
-    const field = page.locator(".MuiPickersInputBase-root", { has: page.locator("#lead-request-date_of_birth") });
+    const field = page.locator('[data-slot="picker-root"]', { has: page.locator("#lead-request-date_of_birth") });
     const paste = async (text: string) => {
       const day = field.getByRole("spinbutton").first();
       await day.click();
@@ -2495,9 +2495,9 @@ test.describe("lead cabinet", () => {
 
     await languages.getByRole("radio", { name: "EN" }).click();
     await openCalendar.click();
-    await expect(page.locator(".MuiPickersCalendarHeader-label")).toHaveText(month("en-GB"));
+    await expect(page.locator('[data-slot="picker-calendar-label"]')).toHaveText(month("en-GB"));
     // English weeks start on Monday here, as everywhere in the app.
-    await expect(page.locator(".MuiDayCalendar-weekDayLabel").first()).toHaveText("M");
+    await expect(page.locator('[data-slot="picker-weekday"]').first()).toHaveText("M");
   });
 
   test("the step footer stays on screen while the form scrolls", async ({ page }) => {

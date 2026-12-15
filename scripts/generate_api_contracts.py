@@ -30,6 +30,9 @@ ROUTE_SOURCES: list[tuple[str, pathlib.Path]] = [
     ("Invoices", REPO_ROOT / "crates/server/src/routes/invoices.rs"),
 ]
 EXTRA_ROUTE_SOURCES: dict[str, list[pathlib.Path]] = {
+    "Orders": [
+        REPO_ROOT / "crates/mod-orders/src/orders.rs",
+    ],
     "Invoices": [
         REPO_ROOT / "crates/mod-invoices/src/invoices.rs",
         REPO_ROOT / "crates/billing-core/src/document_terms.rs",

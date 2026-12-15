@@ -931,3 +931,103 @@ describe("a new «Весь день» grid visit (owner 2026-12-10)", () => {
     expect(draftSavePayload([back]).items[0]).toMatchObject({ time_start: null, all_day: true });
   });
 });
+
+describe("estimate title index and doctor sorting edge cases", () => {
+  it("preserves exact and substring match ordering across repeated indexed lookups", () => {
+    const items = buildPlannerEstimateItems({
+      workTypes: [
+        {
+          id: "wt-short",
+          name_de: "MRT",
+          name_ru: "МРТ",
+          specialization_de: "Radiologie",
+          specialization_ru: "Радиология",
+        },
+        {
+          id: "wt-broad",
+          name_de: "Kardiologische Untersuchung komplett",
+          name_ru: "Кардиологическое обследование полное",
+          specialization_de: "Kardiologie",
+          specialization_ru: "Кардиология",
+        },
+        {
+          id: "wt-narrow",
+          name_de: "Kardiologische Untersuchung",
+          name_ru: "Кардиологическое обследование",
+          specialization_de: "Kardiologie",
+          specialization_ru: "Кардиология",
+        },
+      ],
+      lang: "de",
+    });
+
+    // Short (< 6 chars) matches only by exact normalized alias in O(1).
+    expect(matchDraftEstimateKey({ title: "  MRT ", doctor: mueller }, items)).toBe("wt:wt-short");
+    expect(matchDraftEstimateKey({ title: "MR", doctor: mueller }, items)).toBe("");
+    // Earlier item matching via >= 6-char substring still wins over later exact match.
+    expect(
+      matchDraftEstimateKey({ title: "Kardiologische Untersuchung", doctor: mueller }, items),
+    ).toBe("wt:wt-broad");
+    // Repeated lookups against the same array hit the cached WeakMap index consistently.
+    expect(
+      matchDraftEstimateKey({ title: "Kardiologische Untersuchung komplett", doctor: mueller }, items),
+    ).toBe("wt:wt-broad");
+    expect(matchDraftEstimateKey({ title: "", doctor: mueller }, items)).toBe("");
+  });
+
+  it("ranks bound doctor without duplication, then same provider, then specialty, preserving tie order", () => {
+    const providerPeer = {
+      providerId: "p-derma",
+      providerName: "Hautklinik",
+      doctorId: "d-peer",
+      doctorName: "Dr. Peer",
+      specialty: "Allgemein",
+    };
+    const bound = {
+      providerId: "p-derma",
+      providerName: "Hautklinik",
+      doctorId: "d-derma",
+      doctorName: "Dr. Derma",
+      specialty: "Dermatologie",
+    };
+    const specialtyMatch = {
+      providerId: "p-other",
+      providerName: "Other",
+      doctorId: "d-spec",
+      doctorName: "Dr. Spec",
+      specialty: "Dermatologie",
+    };
+
+    const [derma] = buildPlannerEstimateItems({
+      estimateServices: [
+        {
+          id: "svc-derma",
+          description: "Hautscreening",
+          provider_id: "p-derma",
+          provider_name: "Hautklinik",
+          doctor_id: "d-derma",
+          doctor_name: "Dr. Derma",
+          doctor_specialty: "Dermatologie",
+        },
+      ],
+      lang: "de",
+    });
+
+    const sorted = sortDoctorsForEstimateItem(
+      [schmidt, specialtyMatch, providerPeer, bound, mueller],
+      { ...derma, specializationCode: "Dermatologie" },
+    );
+    expect(sorted.map((entry) => [entry.doctor.doctorId, entry.fromEstimate])).toEqual([
+      ["d-derma", true],
+      ["d-peer", true],
+      ["d-spec", true],
+      ["d2", false],
+      ["d1", false],
+    ]);
+
+    expect(sortDoctorsForEstimateItem([schmidt, mueller], null)).toEqual([
+      { doctor: schmidt, fromEstimate: false },
+      { doctor: mueller, fromEstimate: false },
+    ]);
+  });
+});

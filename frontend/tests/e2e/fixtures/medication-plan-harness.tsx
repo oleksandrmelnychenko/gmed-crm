@@ -1,6 +1,4 @@
 import { createRoot } from "react-dom/client";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import { PatientClinicalTab } from "../../../src/pages/patients/ui/sections/patient-clinical-tab";
 import { PatientOverviewCard } from "../../../src/pages/patients/ui/sections/patient-overview-card";
 import { MedicationPlanPdfAction } from "../../../src/pages/patients/ui/sections/medication-plan-pdf-action";
@@ -16,7 +14,7 @@ const clinical = new URLSearchParams(location.search).get("view") === "clinical"
 const laboratoryHeader = new URLSearchParams(location.search).get("view") === "lab-header";
 const editable = new URLSearchParams(location.search).get("edit") === "true";
 createRoot(document.getElementById("root")!).render(
-  <LocalizationProvider dateAdapter={AdapterDayjs}>
+  <>
     <main className="p-4">
       <header className="mb-4 flex flex-wrap items-center gap-3">
         {laboratoryHeader
@@ -28,5 +26,5 @@ createRoot(document.getElementById("root")!).render(
         : <PatientOverviewCard patientId="patient-medication-test" allergies={null} canViewClinical />}
     </main>
     <Toaster />
-  </LocalizationProvider>,
+  </>,
 );

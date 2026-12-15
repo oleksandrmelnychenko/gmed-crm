@@ -1,7 +1,5 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import { Button } from "../../../src/components/ui/button";
 import { Input } from "../../../src/components/ui/input";
 import { NativeComboboxSelect } from "../../../src/components/ui/combobox-select";
@@ -94,4 +92,4 @@ function Harness() {
   </>;
 }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><LocalizationProvider dateAdapter={AdapterDayjs}><Harness /></LocalizationProvider></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode><Harness /></StrictMode>);

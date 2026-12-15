@@ -1,5 +1,3 @@
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -22,11 +20,9 @@ function render(names: [string, string, string], lang = "ru") {
     documents: [], max_documents: 30, consents: {}, submitted_at: null, retention_deadline_at: null,
   };
   return renderToStaticMarkup(
-    <LocalizationProvider dateAdapter={AdapterDayjs}>
-      <PersonStep request={request} text={leadRequestText(lang)} lang={lang} missing={[]}
-        enqueue={async (task) => task()} onChange={() => undefined}
-        nav={{ index: 0, total: 8, onBack: null, onNext: null, missingShown: false, onShowMissing: () => undefined }} />
-    </LocalizationProvider>,
+    <PersonStep request={request} text={leadRequestText(lang)} lang={lang} missing={[]}
+      enqueue={async (task) => task()} onChange={() => undefined}
+      nav={{ index: 0, total: 8, onBack: null, onNext: null, missingShown: false, onShowMissing: () => undefined }} />,
   );
 }
 

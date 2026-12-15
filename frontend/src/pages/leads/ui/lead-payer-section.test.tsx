@@ -1,5 +1,3 @@
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -183,21 +181,19 @@ function renderSection(
   portalIntake: LeadPortalIntake | null = null,
 ) {
   return renderToStaticMarkup(
-    <LocalizationProvider dateAdapter={AdapterDayjs}>
-      <LeadPayerDeclarationSection
-        leadId="lead-1"
-        data={declaration === null ? null : { declaration, status: status({ complete: true, agency_blocking: [], ...statusPatch }) }}
-        loading={false}
-        loadError={null}
-        disabled={false}
-        canEdit
-        lang={translate === tx ? "ru" : "de"}
-        tx={translate}
-        portalIntake={portalIntake}
-        onSave={async () => undefined}
-        errorText={() => "error"}
-      />
-    </LocalizationProvider>,
+    <LeadPayerDeclarationSection
+      leadId="lead-1"
+      data={declaration === null ? null : { declaration, status: status({ complete: true, agency_blocking: [], ...statusPatch }) }}
+      loading={false}
+      loadError={null}
+      disabled={false}
+      canEdit
+      lang={translate === tx ? "ru" : "de"}
+      tx={translate}
+      portalIntake={portalIntake}
+      onSave={async () => undefined}
+      errorText={() => "error"}
+    />,
   );
 }
 
@@ -409,21 +405,19 @@ describe("LeadPayerDeclarationSection: the self-payer's source of funds from the
     statusPatch: Partial<PayerDeclarationStatus> = {},
   ) {
     return renderToStaticMarkup(
-      <LocalizationProvider dateAdapter={AdapterDayjs}>
-        <LeadPayerDeclarationSection
-          leadId="lead-1"
-          data={{ declaration, status: status({ complete: true, agency_blocking: [], ...statusPatch }), funds }}
-          loading={false}
-          loadError={null}
-          disabled={false}
-          canEdit
-          lang={translate === tx ? "ru" : "de"}
-          tx={translate}
-          onSave={async () => undefined}
-          errorText={() => "error"}
-          enhancedDetails={enhancedDetails}
-        />
-      </LocalizationProvider>,
+      <LeadPayerDeclarationSection
+        leadId="lead-1"
+        data={{ declaration, status: status({ complete: true, agency_blocking: [], ...statusPatch }), funds }}
+        loading={false}
+        loadError={null}
+        disabled={false}
+        canEdit
+        lang={translate === tx ? "ru" : "de"}
+        tx={translate}
+        onSave={async () => undefined}
+        errorText={() => "error"}
+        enhancedDetails={enhancedDetails}
+      />,
     );
   }
 
@@ -561,20 +555,18 @@ describe("LeadPayerDeclarationSection: messenger / WhatsApp of a third party", (
 
   it("is a read-only line for a role that may not edit, and absent on an older server", () => {
     const readOnly = renderToStaticMarkup(
-      <LocalizationProvider dateAdapter={AdapterDayjs}>
-        <LeadPayerDeclarationSection
-          leadId="lead-1"
-          data={{ declaration: person, status: status({ complete: true, agency_blocking: [] }) }}
-          loading={false}
-          loadError={null}
-          disabled={false}
-          canEdit={false}
-          lang="de"
-          tx={de}
-          onSave={async () => undefined}
-          errorText={() => "error"}
-        />
-      </LocalizationProvider>,
+      <LeadPayerDeclarationSection
+        leadId="lead-1"
+        data={{ declaration: person, status: status({ complete: true, agency_blocking: [] }) }}
+        loading={false}
+        loadError={null}
+        disabled={false}
+        canEdit={false}
+        lang="de"
+        tx={de}
+        onSave={async () => undefined}
+        errorText={() => "error"}
+      />,
     );
     expect(readOnly).toContain('data-testid="lead-payer-messenger"');
     expect(readOnly).toContain("WhatsApp / Messenger");
@@ -744,21 +736,19 @@ describe("LeadPayerDeclarationSection: the third party's phone", () => {
 
 describe("LeadPayerDeclarationSection: prefill of a repeat request (live QA 2026-10-24)", () => {
   const renderPrefilled = (declaration: PayerDeclaration | null) => renderToStaticMarkup(
-    <LocalizationProvider dateAdapter={AdapterDayjs}>
-      <LeadPayerDeclarationSection
-        leadId="lead-2"
-        data={{ declaration, status: status() }}
-        loading={false}
-        loadError={null}
-        disabled={false}
-        canEdit
-        lang="ru"
-        tx={tx}
-        prefill={selfPayer}
-        onSave={async () => undefined}
-        errorText={() => "error"}
-      />
-    </LocalizationProvider>,
+    <LeadPayerDeclarationSection
+      leadId="lead-2"
+      data={{ declaration, status: status() }}
+      loading={false}
+      loadError={null}
+      disabled={false}
+      canEdit
+      lang="ru"
+      tx={tx}
+      prefill={selfPayer}
+      onSave={async () => undefined}
+      errorText={() => "error"}
+    />,
   );
 
   it("lets staff confirm a prefill that needs no edit, e.g. a self-payer", () => {

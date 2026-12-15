@@ -32,6 +32,26 @@ import type {
 
 import { importedDate, type Bilingual } from "./helpers";
 
+function collectImportedCandidateIds(
+  items: ReadonlyArray<{ note?: string | null }>,
+  markerPrefix: string,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const existing of items) {
+    const note = existing.note;
+    if (!note) continue;
+    let offset = note.indexOf(markerPrefix);
+    while (offset !== -1) {
+      const idStart = offset + markerPrefix.length;
+      const idEnd = note.indexOf("]", idStart);
+      if (idEnd === -1) break;
+      ids.add(note.slice(idStart, idEnd));
+      offset = note.indexOf(markerPrefix, idEnd + 1);
+    }
+  }
+  return ids;
+}
+
 export async function applyClinicalDocumentCandidates({
   patientId,
   lang,
@@ -78,13 +98,19 @@ export async function applyClinicalDocumentCandidates({
   onVersionBump: () => void;
 }): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
+  const importMarkerPrefix = `[clinical-import:${documentImport.id}:`;
   const importMarker = (candidateId: string) =>
-    `[clinical-import:${documentImport.id}:${candidateId}]`;
+    `${importMarkerPrefix}${candidateId}]`;
+  const existingDiagnosisCandidateIds = collectImportedCandidateIds(
+    diagnoses,
+    importMarkerPrefix,
+  );
   const importedDiagnoses = candidates
     .filter((item) => item.target === "diagnosis" && item.value.trim())
-    .filter(
-      (item) =>
-        !diagnoses.some((existing) => existing.note?.includes(importMarker(item.id))),
+    .filter((item) =>
+      item.id.includes("]")
+        ? !diagnoses.some((existing) => existing.note?.includes(importMarker(item.id)))
+        : !existingDiagnosisCandidateIds.has(item.id),
     )
     .map((item): ClinicalDiagnosis => ({
       cid: `import-${documentImport.id}-${item.id}`,
@@ -152,15 +178,16 @@ export async function applyClinicalDocumentCandidates({
       refreshedHistory.total ?? refreshedHistory.items.length,
     );
     counts.medications = importedMedicationResponses.length;
-    const deduplicated = importedMedicationResponses.filter(
-      (response) => response.action === "deduplicated",
-    ).length;
-    const regimenChanged = importedMedicationResponses.filter(
-      (response) => response.action === "regimen_changed",
-    ).length;
-    const statusTransitions = importedMedicationResponses.filter(
-      (response) => response.action === "status_transition",
-    ).length;
+    let deduplicated = 0;
+    let regimenChanged = 0;
+    let statusTransitions = 0;
+    let matchCandidateCount = 0;
+    for (const response of importedMedicationResponses) {
+      if (response.action === "deduplicated") deduplicated += 1;
+      else if (response.action === "regimen_changed") regimenChanged += 1;
+      else if (response.action === "status_transition") statusTransitions += 1;
+      matchCandidateCount += response.match_candidate_count;
+    }
     if (deduplicated > 0 || regimenChanged > 0 || statusTransitions > 0) {
       toast.info(
         tx(
@@ -170,10 +197,6 @@ export async function applyClinicalDocumentCandidates({
         6_000,
       );
     }
-    const matchCandidateCount = importedMedicationResponses.reduce(
-      (sum, response) => sum + response.match_candidate_count,
-      0,
-    );
     if (matchCandidateCount > 0) {
       toast.info(
         tx(
@@ -185,11 +208,16 @@ export async function applyClinicalDocumentCandidates({
     }
   }
 
+  const existingExaminationCandidateIds = collectImportedCandidateIds(
+    examinations,
+    importMarkerPrefix,
+  );
   const importedExaminations = candidates
     .filter((item) => item.target === "examination" && item.value.trim())
-    .filter(
-      (item) =>
-        !examinations.some((existing) => existing.note?.includes(importMarker(item.id))),
+    .filter((item) =>
+      item.id.includes("]")
+        ? !examinations.some((existing) => existing.note?.includes(importMarker(item.id)))
+        : !existingExaminationCandidateIds.has(item.id),
     )
     .map((item): ClinicalExamination => ({
       kind: "other",
@@ -294,9 +322,21 @@ export async function applyClinicalDocumentCandidates({
     ),
   );
   const currentAnamnesis = narrative?.anamnese_aktuelle ?? "";
-  const unseenAnamnesis = importedAnamnesis.filter(
-    (value) => !currentAnamnesis.includes(value),
-  );
+  const existingAnamnesisParagraphs = currentAnamnesis
+    ? new Set(
+        currentAnamnesis
+          .split("\n\n")
+          .map((part) => part.trim())
+          .filter(Boolean),
+      )
+    : null;
+  const unseenAnamnesis = existingAnamnesisParagraphs
+    ? importedAnamnesis.filter(
+        (value) =>
+          !existingAnamnesisParagraphs.has(value) &&
+          !currentAnamnesis.includes(value),
+      )
+    : importedAnamnesis;
   const mergedAnamnesis = currentAnamnesis.trim()
     ? `${currentAnamnesis}\n\n${unseenAnamnesis.join("\n\n")}`
     : unseenAnamnesis.join("\n\n");

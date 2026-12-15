@@ -1,5 +1,3 @@
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -12,7 +10,7 @@ import {
 
 const tx = (ru: string) => ru;
 const render = (node: ReactNode) =>
-  renderToStaticMarkup(<LocalizationProvider dateAdapter={AdapterDayjs}>{node}</LocalizationProvider>);
+  renderToStaticMarkup(<>{node}</>);
 const txDe = (_ru: string, de: string) => de;
 
 type AnyProps = { id?: string; children?: ReactNode; onChange?: (event: { target: { value: string } }) => void };

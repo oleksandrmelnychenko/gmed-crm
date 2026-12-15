@@ -53,27 +53,23 @@
   -webkit-text-fill-color: var(--primary-foreground);
 }
 
-.patient-request-wizard :is(.MuiPickersTextField-root, .MuiPickersInputBase-root).Mui-disabled,
-.patient-request-wizard fieldset:disabled .MuiPickersInputBase-root {
+.patient-request-wizard :is([data-slot="picker-field"], [data-slot="picker-root"])[data-disabled],
+.patient-request-wizard fieldset:disabled [data-slot="picker-root"] {
   opacity: 1;
   color: var(--cabinet-disabled-text);
 }
 
-.patient-request-wizard .MuiPickersInputBase-root.Mui-disabled,
-.patient-request-wizard fieldset:disabled .MuiPickersInputBase-root {
+.patient-request-wizard [data-slot="picker-root"][data-disabled],
+.patient-request-wizard fieldset:disabled [data-slot="picker-root"] {
   background-color: var(--muted);
+  border-color: var(--cabinet-disabled-border) !important;
 }
 
-.patient-request-wizard .Mui-disabled :is(.MuiPickersSectionList-sectionContent, .MuiPickersInputBase-sectionContent, .MuiPickersInputBase-input),
-.patient-request-wizard fieldset:disabled :is(.MuiPickersSectionList-sectionContent, .MuiPickersInputBase-sectionContent, .MuiPickersInputBase-input) {
+.patient-request-wizard [data-slot="picker-root"][data-disabled] :is([data-slot="picker-sections"], [data-slot="picker-segment"], [data-slot="picker-input"]),
+.patient-request-wizard fieldset:disabled :is([data-slot="picker-sections"], [data-slot="picker-segment"], [data-slot="picker-input"]) {
   color: var(--cabinet-disabled-text);
   -webkit-text-fill-color: var(--cabinet-disabled-text);
   opacity: 1;
-}
-
-.patient-request-wizard .Mui-disabled .MuiPickersOutlinedInput-notchedOutline,
-.patient-request-wizard fieldset:disabled .MuiPickersOutlinedInput-notchedOutline {
-  border-color: var(--cabinet-disabled-border) !important;
 }
 
 .patient-request-wizard {
@@ -294,7 +290,7 @@
     font-size: max(16px, 1rem);
   }
 
-  .patient-request-wizard :is(.MuiPickersInputBase-input, .MuiPickersInputBase-sectionsContainer, .MuiPickersSectionList-sectionContent, .MuiPickersInputBase-sectionContent) {
+  .patient-request-wizard :is([data-slot="picker-input"], [data-slot="picker-sections"], [data-slot="picker-segment"]) {
     font-size: 16px !important;
   }
 
@@ -316,7 +312,7 @@
     min-height: 44px;
   }
 
-  .patient-request-wizard .MuiPickersInputBase-root {
+  .patient-request-wizard [data-slot="picker-root"] {
     min-height: 44px !important;
     height: auto !important;
   }

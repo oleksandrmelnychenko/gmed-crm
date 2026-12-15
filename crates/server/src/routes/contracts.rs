@@ -1,121 +1,96 @@
-use crate::access;
-use crate::audit;
-use crate::auth::middleware::AuthUser;
-use crate::money::{self, CommercialRounding};
-use crate::routes::invoices::termination_settlements;
-use crate::state::AppState;
-use axum::{
-    Json, Router,
-    extract::{Extension, Path, Query, State},
-    http::StatusCode,
-    response::IntoResponse,
-    routing::{delete, get, post, put},
-};
-use chrono::{DateTime, NaiveDate, Utc};
-use gmed_domain::access::capabilities::Capability;
-use gmed_domain::role::Role;
-use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use sqlx::{Postgres, Row, Transaction};
-use std::collections::BTreeSet;
+use axum::{Router, response::Response};
+use serde_json::Value;
+use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
-mod agency_services;
-mod framework_contracts;
-mod models;
-mod quote_lines;
-mod quotes_read;
-mod quotes_write;
-#[cfg(test)]
-mod tests;
-
-use agency_services::*;
-use framework_contracts::*;
-use models::*;
-use quote_lines::*;
-use quotes_read::*;
-use quotes_write::*;
+use crate::auth::middleware::AuthUser;
+use crate::routes::invoices::termination_settlements;
+use crate::state::AppState;
 
 #[allow(unused_imports)]
-pub(crate) use agency_services::{priceless_agency_service, reads_agency_catalog_without_prices};
-#[allow(unused_imports)]
-pub(crate) use framework_contracts::{
-    effective_patient_contract_status, mark_signed_needs_proof, signature_proof_required_response,
-    sync_patient_contract_status_tx,
-};
-#[allow(unused_imports)]
-pub(crate) use models::{ClosedOrderQuote, coded_err, future_signed_at_refusal};
-pub use quote_lines::{QuoteExpiryRunSummary, run_quote_expiry_once, spawn_quote_expiry_scheduler};
-#[allow(unused_imports)]
-pub(crate) use quote_lines::{
-    accept_quote_of_signed_estimate_tx, close_open_order_quotes_for_cancelled_order_tx,
-    lock_open_order_quotes_tx, signed_estimate_quote_blocker_tx,
-};
-#[allow(unused_imports)]
-pub(crate) use quotes_write::refresh_order_quote_for_document;
+pub use gmed_mod_contracts::contracts::*;
+
+#[derive(Clone, Copy)]
+struct ServerContractsDeps;
+
+impl ContractsDeps for ServerContractsDeps {
+    fn has_patient_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, Response>> + Send {
+        super::patients::has_patient_access(state, auth, patient_id)
+    }
+
+    fn ensure_patient_processing_not_restricted(
+        &self,
+        state: &AppState,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<(), Response>> + Send {
+        super::patients::ensure_patient_processing_not_restricted(state, patient_id)
+    }
+
+    fn check_contract_agency_signature(
+        &self,
+        conn: &mut PgConnection,
+        contract_id: Option<Uuid>,
+        lead_id: Option<Uuid>,
+    ) -> impl std::future::Future<Output = Result<(), Response>> + Send {
+        super::lead_payer::check_contract_agency_signature(conn, contract_id, lead_id)
+    }
+
+    fn contract_subject_details_missing(
+        &self,
+        conn: &mut PgConnection,
+        lead_id: Option<Uuid>,
+        patient_id: Option<Uuid>,
+        order_id: Option<Uuid>,
+    ) -> impl std::future::Future<Output = Result<Vec<String>, sqlx::Error>> + Send {
+        super::lead_representatives::contract_subject_details_missing(
+            conn, lead_id, patient_id, order_id,
+        )
+    }
+
+    fn contract_details_incomplete(&self, missing: &[String]) -> Response {
+        super::lead_representatives::contract_details_incomplete(missing)
+    }
+
+    async fn cancel_open_order_appointments_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        order_id: Uuid,
+        cancelled_by: Uuid,
+    ) -> Result<Vec<Uuid>, Response> {
+        super::appointments::cancel_open_order_appointments_in_tx(tx, order_id, cancelled_by)
+            .await
+            .map(|appointments| appointments.cancelled)
+    }
+
+    fn preview_open_orders(
+        &self,
+        state: &AppState,
+        contract_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<Vec<Value>, sqlx::Error>> + Send {
+        termination_settlements::preview_open_orders(state, contract_id)
+    }
+
+    fn publish_terminated_orders(
+        &self,
+        state: &AppState,
+        actor_user_id: Uuid,
+        contract_id: Uuid,
+        orders: &[termination_settlements::TerminatedOrder],
+    ) -> impl std::future::Future<Output = ()> + Send {
+        termination_settlements::publish_terminated_orders(
+            state,
+            actor_user_id,
+            contract_id,
+            orders,
+        )
+    }
+}
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route(
-            "/agency-services",
-            get(list_agency_services).post(create_agency_service),
-        )
-        .route("/agency-services/order", put(reorder_agency_services))
-        .route(
-            "/agency-services/{service_id}/update",
-            post(update_agency_service),
-        )
-        .route(
-            "/agency-services/{service_id}/price-versions",
-            post(create_agency_service_price_version),
-        )
-        .route(
-            "/agency-services/{service_id}/price-versions/{price_version_id}",
-            post(update_agency_service_price_version).delete(delete_agency_service_price_version),
-        )
-        .route(
-            "/agency-services/{service_id}",
-            delete(delete_agency_service),
-        )
-        .route(
-            "/framework-contracts",
-            get(list_framework_contracts).post(create_framework_contract),
-        )
-        .route(
-            "/framework-contracts/{contract_id}",
-            get(get_framework_contract).delete(delete_framework_contract),
-        )
-        .route(
-            "/framework-contracts/{contract_id}/status",
-            post(update_framework_contract_status),
-        )
-        .route(
-            "/framework-contracts/{contract_id}/contracting-party",
-            post(set_framework_contract_party),
-        )
-        .route(
-            "/framework-contracts/{contract_id}/terminate",
-            post(terminate_framework_contract),
-        )
-        .route(
-            "/framework-contracts/{contract_id}/termination-preview",
-            get(preview_framework_contract_termination),
-        )
-        .route("/quotes", get(list_quotes))
-        .route(
-            "/orders/{order_id}/quotes",
-            get(list_order_quotes).post(create_quote),
-        )
-        .route("/quotes/{quote_id}", get(get_quote).delete(delete_quote))
-        .route("/quotes/{quote_id}/versions", get(list_quote_versions))
-        .route("/quotes/{quote_id}/status", post(update_quote_status))
-        .route(
-            "/quotes/{quote_id}/internal-note",
-            post(update_quote_internal_note),
-        )
-        .route(
-            "/documents/{id}/extend-quote-validity",
-            post(extend_estimate_quote_validity),
-        )
+    router_with_deps(ServerContractsDeps)
 }

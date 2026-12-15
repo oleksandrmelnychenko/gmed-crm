@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useMemo, type ReactNode } from "react";
+import { lazy, memo, Suspense, useCallback, useMemo, type ReactNode } from "react";
 
 import { DataTable } from "@/components/data-table/data-table";
 import { SplitView } from "@/components/data-table/split-view";
@@ -16,6 +16,8 @@ import {
   type PatientSummary,
 } from "../../model/list-model";
 import { usePatientDetailSheetSession } from "../hooks/use-patient-detail-sheet-session";
+
+const getPatientRowId = (patient: PatientSummary) => patient.id;
 
 const loadPatientListDetailSheet = () => import("../sheets/patient-list-detail-sheet");
 
@@ -90,6 +92,24 @@ function PatientsDetailSheetPane({
     refreshDetail: onRefreshDetail,
   });
 
+  const detailId = detail?.id;
+  const handleOpenOrders = useCallback(
+    () => (detailId ? staffGo(`/orders?patient=${detailId}`) : undefined),
+    [detailId, staffGo],
+  );
+  const handleOpenAppointments = useCallback(
+    () => (detailId ? staffGo(`/appointments?patient=${detailId}`) : undefined),
+    [detailId, staffGo],
+  );
+  const handleOpenContracts = useCallback(
+    () => (detailId ? staffGo(`/contracts?patient=${detailId}`) : undefined),
+    [detailId, staffGo],
+  );
+  const handleOpenDocuments = useCallback(
+    () => (detailId ? staffGo(`/documents?patient=${detailId}`) : undefined),
+    [detailId, staffGo],
+  );
+
   return (
     <div className="flex h-full flex-col">
       <Suspense
@@ -120,10 +140,10 @@ function PatientsDetailSheetPane({
           onAssign={handleAssignPatient}
           onOpenChange={onDetailOpenChange}
           onRefresh={onDetailSaved}
-          onOpenOrders={() => (detail ? staffGo(`/orders?patient=${detail.id}`) : undefined)}
-          onOpenAppointments={() => (detail ? staffGo(`/appointments?patient=${detail.id}`) : undefined)}
-          onOpenContracts={() => (detail ? staffGo(`/contracts?patient=${detail.id}`) : undefined)}
-          onOpenDocuments={() => (detail ? staffGo(`/documents?patient=${detail.id}`) : undefined)}
+          onOpenOrders={handleOpenOrders}
+          onOpenAppointments={handleOpenAppointments}
+          onOpenContracts={handleOpenContracts}
+          onOpenDocuments={handleOpenDocuments}
         />
       </Suspense>
     </div>
@@ -181,14 +201,86 @@ export const PatientsTableSurface = memo(function PatientsTableSurface({
   tr,
   viewMode,
 }: PatientsTableSurfaceProps) {
-  function handleColumnFreezeChange(columnId: string, frozen: boolean) {
-    if (frozen) {
-      if (frozenColumns.includes(columnId) || frozenColumns.length >= maxFrozenColumns) return;
-      onFrozenColumnsChange([...frozenColumns, columnId]);
-      return;
-    }
-    onFrozenColumnsChange(frozenColumns.filter((id) => id !== columnId));
-  }
+  const frozenColumnSet = useMemo(() => new Set(frozenColumns), [frozenColumns]);
+
+  const handleColumnFreezeChange = useCallback(
+    (columnId: string, frozen: boolean) => {
+      if (frozen) {
+        if (frozenColumnSet.has(columnId) || frozenColumns.length >= maxFrozenColumns) return;
+        onFrozenColumnsChange([...frozenColumns, columnId]);
+        return;
+      }
+      onFrozenColumnsChange(frozenColumns.filter((id) => id !== columnId));
+    },
+    [frozenColumnSet, frozenColumns, maxFrozenColumns, onFrozenColumnsChange],
+  );
+
+  const isColumnFreezeDisabled = useCallback(
+    (column: ColumnDef<PatientSummary>, nextFrozen: boolean) =>
+      nextFrozen &&
+      !frozenColumnSet.has(column.id) &&
+      frozenColumns.length >= maxFrozenColumns,
+    [frozenColumnSet, frozenColumns.length, maxFrozenColumns],
+  );
+
+  const columnHeaderContextMenuLabels = useMemo(
+    () => ({
+      column: tr.table_columns,
+      freeze: tr.table_columns_freeze,
+      unfreeze: tr.table_columns_unfreeze,
+      frozen: tr.table_columns_frozen,
+      freezeLimitReached: tr.table_columns_freeze_limit,
+    }),
+    [
+      tr.table_columns,
+      tr.table_columns_freeze,
+      tr.table_columns_freeze_limit,
+      tr.table_columns_frozen,
+      tr.table_columns_unfreeze,
+    ],
+  );
+
+  const handleRowClick = useCallback(
+    (patient: PatientSummary) => onOpenPatient(patient.id),
+    [onOpenPatient],
+  );
+
+  const emptyStateNode = useMemo(
+    () => <span className="text-sm text-muted-foreground">{emptyLabel}</span>,
+    [emptyLabel],
+  );
+
+  const footerNode = useMemo(
+    () => (
+      <div className="flex items-center justify-between">
+        <span className="tabular-nums">
+          {formatPluralCount(
+            lang,
+            totalCount,
+            {
+              one: t.patients_list_count_one,
+              few: t.patients_list_count_few,
+              many: t.patients_list_count_many,
+            },
+            {
+              count:
+                filteredCount === totalCount
+                  ? `${totalCount}`
+                  : `${filteredCount} / ${totalCount}`,
+            },
+          )}
+        </span>
+      </div>
+    ),
+    [
+      filteredCount,
+      lang,
+      t.patients_list_count_few,
+      t.patients_list_count_many,
+      t.patients_list_count_one,
+      totalCount,
+    ],
+  );
 
   return (
     <SplitView
@@ -204,43 +296,21 @@ export const PatientsTableSurface = memo(function PatientsTableSurface({
         sort={sortStack}
         onSortChange={onSortChange}
         onColumnFreezeChange={handleColumnFreezeChange}
-        isColumnFreezeDisabled={(column, nextFrozen) =>
-          nextFrozen &&
-          !frozenColumns.includes(column.id) &&
-          frozenColumns.length >= maxFrozenColumns
-        }
-        columnHeaderContextMenuLabels={{
-          column: tr.table_columns,
-          freeze: tr.table_columns_freeze,
-          unfreeze: tr.table_columns_unfreeze,
-          frozen: tr.table_columns_frozen,
-          freezeLimitReached: tr.table_columns_freeze_limit,
-        }}
+        isColumnFreezeDisabled={isColumnFreezeDisabled}
+        columnHeaderContextMenuLabels={columnHeaderContextMenuLabels}
         density={density}
-        rowId={(patient) => patient.id}
+        rowId={getPatientRowId}
         renderRowDetail={renderRowDetail}
         activeRowId={selectedId}
-        onRowClick={(patient) => onOpenPatient(patient.id)}
+        onRowClick={handleRowClick}
         loading={loading}
-        emptyState={<span className="text-sm text-muted-foreground">{emptyLabel}</span>}
+        emptyState={emptyStateNode}
         className={
           viewMode === "split" && detailOpen
             ? "min-h-[400px] rounded-none border-0 shadow-none"
             : "rounded-none border-0 shadow-none"
         }
-        footer={
-          <div className="flex items-center justify-between">
-            <span className="tabular-nums">
-              {formatPluralCount(lang, totalCount, {
-                one: t.patients_list_count_one,
-                few: t.patients_list_count_few,
-                many: t.patients_list_count_many,
-              }, {
-                count: filteredCount === totalCount ? `${totalCount}` : `${filteredCount} / ${totalCount}`,
-              })}
-            </span>
-          </div>
-        }
+        footer={footerNode}
       />
     </SplitView>
   );

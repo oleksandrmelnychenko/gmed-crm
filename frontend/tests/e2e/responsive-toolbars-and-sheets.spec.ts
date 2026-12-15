@@ -98,9 +98,9 @@ test("B-05: the new-appointment sheet at 768 px shows the whole date and times",
   await page.setViewportSize({ width: 768, height: 1024 });
   await mount(page, "ru");
   await page.goto(`/appointments?patient=${PATIENT_ID}&create=1`);
-  const sheet = page.getByRole("dialog").filter({ has: page.locator(".MuiPickersSectionList-root") }).first();
+  const sheet = page.getByRole("dialog").filter({ has: page.locator('[data-slot="picker-sections"]') }).first();
   await expect(sheet).toBeVisible();
-  const fields = sheet.locator(".MuiPickersSectionList-root");
+  const fields = sheet.locator('[data-slot="picker-sections"]');
   await expect(fields.first()).toBeVisible();
   expect(await fields.count()).toBeGreaterThanOrEqual(3);
   const cut = await fields.evaluateAll((nodes) =>
@@ -117,8 +117,8 @@ test("B-05: the new-appointment sheet at 1440 px keeps date and times in one row
   await page.setViewportSize({ width: 1440, height: 900 });
   await mount(page, "ru");
   await page.goto(`/appointments?patient=${PATIENT_ID}&create=1`);
-  const sheet = page.getByRole("dialog").filter({ has: page.locator(".MuiPickersSectionList-root") }).first();
-  const fields = sheet.locator(".MuiPickersSectionList-root");
+  const sheet = page.getByRole("dialog").filter({ has: page.locator('[data-slot="picker-sections"]') }).first();
+  const fields = sheet.locator('[data-slot="picker-sections"]');
   await expect(fields.first()).toBeVisible();
   const tops = await fields.evaluateAll((nodes) => nodes.slice(0, 3).map((node) => Math.round(node.getBoundingClientRect().top)));
   expect(new Set(tops).size).toBe(1);

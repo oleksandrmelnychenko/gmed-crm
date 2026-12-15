@@ -17,3 +17,4 @@ pub mod state;
 pub mod telemetry;
 pub mod video_service;
 pub mod websocket;
+pub mod workflow_lifecycle;

@@ -14,12 +14,15 @@ pub(super) async fn list_assignments(
         Role::Concierge,
     ])?;
 
-    if !has_patient_access(&state, &auth, patient_uuid).await? && auth.role != Role::Ceo {
+    let (has_access, policies) = tokio::try_join!(
+        Box::pin(has_patient_access(&state, &auth, patient_uuid)),
+        Box::pin(load_patient_field_policies(&state, &auth)),
+    )?;
+    if !has_access && auth.role != Role::Ceo {
         return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
     }
 
     let can_view_staff_emails = auth.can(Capability::UsersView);
-    let policies = load_patient_field_policies(&state, &auth).await?;
     let can_view_portal_emails = matches!(
         field_access(&policies, "email", auth.role.has_full_access()),
         Some(FieldAccess::Visible)
@@ -224,7 +227,6 @@ pub(super) async fn list_patient_appointments(
     Extension(auth): Extension<AuthUser>,
     Path(patient_uuid): Path<Uuid>,
 ) -> Result<Json<Vec<Value>>, axum::response::Response> {
-    auth.require_capability(Capability::AppointmentsView)?;
     auth.require_capability(Capability::AppointmentsView)?;
     ensure_patient_visible(&state, &auth, patient_uuid).await?;
 
@@ -453,89 +455,96 @@ pub(super) async fn get_patient_service_report(
     auth.require_capability(Capability::InvoicesView)?;
     ensure_patient_visible(&state, &auth, patient_uuid).await?;
 
-    let summary_row = sqlx::query(
-        r#"SELECT COUNT(*) AS service_count,
-                  COUNT(*) FILTER (
-                      WHERE ol.delivered_at IS NOT NULL
-                         OR ol.status IN ('delivered', 'approved', 'invoiced')
-                  ) AS delivered_count,
-                  COUNT(*) FILTER (
-                      WHERE ol.approved_at IS NOT NULL
-                         OR ol.status IN ('approved', 'invoiced')
-                  ) AS approved_count,
-                  -- Pass-through lines are re-billed at 0 %.
-                  COALESCE(
-                      SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (
-                          CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100
-                      ))),
-                      0
-                  ) AS total_gross,
-                  MIN(COALESCE(ol.approved_at, ol.delivered_at, ol.created_at)) AS first_service_at,
-                  MAX(COALESCE(ol.approved_at, ol.delivered_at, ol.created_at)) AS last_service_at
-           FROM order_leistungen ol
-           JOIN orders o ON o.id = ol.order_id
-           WHERE o.patient_id = $1"#,
-    )
-    .bind(patient_uuid)
-    .fetch_one(&state.db)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, patient_id = %patient_uuid, "Failed to load patient service report summary");
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to load patient service report",
+    let summary_row_fut = async {
+        sqlx::query(
+            r#"SELECT COUNT(*) AS service_count,
+                      COUNT(*) FILTER (
+                          WHERE ol.delivered_at IS NOT NULL
+                             OR ol.status IN ('delivered', 'approved', 'invoiced')
+                      ) AS delivered_count,
+                      COUNT(*) FILTER (
+                          WHERE ol.approved_at IS NOT NULL
+                             OR ol.status IN ('approved', 'invoiced')
+                      ) AS approved_count,
+                      -- Pass-through lines are re-billed at 0 %.
+                      COALESCE(
+                          SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (
+                              CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100
+                          ))),
+                          0
+                      ) AS total_gross,
+                      MIN(COALESCE(ol.approved_at, ol.delivered_at, ol.created_at)) AS first_service_at,
+                      MAX(COALESCE(ol.approved_at, ol.delivered_at, ol.created_at)) AS last_service_at
+               FROM order_leistungen ol
+               JOIN orders o ON o.id = ol.order_id
+               WHERE o.patient_id = $1"#,
         )
-    })?;
+        .bind(patient_uuid)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, patient_id = %patient_uuid, "Failed to load patient service report summary");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load patient service report",
+            )
+        })
+    };
 
-    let item_rows = sqlx::query(
-        r#"SELECT ol.id,
-                  o.id AS order_id,
-                  o.order_number,
-                  ol.description,
-                  ol.status,
-                  ol.quantity,
-                  ol.unit_price,
-                  ol.currency,
-                  -- The billed rate: pass-through lines are re-billed at 0 %.
-                  CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END AS vat_rate,
-                  ol.discount_percent,
-                  order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) AS line_net,
-                  (order_line_net(ol.quantity, ol.unit_price, ol.discount_percent)
-                      * (CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100))
-                      AS line_vat,
-                  (order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (
-                      CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100
-                  ))) AS line_gross,
-                  ol.provider_id,
-                  p.name AS provider_name,
-                  ol.doctor_id,
-                  d.name AS doctor_name,
-                  ol.is_cost_passthrough,
-                  ol.notes,
-                  ol.source_interpreter_report_id,
-                  source_report.report_text AS source_report_text,
-                  ol.delivered_at,
-                  ol.approved_at,
-                  COALESCE(ol.approved_at, ol.delivered_at, ol.created_at) AS effective_at
-           FROM order_leistungen ol
-           JOIN orders o ON o.id = ol.order_id
-           LEFT JOIN interpreter_reports source_report
-             ON source_report.id = ol.source_interpreter_report_id
-           LEFT JOIN providers p ON p.id = ol.provider_id
-           LEFT JOIN provider_doctors d ON d.id = ol.doctor_id
-           WHERE o.patient_id = $1
-           ORDER BY effective_at DESC, ol.created_at DESC"#,
-    )
-    .bind(patient_uuid)
-    .fetch_all(&state.db)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, patient_id = %patient_uuid, "Failed to load patient service report items");
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to load patient service report",
+    let item_rows_fut = async {
+        sqlx::query(
+            r#"SELECT ol.id,
+                      o.id AS order_id,
+                      o.order_number,
+                      ol.description,
+                      ol.status,
+                      ol.quantity,
+                      ol.unit_price,
+                      ol.currency,
+                      -- The billed rate: pass-through lines are re-billed at 0 %.
+                      CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END AS vat_rate,
+                      ol.discount_percent,
+                      order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) AS line_net,
+                      (order_line_net(ol.quantity, ol.unit_price, ol.discount_percent)
+                          * (CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100))
+                          AS line_vat,
+                      (order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (
+                          CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100
+                      ))) AS line_gross,
+                      ol.provider_id,
+                      p.name AS provider_name,
+                      ol.doctor_id,
+                      d.name AS doctor_name,
+                      ol.is_cost_passthrough,
+                      ol.notes,
+                      ol.source_interpreter_report_id,
+                      source_report.report_text AS source_report_text,
+                      ol.delivered_at,
+                      ol.approved_at,
+                      COALESCE(ol.approved_at, ol.delivered_at, ol.created_at) AS effective_at
+               FROM order_leistungen ol
+               JOIN orders o ON o.id = ol.order_id
+               LEFT JOIN interpreter_reports source_report
+                 ON source_report.id = ol.source_interpreter_report_id
+               LEFT JOIN providers p ON p.id = ol.provider_id
+               LEFT JOIN provider_doctors d ON d.id = ol.doctor_id
+               WHERE o.patient_id = $1
+               ORDER BY effective_at DESC, ol.created_at DESC"#,
         )
-    })?;
+        .bind(patient_uuid)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, patient_id = %patient_uuid, "Failed to load patient service report items");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load patient service report",
+            )
+        })
+    };
+
+    let (summary_row, item_rows) =
+        tokio::try_join!(Box::pin(summary_row_fut), Box::pin(item_rows_fut),)?;
 
     let service_count = summary_row
         .try_get::<i64, _>("service_count")
@@ -715,29 +724,36 @@ pub(super) async fn assign_patient(
         }
     }
 
-    let assignment_already_active = sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(
-               SELECT 1
-               FROM patient_assignments
-               WHERE patient_id = $1
-                 AND user_id = $2
-                 AND revoked_at IS NULL
-           )"#,
-    )
-    .bind(patient_uuid)
-    .bind(body.user_id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, patient_id = %patient_uuid, user_id = %body.user_id, "Failed to inspect existing patient assignment");
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to validate assignment target",
+    let assignment_already_active_fut = async {
+        sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS(
+                   SELECT 1
+                   FROM patient_assignments
+                   WHERE patient_id = $1
+                     AND user_id = $2
+                     AND revoked_at IS NULL
+               )"#,
         )
-    })?;
+        .bind(patient_uuid)
+        .bind(body.user_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, patient_id = %patient_uuid, user_id = %body.user_id, "Failed to inspect existing patient assignment");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to validate assignment target",
+            )
+        })
+    };
 
-    let patient_context =
-        load_patient_assignment_notification_context(&state, patient_uuid).await?;
+    let (assignment_already_active, patient_context) = tokio::try_join!(
+        Box::pin(assignment_already_active_fut),
+        Box::pin(load_patient_assignment_notification_context(
+            &state,
+            patient_uuid,
+        )),
+    )?;
 
     sqlx::query(
         "INSERT INTO patient_assignments (patient_id, user_id, assigned_by, source)
@@ -918,36 +934,39 @@ pub(super) async fn revoke_assignment(
         Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
         Err(response) => return response,
     }
-    let patient_context =
-        match load_patient_assignment_notification_context(&state, patient_id).await {
-            Ok(context) => context,
-            Err(response) => return response,
-        };
-    let target = match sqlx::query(
-        r#"SELECT u.role, pa.source
-           FROM patient_assignments pa
-           JOIN users u ON u.id = pa.user_id
-           WHERE pa.patient_id = $1 AND pa.user_id = $2 AND pa.revoked_at IS NULL"#,
-    )
-    .bind(patient_id)
-    .bind(body.user_id)
-    .fetch_optional(&state.db)
-    .await
-    {
-        Ok(Some(row)) => row,
-        Ok(None) => {
-            return err(
-                StatusCode::NOT_FOUND,
-                "Assignment not found or already revoked",
-            );
-        }
-        Err(e) => {
+    let target_fut = async {
+        sqlx::query(
+            r#"SELECT u.role, pa.source
+               FROM patient_assignments pa
+               JOIN users u ON u.id = pa.user_id
+               WHERE pa.patient_id = $1 AND pa.user_id = $2 AND pa.revoked_at IS NULL"#,
+        )
+        .bind(patient_id)
+        .bind(body.user_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|e| {
             tracing::error!(error = %e, patient_id = %patient_id, target_user = %body.user_id, "Failed to load target assignment for revoke");
-            return err(
+            err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to revoke assignment",
-            );
-        }
+            )
+        })
+    };
+    let (patient_context, target) = match tokio::try_join!(
+        Box::pin(load_patient_assignment_notification_context(
+            &state, patient_id
+        )),
+        Box::pin(target_fut),
+    ) {
+        Ok(values) => values,
+        Err(response) => return response,
+    };
+    let Some(target) = target else {
+        return err(
+            StatusCode::NOT_FOUND,
+            "Assignment not found or already revoked",
+        );
     };
     let target_role = target.try_get::<String, _>("role").unwrap_or_default();
     let target_source = target.try_get::<String, _>("source").unwrap_or_default();

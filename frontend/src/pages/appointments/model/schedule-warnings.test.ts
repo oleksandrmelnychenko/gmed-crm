@@ -238,4 +238,81 @@ describe("buildLocalScheduleWarnings across days", () => {
     });
     expect(additionalOverlapWithExistingPrimary.map((w) => w.scope)).toEqual(["doctor"]);
   });
+
+  it("collects owner, doctor, and clinic overlaps in deterministic order in a single pass", () => {
+    const items = [
+      {
+        id: "self",
+        date: "2026-12-11",
+        time_start: "10:00",
+        time_end: "11:00",
+        status: "planned",
+        owner_user_id: "owner-1",
+        doctor_id: "doc-1",
+        provider_id: "prov-1",
+      },
+      {
+        id: "cancelled",
+        date: "2026-12-11",
+        time_start: "10:00",
+        time_end: "11:00",
+        status: "cancelled",
+        owner_user_id: "owner-1",
+        doctor_id: "doc-1",
+        provider_id: "prov-1",
+      },
+      {
+        id: "all-three",
+        date: "2026-12-11",
+        time_start: "10:15",
+        time_end: "10:45",
+        status: "confirmed",
+        owner_user_id: "owner-1",
+        doctor_id: "doc-2",
+        additional_doctors: [
+          {
+            provider_id: "prov-2",
+            provider_name: "Klinik B",
+            doctor_id: "doc-extra",
+            doctor_name: "Dr. Extra",
+          },
+        ],
+        provider_id: "prov-1",
+      },
+      {
+        id: "non-overlapping",
+        date: "2026-12-11",
+        time_start: "12:00",
+        time_end: "13:00",
+        status: "planned",
+        owner_user_id: "owner-1",
+        doctor_id: "doc-1",
+        provider_id: "prov-1",
+      },
+    ] as AppointmentListItem[];
+
+    const warnings = buildLocalScheduleWarnings(items, {
+      appointmentId: "self",
+      date: "2026-12-11",
+      timeStart: "10:00",
+      timeEnd: "11:00",
+      ownerUserId: "owner-1",
+      doctorId: "doc-1",
+      additionalDoctorIds: ["doc-extra"],
+      providerId: "prov-1",
+    });
+
+    expect(warnings.map((w) => w.scope)).toEqual(["owner", "doctor", "clinic"]);
+    for (const warning of warnings) {
+      expect(warning.items.map((item) => item.id)).toEqual(["all-three"]);
+    }
+
+    expect(
+      buildLocalScheduleWarnings(items, {
+        date: "2026-12-11",
+        timeStart: "10:00",
+        timeEnd: "11:00",
+      }),
+    ).toEqual([]);
+  });
 });

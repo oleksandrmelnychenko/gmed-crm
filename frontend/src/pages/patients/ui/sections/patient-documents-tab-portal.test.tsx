@@ -1,5 +1,3 @@
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -145,56 +143,52 @@ describe("Staff patient documents portal-release UX", () => {
 
   it("shows visibility hint and opt-in immediate portal release checkbox on upload only for active patient_visible docs", () => {
     const activeHtml = renderToStaticMarkup(
-      <LocalizationProvider dateAdapter={AdapterDayjs}>
-        <MemoizedPatientDocumentUploadDialog
-          open
-          patientId="pat-1"
-          orders={[]}
-          appointments={[]}
-          dictionary={{ common_active: "OK", common_failed_create: "Err" }}
-          l={(key) => key}
-          lang="ru"
-          textareaClassName=""
-          statusLabel={(value) => value}
-          formatDate={(value) => value ?? "—"}
-          onOpenChange={() => {}}
-          onSaved={() => {}}
-          onError={() => {}}
-          initialForm={{
-            ...blankDocumentUploadForm(),
-            status: "active",
-            visibility: "patient_visible",
-          }}
-        />
-      </LocalizationProvider>,
+      <MemoizedPatientDocumentUploadDialog
+        open
+        patientId="pat-1"
+        orders={[]}
+        appointments={[]}
+        dictionary={{ common_active: "OK", common_failed_create: "Err" }}
+        l={(key) => key}
+        lang="ru"
+        textareaClassName=""
+        statusLabel={(value) => value}
+        formatDate={(value) => value ?? "—"}
+        onOpenChange={() => {}}
+        onSaved={() => {}}
+        onError={() => {}}
+        initialForm={{
+          ...blankDocumentUploadForm(),
+          status: "active",
+          visibility: "patient_visible",
+        }}
+      />,
     );
     expect(activeHtml).toContain('data-testid="upload-portal-visibility-hint"');
     expect(activeHtml).toContain('data-testid="upload-release-to-portal-checkbox"');
     expect(activeHtml).toContain("Сразу выпустить в портал");
 
     const draftHtml = renderToStaticMarkup(
-      <LocalizationProvider dateAdapter={AdapterDayjs}>
-        <MemoizedPatientDocumentUploadDialog
-          open
-          patientId="pat-1"
-          orders={[]}
-          appointments={[]}
-          dictionary={{ common_active: "OK", common_failed_create: "Err" }}
-          l={(key) => key}
-          lang="de"
-          textareaClassName=""
-          statusLabel={(value) => value}
-          formatDate={(value) => value ?? "—"}
-          onOpenChange={() => {}}
-          onSaved={() => {}}
-          onError={() => {}}
-          initialForm={{
-            ...blankDocumentUploadForm(),
-            status: "draft",
-            visibility: "patient_visible",
-          }}
-        />
-      </LocalizationProvider>,
+      <MemoizedPatientDocumentUploadDialog
+        open
+        patientId="pat-1"
+        orders={[]}
+        appointments={[]}
+        dictionary={{ common_active: "OK", common_failed_create: "Err" }}
+        l={(key) => key}
+        lang="de"
+        textareaClassName=""
+        statusLabel={(value) => value}
+        formatDate={(value) => value ?? "—"}
+        onOpenChange={() => {}}
+        onSaved={() => {}}
+        onError={() => {}}
+        initialForm={{
+          ...blankDocumentUploadForm(),
+          status: "draft",
+          visibility: "patient_visible",
+        }}
+      />,
     );
     expect(draftHtml).toContain('data-testid="upload-portal-visibility-hint"');
     expect(draftHtml).toContain("Entwurf");

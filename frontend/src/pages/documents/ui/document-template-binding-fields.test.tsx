@@ -1,5 +1,3 @@
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -9,15 +7,13 @@ import { DocumentTemplateBindingFields } from "@/pages/documents/ui/document-tem
 describe("DocumentTemplateBindingFields", () => {
   it("offers staff no consent-option checkbox for the consent form, only recipients and signing place", () => {
     const markup = renderToStaticMarkup(
-      <LocalizationProvider dateAdapter={AdapterDayjs}>
-        <DocumentTemplateBindingFields
-          fields={DOCUMENT_BINDING_FIELDS.privacy_consents}
-          bindings={{}}
-          lang="ru"
-          templateId="privacy_consents"
-          onChange={vi.fn()}
-        />
-      </LocalizationProvider>,
+      <DocumentTemplateBindingFields
+        fields={DOCUMENT_BINDING_FIELDS.privacy_consents}
+        bindings={{}}
+        lang="ru"
+        templateId="privacy_consents"
+        onChange={vi.fn()}
+      />,
     );
 
     expect(markup).not.toContain('type="checkbox"');
@@ -29,19 +25,17 @@ describe("DocumentTemplateBindingFields", () => {
 
   it("renders responsive mobile cards alongside the desktop table for service lines with 16px mobile inputs", () => {
     const markup = renderToStaticMarkup(
-      <LocalizationProvider dateAdapter={AdapterDayjs}>
-        <DocumentTemplateBindingFields
-          fields={DOCUMENT_BINDING_FIELDS.cost_estimate}
-          bindings={{
-            service_lines_text: JSON.stringify([
-              { description: "Beratung", line_total: "150,00 EUR" },
-            ]),
-          }}
-          lang="de"
-          templateId="cost_estimate"
-          onChange={vi.fn()}
-        />
-      </LocalizationProvider>,
+      <DocumentTemplateBindingFields
+        fields={DOCUMENT_BINDING_FIELDS.cost_estimate}
+        bindings={{
+          service_lines_text: JSON.stringify([
+            { description: "Beratung", line_total: "150,00 EUR" },
+          ]),
+        }}
+        lang="de"
+        templateId="cost_estimate"
+        onChange={vi.fn()}
+      />,
     );
 
     expect(markup).toContain('data-testid="service-lines-mobile-cards"');

@@ -1,5 +1,3 @@
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -103,21 +101,19 @@ function renderEdit(
   orderPeriod?: { dateFrom?: string | null; dateTo?: string | null } | null,
 ) {
   return renderToStaticMarkup(
-    <LocalizationProvider dateAdapter={AdapterDayjs}>
-      <MemoizedEditAppointmentSection
-        detail={makeDetail(detailOverrides)}
-        appointments={[]}
-        providers={[{ id: "prov-1", name: "Charité", provider_type: "medical" } as never]}
-        taxonomyNodes={[]}
-        staff={[]}
-        interpreters={[]}
-        permissions={{ canEditSchedule: true, canManageStatus: true, canManageChecklist: true }}
-        orderPeriod={orderPeriod}
-        showSummary={false}
-        open
-        onSaved={() => {}}
-      />
-    </LocalizationProvider>,
+    <MemoizedEditAppointmentSection
+      detail={makeDetail(detailOverrides)}
+      appointments={[]}
+      providers={[{ id: "prov-1", name: "Charité", provider_type: "medical" } as never]}
+      taxonomyNodes={[]}
+      staff={[]}
+      interpreters={[]}
+      permissions={{ canEditSchedule: true, canManageStatus: true, canManageChecklist: true }}
+      orderPeriod={orderPeriod}
+      showSummary={false}
+      open
+      onSaved={() => {}}
+    />,
   );
 }
 

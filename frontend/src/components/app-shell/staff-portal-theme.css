@@ -141,19 +141,18 @@
   ) {
     font-size: 16px;
   }
-  .staff-portal-theme .MuiPickersInputBase-root {
+  .staff-portal-theme [data-slot="picker-root"] {
     min-height: 44px;
     height: auto;
   }
   .staff-portal-theme :is(
-    .MuiPickersInputBase-input,
-    .MuiPickersInputBase-sectionsContainer,
-    .MuiPickersSectionList-sectionContent,
-    .MuiPickersInputBase-sectionContent
+    [data-slot="picker-input"],
+    [data-slot="picker-sections"],
+    [data-slot="picker-segment"]
   ) {
     font-size: 16px;
   }
-  .staff-portal-theme .MuiPickersInputBase-root .MuiIconButton-root {
+  .staff-portal-theme [data-slot="picker-root"] [data-slot="picker-trigger"] {
     min-width: 40px;
     min-height: 40px;
   }

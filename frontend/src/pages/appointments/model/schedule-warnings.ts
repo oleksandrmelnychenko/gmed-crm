@@ -5,7 +5,6 @@ import type {
   AppointmentListItem,
   ConflictSummary,
   LocalScheduleWarning,
-  LocalScheduleWarningScope,
 } from "@/pages/appointments/model/types";
 import { useLanguageBound } from "@/lib/i18n";
 
@@ -63,60 +62,84 @@ export function buildLocalScheduleWarnings(
     payload.timeEnd || null,
     payload.endDate,
   );
+  if (!targetWindow) return [];
 
-  const scopes: Array<{
-    scope: LocalScheduleWarningScope;
-    label: string;
-    match: (item: AppointmentListItem) => boolean;
-  }> = [
-    {
-      scope: "owner",
-      label: tr?.patients_assign_owner ?? appointmentText("appointments_schedule_scope_owner"),
-      match: (item) =>
-        Boolean(payload.ownerUserId) &&
-        item.owner_user_id === payload.ownerUserId,
-    },
-    {
-      scope: "doctor",
-      label: tr?.common_doctor ?? appointmentText("appointments_schedule_scope_doctor"),
-      match: (item) => {
-        const targetIds = new Set(
-          [payload.doctorId ?? "", ...(payload.additionalDoctorIds ?? [])].filter(Boolean),
-        );
-        if (targetIds.size === 0) return false;
-        if (item.doctor_id && targetIds.has(item.doctor_id)) return true;
-        return (item.additional_doctors ?? []).some((extra) =>
-          targetIds.has(extra.doctor_id),
-        );
-      },
-    },
-    {
-      scope: "clinic",
-      label: tr?.common_provider ?? appointmentText("appointments_schedule_scope_clinic"),
-      match: (item) =>
-        Boolean(payload.providerId) && item.provider_id === payload.providerId,
-    },
-  ];
+  const targetOwnerId = payload.ownerUserId || null;
+  const targetProviderId = payload.providerId || null;
+  const targetDoctorIds = new Set<string>();
+  if (payload.doctorId) targetDoctorIds.add(payload.doctorId);
+  if (payload.additionalDoctorIds) {
+    for (const doctorId of payload.additionalDoctorIds) {
+      if (doctorId) targetDoctorIds.add(doctorId);
+    }
+  }
+  const hasDoctorScope = targetDoctorIds.size > 0;
+
+  if (!targetOwnerId && !hasDoctorScope && !targetProviderId) {
+    return [];
+  }
+
+  const ownerItems: AppointmentListItem[] = [];
+  const doctorItems: AppointmentListItem[] = [];
+  const clinicItems: AppointmentListItem[] = [];
+
+  for (const item of items) {
+    if (item.id === payload.appointmentId || item.status === "cancelled") {
+      continue;
+    }
+
+    const matchesOwner =
+      targetOwnerId !== null && item.owner_user_id === targetOwnerId;
+    const matchesDoctor =
+      hasDoctorScope &&
+      ((item.doctor_id != null && targetDoctorIds.has(item.doctor_id)) ||
+        Boolean(
+          item.additional_doctors?.some((extra) =>
+            targetDoctorIds.has(extra.doctor_id),
+          ),
+        ));
+    const matchesClinic =
+      targetProviderId !== null && item.provider_id === targetProviderId;
+
+    if (!matchesOwner && !matchesDoctor && !matchesClinic) {
+      continue;
+    }
+
+    if (
+      !overlaps(
+        slotWindow(item.date, item.time_start, item.time_end, item.end_date),
+        targetWindow,
+      )
+    ) {
+      continue;
+    }
+
+    if (matchesOwner) ownerItems.push(item);
+    if (matchesDoctor) doctorItems.push(item);
+    if (matchesClinic) clinicItems.push(item);
+  }
 
   const warnings: LocalScheduleWarning[] = [];
-  for (const scope of scopes) {
-    const scopeItems = items.filter((item) => {
-        if (item.id === payload.appointmentId || item.status === "cancelled") {
-          return false;
-        }
-        if (!scope.match(item)) return false;
-        return overlaps(
-          slotWindow(item.date, item.time_start, item.time_end, item.end_date),
-          targetWindow,
-        );
-      });
-    if (scopeItems.length > 0) {
-      warnings.push({
-        scope: scope.scope,
-        label: scope.label,
-        items: scopeItems,
-      });
-    }
+  if (ownerItems.length > 0) {
+    warnings.push({
+      scope: "owner",
+      label: tr?.patients_assign_owner ?? appointmentText("appointments_schedule_scope_owner"),
+      items: ownerItems,
+    });
+  }
+  if (doctorItems.length > 0) {
+    warnings.push({
+      scope: "doctor",
+      label: tr?.common_doctor ?? appointmentText("appointments_schedule_scope_doctor"),
+      items: doctorItems,
+    });
+  }
+  if (clinicItems.length > 0) {
+    warnings.push({
+      scope: "clinic",
+      label: tr?.common_provider ?? appointmentText("appointments_schedule_scope_clinic"),
+      items: clinicItems,
+    });
   }
   return warnings;
 }

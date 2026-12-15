@@ -84,42 +84,6 @@ pub(super) async fn list_patients(
         auth.role,
         Role::Ceo | Role::CeoAssistant | Role::PatientManager | Role::Billing
     );
-    let policies = load_patient_field_policies(&state, &auth).await?;
-    let (search_fields_sql, search_phone_allowed) =
-        patient_list_search_fields_sql(&policies, auth.role.has_full_access());
-    let view_rule_scope = load_patient_view_rule_scope(&state, &auth).await?;
-    let requires_patient_assignment = access::requires_patient_assignment(auth.role);
-    let baseline_patient_ids = if requires_patient_assignment {
-        let mut patient_ids = access::load_active_patient_assignment_set(&state.db, auth.user_id)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, user_id = %auth.user_id, "Failed to load patient access scope");
-                err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to validate patient access",
-                )
-            })?;
-        if auth.role == Role::Concierge {
-            patient_ids.extend(
-                access::load_active_concierge_task_patient_access_set(&state.db, auth.user_id)
-                    .await
-                    .map_err(|e| {
-                        tracing::error!(error = %e, user_id = %auth.user_id, "Failed to load Concierge task patient scope");
-                        err(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "Failed to validate patient access",
-                        )
-                    })?,
-            );
-        }
-        patient_ids
-    } else {
-        HashSet::new()
-    };
-    let baseline_patient_ids = baseline_patient_ids.iter().copied().collect::<Vec<_>>();
-    let allowed_record_ids = view_rule_scope.allowed_record_ids().collect::<Vec<_>>();
-    let record_rule_ids = view_rule_scope.record_rule_ids().collect::<Vec<_>>();
-    let all_view_decision = view_rule_scope.all_decision();
     let lifecycle = query
         .lifecycle
         .as_deref()
@@ -145,24 +109,78 @@ pub(super) async fn list_patients(
             }
         }
     }
-
-    let include_portal_access = matches!(
-        auth.role,
-        Role::Ceo | Role::CeoAssistant | Role::PatientManager
-    );
-    let birthday_sql = match query.birthday.as_deref().map(str::trim) {
-        None | Some("") => String::new(),
-        Some("today") if birth_date_visible(&state, &auth).await? => format!(
-            "AND {}",
-            crate::services::patient_birthdays::active_birthday_condition("CURRENT_DATE")
-        ),
-        Some("today") => "AND false".to_string(),
+    let birthday_today_filter = match query.birthday.as_deref().map(str::trim) {
+        None | Some("") => false,
+        Some("today") => true,
         Some(_) => {
             return Err(err(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Invalid birthday filter",
             ));
         }
+    };
+
+    let requires_patient_assignment = access::requires_patient_assignment(auth.role);
+    let active_assignments_fut = async {
+        if requires_patient_assignment {
+            access::load_active_patient_assignment_set(&state.db, auth.user_id)
+                .await
+                .map_err(|e| {
+                    tracing::error!(error = %e, user_id = %auth.user_id, "Failed to load patient access scope");
+                    err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to validate patient access",
+                    )
+                })
+        } else {
+            Ok(HashSet::new())
+        }
+    };
+    let concierge_assignments_fut = async {
+        if requires_patient_assignment && auth.role == Role::Concierge {
+            access::load_active_concierge_task_patient_access_set(&state.db, auth.user_id)
+                .await
+                .map_err(|e| {
+                    tracing::error!(error = %e, user_id = %auth.user_id, "Failed to load Concierge task patient scope");
+                    err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to validate patient access",
+                    )
+                })
+        } else {
+            Ok(HashSet::new())
+        }
+    };
+    let (policies, view_rule_scope, mut baseline_patient_id_set, concierge_patient_ids) = tokio::try_join!(
+        Box::pin(load_patient_field_policies(&state, &auth)),
+        Box::pin(load_patient_view_rule_scope(&state, &auth)),
+        Box::pin(active_assignments_fut),
+        Box::pin(concierge_assignments_fut),
+    )?;
+    baseline_patient_id_set.extend(concierge_patient_ids);
+    let (search_fields_sql, search_phone_allowed) =
+        patient_list_search_fields_sql(&policies, auth.role.has_full_access());
+    let baseline_patient_ids = baseline_patient_id_set.iter().copied().collect::<Vec<_>>();
+    let allowed_record_ids = view_rule_scope.allowed_record_ids().collect::<Vec<_>>();
+    let record_rule_ids = view_rule_scope.record_rule_ids().collect::<Vec<_>>();
+    let all_view_decision = view_rule_scope.all_decision();
+
+    let include_portal_access = matches!(
+        auth.role,
+        Role::Ceo | Role::CeoAssistant | Role::PatientManager
+    );
+    let birthday_sql = if !birthday_today_filter {
+        String::new()
+    } else if matches!(
+        field_access(&policies, "birth_date", auth.role.has_full_access()),
+        Some(FieldAccess::Visible)
+    ) {
+        format!(
+            "AND {}",
+            crate::services::patient_birthdays::active_birthday_condition("CURRENT_DATE")
+        )
+    } else {
+        "AND false".to_string()
     };
     let list_sql = format!(
         r#"WITH patient_currencies AS (
@@ -474,6 +492,7 @@ pub(super) async fn list_patients(
     match rows {
         Ok(rows) => {
             let mut patients = Vec::with_capacity(rows.len());
+            let mut patient_ids = Vec::with_capacity(rows.len());
             let mut with_ledger: Vec<(usize, Uuid, Option<String>)> = Vec::new();
             for r in rows {
                 let patient_id: Uuid = r.try_get("id").map_err(|_| {
@@ -484,7 +503,7 @@ pub(super) async fn list_patients(
                 })?;
 
                 let baseline_allows =
-                    !requires_patient_assignment || baseline_patient_ids.contains(&patient_id);
+                    !requires_patient_assignment || baseline_patient_id_set.contains(&patient_id);
                 if !view_rule_scope
                     .decision(patient_id)
                     .unwrap_or(baseline_allows)
@@ -557,30 +576,54 @@ pub(super) async fn list_patients(
                 {
                     with_ledger.push((patients.len(), patient_id, row_currency));
                 }
+                patient_ids.push(patient_id);
                 patients.push(summary);
             }
-            let mut summaries = Vec::with_capacity(with_ledger.len());
-            for chunk in with_ledger.chunks(8) {
+
+            const BALANCE_SUMMARY_CONCURRENCY: usize = 8;
+            let balances_fut = async {
+                let mut summaries = Vec::with_capacity(with_ledger.len());
+                let mut pending = with_ledger.into_iter();
                 let mut tasks = tokio::task::JoinSet::new();
-                for (index, patient_id, currency) in chunk {
-                    let state = state.clone();
-                    let index = *index;
-                    let patient_id = *patient_id;
-                    let currency = currency.clone();
-                    tasks.spawn(async move {
-                        (
-                            index,
-                            crate::routes::patient_financials::staff_balance_summary(
-                                &state, patient_id, currency,
+                let spawn_next =
+                    |tasks: &mut tokio::task::JoinSet<(usize, Result<Value, sqlx::Error>)>,
+                     (index, patient_id, currency): (usize, Uuid, Option<String>),
+                     state: AppState| {
+                        tasks.spawn(async move {
+                            (
+                                index,
+                                crate::routes::patient_financials::staff_balance_summary(
+                                    &state, patient_id, currency,
+                                )
+                                .await,
                             )
-                            .await,
-                        )
-                    });
+                        });
+                    };
+                for _ in 0..BALANCE_SUMMARY_CONCURRENCY {
+                    if let Some(item) = pending.next() {
+                        spawn_next(&mut tasks, item, state.clone());
+                    } else {
+                        break;
+                    }
                 }
                 while let Some(joined) = tasks.join_next().await {
                     match joined {
-                        Ok(value) => summaries.push(value),
+                        Ok((index, Ok(summary))) => {
+                            summaries.push((index, summary));
+                            if let Some(next_item) = pending.next() {
+                                spawn_next(&mut tasks, next_item, state.clone());
+                            }
+                        }
+                        Ok((_, Err(error))) => {
+                            tasks.abort_all();
+                            tracing::error!(%error, "load the patient balance for the list");
+                            return Err(err(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                "Failed to list patients",
+                            ));
+                        }
                         Err(error) => {
+                            tasks.abort_all();
                             tracing::error!(%error, "patient balance task");
                             return Err(err(
                                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -589,40 +632,36 @@ pub(super) async fn list_patients(
                         }
                     }
                 }
-            }
+                Ok(summaries)
+            };
+
+            let open_requests_fut = async {
+                if include_portal_access {
+                    crate::routes::portal_requests::load_open_patient_requests(
+                        &state.db,
+                        &patient_ids,
+                    )
+                    .await
+                    .map_err(|error| {
+                        tracing::error!(%error, "load open portal requests for the list");
+                        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to list patients")
+                    })
+                } else {
+                    Ok(std::collections::HashMap::new())
+                }
+            };
+
+            let (summaries, mut open_requests) =
+                tokio::try_join!(Box::pin(balances_fut), Box::pin(open_requests_fut),)?;
+
             for (index, summary) in summaries {
-                let summary = match summary {
-                    Ok(value) => value,
-                    Err(error) => {
-                        tracing::error!(%error, "load the patient balance for the list");
-                        return Err(err(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "Failed to list patients",
-                        ));
-                    }
-                };
                 if let Some(Value::Object(map)) = patients.get_mut(index) {
                     apply_staff_balance_summary(map, summary);
                 }
             }
             if include_portal_access {
-                let ids: Vec<Uuid> = patients
-                    .iter()
-                    .filter_map(|patient| patient.get("id")?.as_str()?.parse().ok())
-                    .collect();
-                let mut open_requests =
-                    crate::routes::portal_requests::load_open_patient_requests(&state.db, &ids)
-                        .await
-                        .map_err(|error| {
-                            tracing::error!(%error, "load open portal requests for the list");
-                            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to list patients")
-                        })?;
-                for patient in &mut patients {
-                    let id = patient
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .and_then(|value| value.parse::<Uuid>().ok());
-                    if let (Some(id), Value::Object(map)) = (id, patient) {
+                for (patient, id) in patients.iter_mut().zip(patient_ids) {
+                    if let Value::Object(map) = patient {
                         map.insert(
                             "open_portal_requests".to_string(),
                             Value::Array(open_requests.remove(&id).unwrap_or_default()),

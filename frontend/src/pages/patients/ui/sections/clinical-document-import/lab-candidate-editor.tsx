@@ -106,7 +106,7 @@ export function LabCandidateEditor({
           type="date"
           value={typeof candidate.normalized.measured_on === "string" ? candidate.normalized.measured_on : ""}
           disabled={snapshotReadOnly || !candidate.selected}
-          className="h-10 bg-field !text-foreground !opacity-100 [&_.MuiPickersInputBase-sectionContent]:!text-foreground [&_.MuiPickersInputBase-sectionsContainer]:!text-foreground [&_.MuiPickersSectionList-section]:!text-foreground"
+          className="h-10 bg-field !text-foreground !opacity-100 [&_[data-slot=picker-sections]]:!text-foreground [&_[data-slot=picker-segment]]:!text-foreground"
           onChange={(event) => {
             const nextNormalized = { ...candidate.normalized, measured_on: event.target.value };
             onPatch({ normalized: nextNormalized });

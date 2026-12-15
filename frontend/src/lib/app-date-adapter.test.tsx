@@ -1,20 +1,16 @@
-import { DateCalendar } from "@mui/x-date-pickers/DateCalendar";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import dayjs from "dayjs";
 import "dayjs/locale/de";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AppAdapterDayjs } from "./app-date-adapter";
+import { berlinNowDayjs, parsePickerValue, PickerCalendar } from "@/components/ui/date-time-input";
 
 const BERLIN_27_KYIV_28 = new Date("2026-09-27T21:30:00Z");
 const BERLIN_OCT_1_UTC_SEP_30 = new Date("2026-09-30T22:30:00Z");
 
 function renderCalendar(value?: string) {
   return renderToStaticMarkup(
-    <LocalizationProvider dateAdapter={AppAdapterDayjs} adapterLocale="de">
-      <DateCalendar value={value ? dayjs(value) : null} />
-    </LocalizationProvider>,
+    <PickerCalendar value={value ? dayjs(value) : null} lang="de" />,
   );
 }
 
@@ -22,7 +18,7 @@ function markedToday(markup: string): string | undefined {
   return /<button[^>]*aria-current="date"[^>]*>(\d+)</.exec(markup)?.[1];
 }
 
-describe("AppAdapterDayjs", () => {
+describe("Picker Berlin date handling", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
   });
@@ -32,24 +28,19 @@ describe("AppAdapterDayjs", () => {
   });
 
   it("reads 'now' as the Berlin wall clock", () => {
-    const adapter = new AppAdapterDayjs({ locale: "de" });
-
     vi.setSystemTime(BERLIN_27_KYIV_28);
-    expect(adapter.date().format("YYYY-MM-DD HH:mm")).toBe("2026-09-27 23:30");
-    expect(adapter.date(undefined, "system").format("YYYY-MM-DD HH:mm")).toBe("2026-09-27 23:30");
+    expect(berlinNowDayjs().format("YYYY-MM-DD HH:mm")).toBe("2026-09-27 23:30");
 
     vi.setSystemTime(BERLIN_OCT_1_UTC_SEP_30);
-    expect(adapter.date(undefined, "default").format("YYYY-MM-DD HH:mm")).toBe("2026-10-01 00:30");
+    expect(berlinNowDayjs().format("YYYY-MM-DD HH:mm")).toBe("2026-10-01 00:30");
   });
 
   it("keeps naive values as they are", () => {
-    const adapter = new AppAdapterDayjs();
-
     vi.setSystemTime(BERLIN_27_KYIV_28);
-    expect(adapter.date("2026-09-28").format("YYYY-MM-DD HH:mm")).toBe("2026-09-28 00:00");
-    expect(adapter.date("2026-09-27T23:45").format("YYYY-MM-DD HH:mm")).toBe("2026-09-27 23:45");
-    expect(adapter.date(null)).toBeNull();
-    expect(adapter.isSameDay(adapter.date(), adapter.date("2026-09-27"))).toBe(true);
+    expect(parsePickerValue("date", "2026-09-28")?.format("YYYY-MM-DD HH:mm")).toBe("2026-09-28 00:00");
+    expect(parsePickerValue("datetime-local", "2026-09-27T23:45")?.format("YYYY-MM-DD HH:mm")).toBe("2026-09-27 23:45");
+    expect(parsePickerValue("date", "")).toBeNull();
+    expect(berlinNowDayjs().isSame(dayjs("2026-09-27"), "day")).toBe(true);
   });
 
   it("marks the Berlin date as today in the calendar", () => {

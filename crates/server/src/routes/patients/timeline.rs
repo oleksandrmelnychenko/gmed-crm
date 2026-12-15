@@ -32,30 +32,32 @@ pub(super) async fn get_patient_timeline(
         Role::Ceo | Role::CeoAssistant | Role::PatientManager
     );
     let can_view_compliance = reads_every_patient_document;
-    let visible_document_ids: Option<Vec<Uuid>> = Some(
-        load_staff_visible_patient_document_ids(&state, &auth, patient_uuid, true)
-            .await?
-            .into_iter()
-            .collect(),
-    );
     let interpreter_team_scope = auth.role == Role::TeamleadInterpreter;
-    let linked_patient_view_rules = load_patient_view_rule_scope(&state, &auth).await?;
     let linked_patient_requires_assignment = access::requires_patient_assignment(auth.role);
-    let linked_patient_baseline_ids = if linked_patient_requires_assignment {
-        access::load_active_patient_assignment_set(&state.db, auth.user_id)
-            .await
-            .map_err(|error| {
-                tracing::error!(error = %error, user_id = %auth.user_id, "Failed to load timeline linked patient scope");
-                err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to validate patient access",
-                )
-            })?
-            .into_iter()
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
+    let visible_docs_fut =
+        load_staff_visible_patient_document_ids(&state, &auth, patient_uuid, true);
+    let linked_patient_baseline_fut = async {
+        if linked_patient_requires_assignment {
+            access::load_active_patient_assignment_set(&state.db, auth.user_id)
+                .await
+                .map(|ids| ids.into_iter().collect::<Vec<_>>())
+                .map_err(|error| {
+                    tracing::error!(error = %error, user_id = %auth.user_id, "Failed to load timeline linked patient scope");
+                    err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to validate patient access",
+                    )
+                })
+        } else {
+            Ok(Vec::new())
+        }
     };
+    let (visible_doc_set, linked_patient_view_rules, linked_patient_baseline_ids) = tokio::try_join!(
+        Box::pin(visible_docs_fut),
+        Box::pin(load_patient_view_rule_scope(&state, &auth)),
+        Box::pin(linked_patient_baseline_fut),
+    )?;
+    let visible_document_ids: Option<Vec<Uuid>> = Some(visible_doc_set.into_iter().collect());
     let linked_allowed_record_ids = linked_patient_view_rules
         .allowed_record_ids()
         .collect::<Vec<_>>();

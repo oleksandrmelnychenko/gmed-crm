@@ -516,15 +516,21 @@ function normalizeEstimateText(value: string | null | undefined): string {
   return (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-function titleMatchesAliases(title: string | null | undefined, aliases: readonly string[]): boolean {
-  const normalized = normalizeEstimateText(title);
+function normalizedTitleMatchesAliases(
+  normalized: string,
+  aliases: readonly string[],
+): boolean {
   if (!normalized) return false;
-  return aliases.some(
-    (alias) =>
+  for (const alias of aliases) {
+    if (
       alias === normalized ||
       (alias.length >= 6 && normalized.includes(alias)) ||
-      (normalized.length >= 6 && alias.includes(normalized)),
-  );
+      (normalized.length >= 6 && alias.includes(normalized))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function estimateDurationMinutes(hours: number | null | undefined): number | null {
@@ -585,6 +591,7 @@ export function buildPlannerEstimateItems({
   for (const service of estimateServices) {
     const description = (service.description ?? "").trim();
     if (!description) continue;
+    const normalizedDescription = normalizeEstimateText(description);
     const serviceDoctor: PlanningDoctor = {
       providerId: service.provider_id,
       providerName: service.provider_name,
@@ -594,7 +601,8 @@ export function buildPlannerEstimateItems({
     };
     const duplicateWorkType = raw.find(
       (existing) =>
-        existing.kind === "work_type" && titleMatchesAliases(description, existing.matchTitles),
+        existing.kind === "work_type" &&
+        normalizedTitleMatchesAliases(normalizedDescription, existing.matchTitles),
     );
     if (duplicateWorkType) {
       if (!duplicateWorkType.doctor) duplicateWorkType.doctor = serviceDoctor;
@@ -612,7 +620,7 @@ export function buildPlannerEstimateItems({
       visitTitle: description,
       label: description,
       subtitle: subtitle || null,
-      matchTitles: [normalizeEstimateText(description)].filter(Boolean),
+      matchTitles: normalizedDescription ? [normalizedDescription] : [],
       durationMinutes: null,
       specializationCode: null,
       doctor: serviceDoctor,
@@ -651,17 +659,24 @@ export function buildPlannerEstimateItems({
     }
   }
 
+  const normalizedAppointmentTitles = activeAppointments.map((appointment) =>
+    normalizeEstimateText(appointment.title),
+  );
+  const normalizedDraftTitles = drafts.map((draft) => normalizeEstimateText(draft.title));
+
   for (const item of raw) {
-    for (const appointment of activeAppointments) {
+    for (let i = 0; i < activeAppointments.length; i += 1) {
+      const appointment = activeAppointments[i];
       if (claimedAppointments.has(appointment.id)) continue;
-      if (titleMatchesAliases(appointment.title, item.matchTitles)) {
+      if (normalizedTitleMatchesAliases(normalizedAppointmentTitles[i], item.matchTitles)) {
         bump(scheduledCounts, item.key);
         claimedAppointments.add(appointment.id);
       }
     }
-    for (const draft of drafts) {
+    for (let i = 0; i < drafts.length; i += 1) {
+      const draft = drafts[i];
       if (claimedDrafts.has(draft.key)) continue;
-      if (titleMatchesAliases(draft.title, item.matchTitles)) {
+      if (normalizedTitleMatchesAliases(normalizedDraftTitles[i], item.matchTitles)) {
         bump(draftCounts, item.key);
         claimedDrafts.add(draft.key);
       }
@@ -723,12 +738,75 @@ export function buildPlannerEstimateItems({
     .map((entry) => entry.item);
 }
 
+type EstimateTitleIndex = {
+  length: number;
+  exactIndexByAlias: Map<string, number>;
+  longAliasEntries: Array<{
+    index: number;
+    key: string;
+    longAliases: string[];
+  }>;
+};
+
+const estimateTitleIndexCache = new WeakMap<
+  readonly PlannerEstimateItem[],
+  EstimateTitleIndex
+>();
+
+function getEstimateTitleIndex(
+  estimateItems: readonly PlannerEstimateItem[],
+): EstimateTitleIndex {
+  const cached = estimateTitleIndexCache.get(estimateItems);
+  if (cached && cached.length === estimateItems.length) {
+    return cached;
+  }
+  const exactIndexByAlias = new Map<string, number>();
+  const longAliasEntries: EstimateTitleIndex["longAliasEntries"] = [];
+  for (let index = 0; index < estimateItems.length; index += 1) {
+    const item = estimateItems[index];
+    const longAliases: string[] = [];
+    for (const alias of item.matchTitles) {
+      if (!exactIndexByAlias.has(alias)) {
+        exactIndexByAlias.set(alias, index);
+      }
+      if (alias.length >= 6) {
+        longAliases.push(alias);
+      }
+    }
+    if (longAliases.length > 0) {
+      longAliasEntries.push({ index, key: item.key, longAliases });
+    }
+  }
+  const built: EstimateTitleIndex = {
+    length: estimateItems.length,
+    exactIndexByAlias,
+    longAliasEntries,
+  };
+  estimateTitleIndexCache.set(estimateItems, built);
+  return built;
+}
+
 export function matchDraftEstimateKey(
   draft: Pick<DraftVisit, "title" | "doctor">,
   estimateItems: readonly PlannerEstimateItem[],
 ): string {
-  const byTitle = estimateItems.find((item) => titleMatchesAliases(draft.title, item.matchTitles));
-  return byTitle?.key ?? "";
+  const normalized = normalizeEstimateText(draft.title);
+  if (!normalized || estimateItems.length === 0) return "";
+  const index = getEstimateTitleIndex(estimateItems);
+  const exactIdx = index.exactIndexByAlias.get(normalized);
+  if (exactIdx === 0 || normalized.length < 6) {
+    return exactIdx !== undefined ? estimateItems[exactIdx].key : "";
+  }
+  const limit = exactIdx ?? estimateItems.length;
+  for (const entry of index.longAliasEntries) {
+    if (entry.index >= limit) break;
+    for (const alias of entry.longAliases) {
+      if (normalized.includes(alias) || alias.includes(normalized)) {
+        return entry.key;
+      }
+    }
+  }
+  return exactIdx !== undefined ? estimateItems[exactIdx].key : "";
 }
 
 export function sortDoctorsForEstimateItem(
@@ -739,35 +817,46 @@ export function sortDoctorsForEstimateItem(
     return doctors.map((doctor) => ({ doctor, fromEstimate: false }));
   }
 
-  const pool = [...doctors];
-  if (
-    estimateItem.doctor &&
-    !pool.some((doctor) => doctorKeyOf(doctor) === doctorKeyOf(estimateItem.doctor!))
-  ) {
-    pool.unshift(estimateItem.doctor);
-  }
+  const estimateDoctor = estimateItem.doctor;
+  const estimateDoctorKey = estimateDoctor ? doctorKeyOf(estimateDoctor) : null;
+  const estimateProviderId = estimateDoctor?.providerId ?? null;
 
   const specHints = [estimateItem.specializationCode, estimateItem.subtitle]
     .map(normalizeEstimateText)
     .filter((value) => value.length >= 4);
 
-  const score = (doctor: PlanningDoctor): number => {
-    if (estimateItem.doctor) {
-      if (doctorKeyOf(doctor) === doctorKeyOf(estimateItem.doctor)) return 0;
-      if (doctor.providerId === estimateItem.doctor.providerId) return 1;
+  const scoreDoctor = (doctor: PlanningDoctor, key: string | null): number => {
+    if (estimateDoctorKey !== null) {
+      if (key === estimateDoctorKey) return 0;
+      if (doctor.providerId === estimateProviderId) return 1;
     }
-    const docSpec = normalizeEstimateText(doctor.specialty);
-    if (
-      docSpec &&
-      specHints.some((hint) => docSpec.includes(hint) || hint.includes(docSpec))
-    ) {
-      return 2;
+    if (specHints.length > 0) {
+      const docSpec = normalizeEstimateText(doctor.specialty);
+      if (
+        docSpec &&
+        specHints.some((hint) => docSpec.includes(hint) || hint.includes(docSpec))
+      ) {
+        return 2;
+      }
     }
     return 3;
   };
 
-  return pool
-    .map((doctor, index) => ({ doctor, index, rank: score(doctor) }))
+  let hasEstimateDoctor = false;
+  const ranked: Array<{ doctor: PlanningDoctor; index: number; rank: number }> = [];
+  for (let index = 0; index < doctors.length; index += 1) {
+    const doctor = doctors[index];
+    const key = estimateDoctorKey !== null ? doctorKeyOf(doctor) : null;
+    if (estimateDoctorKey !== null && key === estimateDoctorKey) {
+      hasEstimateDoctor = true;
+    }
+    ranked.push({ doctor, index: index + 1, rank: scoreDoctor(doctor, key) });
+  }
+  if (estimateDoctor && !hasEstimateDoctor) {
+    ranked.push({ doctor: estimateDoctor, index: 0, rank: 0 });
+  }
+
+  return ranked
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
     .map(({ doctor, rank }) => ({ doctor, fromEstimate: rank < 3 }));
 }

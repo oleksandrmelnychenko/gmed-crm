@@ -1,49 +1,40 @@
-/* Pickers render through body portals. Scope their paper to the same theme as
-   the fields; public forms keep MUI's own palette. */
-.gmed-theme .gmed-picker-paper {
+/* Pickers render through body portals. Scope their paper to the active theme
+   tokens so calendars and time lists stay consistent across portals and forms. */
+.gmed-picker-paper {
   background: var(--popover);
   color: var(--popover-foreground);
   border: 1px solid var(--border);
-}
-.gmed-theme .gmed-picker-paper :is(.MuiButtonBase-root, .MuiClockNumber-root) {
-  color: var(--foreground);
+  max-width: calc(100vw - 16px - var(--safe-area-left) - var(--safe-area-right));
+  max-height: calc(var(--vvh, 100dvh) - 16px - var(--safe-area-top) - var(--safe-area-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 /* «Отмена» / «ОК» in sentence case like every other button (QA 2026-11-11, B-08). */
-.gmed-picker-paper .MuiPickersLayout-actionBar .MuiButton-root {
+.gmed-picker-paper [data-slot="picker-action"] {
   text-transform: none;
 }
-.gmed-theme .gmed-picker-paper :is(.MuiDayCalendar-weekDayLabel, .MuiDayCalendar-weekNumberLabel, .MuiDayCalendar-weekNumber, .MuiPickersToolbarText-root, .MuiPickersToolbar-root > .MuiTypography-root) {
-  color: var(--muted-foreground);
+.gmed-theme .gmed-picker-paper [data-slot="picker-day"][data-today]:not([data-selected]) {
+  border-color: var(--primary);
 }
-.gmed-theme .gmed-picker-paper .MuiButtonBase-root:hover:not(.Mui-disabled):not(.Mui-selected) {
-  background: var(--accent);
-}
-.gmed-theme .gmed-picker-paper :is(.MuiPickerDay-root, .MuiPickersDay-root, .MuiMonthCalendar-button, .MuiYearCalendar-button, .MuiMenuItem-root, .MuiClock-amButton, .MuiClock-pmButton).Mui-selected {
+.gmed-theme .gmed-picker-paper [data-slot="picker-day"][data-selected],
+.gmed-theme .gmed-picker-paper [data-slot="picker-year"][data-selected],
+.gmed-theme .gmed-picker-paper [data-slot="picker-time-option"][data-selected] {
   background: var(--primary);
   color: var(--primary-foreground);
 }
-.gmed-theme .gmed-picker-paper :is(.MuiButtonBase-root, .MuiClockNumber-root).Mui-disabled {
-  color: var(--muted-foreground);
-  opacity: .45;
+
+@media (pointer: coarse) {
+  [data-slot="picker-root"] {
+    height: auto;
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+  [data-slot="picker-root"] [data-slot="picker-trigger"] {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
 }
-.gmed-theme .gmed-picker-paper .MuiButtonBase-root.Mui-focusVisible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
-.gmed-theme .gmed-picker-paper :is(.MuiPickerDay-today, .MuiPickersDay-today):not(.Mui-selected) {
-  border-color: var(--primary);
-}
-.gmed-theme .gmed-picker-paper :is(.MuiDivider-root, .MuiMultiSectionDigitalClock-root, .MuiMultiSectionDigitalClockSection-root) {
-  border-color: var(--border);
-}
-.gmed-theme .gmed-picker-paper .MuiClock-clock { background: var(--muted); }
-.gmed-theme .gmed-picker-paper :is(.MuiClockPointer-root, .MuiClock-pin) { background: var(--primary); }
-.gmed-theme .gmed-picker-paper .MuiClockPointer-thumb {
-  background: var(--primary);
-  border-color: var(--primary);
-}
-.gmed-theme .gmed-picker-paper .MuiClockNumber-root.Mui-selected { color: var(--primary-foreground); }
-.gmed-theme .gmed-picker-paper .MuiPickersToolbarText-root.Mui-selected { color: var(--primary); }
 
 /* Staff controls: shared variants, with readable labels and compact desktop targets. */
 .staff-portal-theme [data-slot="button"] {
@@ -102,18 +93,10 @@
   border-color: transparent;
 }
 
-.gmed-picker-paper {
-  max-width: calc(100vw - 16px - var(--safe-area-left) - var(--safe-area-right));
-  max-height: calc(var(--vvh, 100dvh) - 16px - var(--safe-area-top) - var(--safe-area-bottom));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-}
-
 @media (max-width: 639px), (pointer: coarse) and (hover: none) {
   .staff-portal-theme [data-slot="button"]:is([data-size="xs"], [data-size="sm"], [data-size="default"], [data-size="lg"]) { min-height: 44px; }
   .patient-portal-theme [data-slot="button"]:is([data-size="xs"], [data-size="sm"], [data-size="default"], [data-size="lg"]) { min-height: 44px; }
-  .gmed-picker-paper .MuiPickersLayout-actionBar .MuiButton-root {
+  .gmed-picker-paper [data-slot="picker-action"] {
     min-height: 44px;
   }
 }
@@ -122,33 +105,21 @@
   .gmed-picker-paper {
     overflow-x: hidden;
   }
-  .gmed-picker-paper .MuiPickersLayout-root {
+  .gmed-picker-paper [data-slot="picker-layout"] {
     min-width: 0;
     max-width: 100%;
   }
-  .gmed-picker-paper .MuiPickersLayout-contentWrapper {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .gmed-picker-paper .MuiPickersLayout-contentWrapper > .MuiDivider-vertical {
-    width: 100%;
-    height: 1px;
-    border-right-width: 0;
-    border-bottom-width: 1px;
-  }
-  .gmed-picker-paper .MuiDateCalendar-root {
+  .gmed-picker-paper [data-slot="picker-calendar"] {
     width: min(320px, calc(100vw - 24px));
     max-width: 100%;
     margin-inline: auto;
   }
-  .gmed-picker-paper .MuiMultiSectionDigitalClock-root,
-  .gmed-picker-paper .MuiDigitalClock-root {
+  .gmed-picker-paper [data-slot="picker-time"] {
     width: 100%;
     justify-content: center;
     max-height: 196px;
   }
-  .gmed-picker-paper .MuiMultiSectionDigitalClockSection-root {
+  .gmed-picker-paper [data-slot="picker-time-column"] {
     max-height: 196px;
   }
 }

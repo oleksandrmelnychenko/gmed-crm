@@ -257,6 +257,9 @@ const EMPTY_BILLING_ORDERS: BillingOrder[] = [];
 const EMPTY_OPEN_SERVICES: BillingOpenService[] = [];
 const EMPTY_EXPENSES: BillingExpense[] = [];
 const EMPTY_CONCIERGE_SERVICES: BillingConciergeService[] = [];
+const getExpenseRowId = (row: BillingExpense) => row.id;
+const READ_ONLY_EXPENSE_MOBILE_DETAIL_COLS = ["provider", "payment", "patient_invoice", "amount"];
+const EXPENSE_MOBILE_DETAIL_COLS = ["provider", "payment", "patient_invoice", "amount", "waiver"];
 
 function availableQuantity(line: InvoiceLineItem, invoiceType: InvoiceType = "interim") {
   if (invoiceType !== "final") return invoiceLineQuantityAvailable(line, invoiceType);
@@ -589,13 +592,28 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   }, 0);
   const total = roundCents(serviceTotal + expenseTotal + overageTotal + conciergeTotal);
   const canSubmitDraft = total > 0 || (creditLines.length > 0 && total >= 0);
-  const billingWarnings = doubleBillingWarnings({
-    orders: workspace?.orders ?? [],
-    expenses: workspace?.expenses ?? [],
-    selectedExpenseIds: effectiveSelectedExpenses,
-    orderId,
-    selectedQuoteLines: effectiveSelectedLines.map((index) => serviceLines[index]).filter((line): line is InvoiceLineItem => Boolean(line)),
-  });
+  const billingWarnings = useMemo(
+    () =>
+      doubleBillingWarnings({
+        orders: workspaceOrders,
+        ordersById,
+        expenses: workspaceExpenses,
+        selectedExpenseIds: effectiveSelectedExpenses,
+        orderId,
+        selectedQuoteLines: effectiveSelectedLines
+          .map((index) => serviceLines[index])
+          .filter((line): line is InvoiceLineItem => Boolean(line)),
+      }),
+    [
+      effectiveSelectedExpenses,
+      effectiveSelectedLines,
+      orderId,
+      ordersById,
+      serviceLines,
+      workspaceExpenses,
+      workspaceOrders,
+    ],
+  );
 
   function selectQuote(nextId: string) {
     const next = orderQuotes.find((item) => item.id === nextId) ?? null;
@@ -678,11 +696,11 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     );
   }
 
-  function openWaiverAction(action: WaiverAction) {
+  const openWaiverAction = useCallback((action: WaiverAction) => {
     setWaiverAction(action);
     setWaiverReason("");
     setWaiverError(null);
-  }
+  }, []);
 
   async function submitWaiverAction(event: FormEvent) {
     event.preventDefault();
@@ -781,10 +799,14 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
         </div>;
       } },
     ];
-  }, [activeCurrency, billableConciergeIdSet, canWaive, copy, de, ordersById, saving, selectedExpenseIds, toggleExpense]);
+  }, [activeCurrency, billableConciergeIdSet, canWaive, copy, de, openWaiverAction, ordersById, saving, selectedExpenseIds, toggleExpense]);
   const readOnlyExpenseColumns = useMemo(
     () => expenseColumns.filter(column => column.id !== "select" && column.id !== "waiver"),
     [expenseColumns],
+  );
+  const expensesToolbarStart = useMemo(
+    () => <AdminSectionTitle icon={ReceiptText}>{copy.expenses}</AdminSectionTitle>,
+    [copy.expenses],
   );
   const waiverAmount = waiverAction
     ? formatMoneyAmount(waiverAction.kind === "waive" ? waiverAction.expense.remaining_receivable_gross : waiverAction.waiver.amount_gross, waiverAction.expense.currency)
@@ -935,10 +957,10 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
         {error ? <Banner tone="error">{error}</Banner> : null}
         {openServicesSection}
         {conciergeSection}
-        <DataTableSurface rows={allExpenses} columns={readOnlyExpenseColumns} rowId={row => row.id} dictionary={t as unknown as Record<string, string>} defaultDensity="compact" storageKey={`patient-billing-expenses-read-${patientId}`} mobilePrimaryColumnId="document" mobileDetailColumnIds={["provider", "payment", "patient_invoice", "amount"]} emptyState={copy.noExpenses} toolbarStart={<AdminSectionTitle icon={ReceiptText}>{copy.expenses}</AdminSectionTitle>} />
+        <DataTableSurface rows={allExpenses} columns={readOnlyExpenseColumns} rowId={getExpenseRowId} dictionary={t as unknown as Record<string, string>} defaultDensity="compact" storageKey={`patient-billing-expenses-read-${patientId}`} mobilePrimaryColumnId="document" mobileDetailColumnIds={READ_ONLY_EXPENSE_MOBILE_DETAIL_COLS} emptyState={copy.noExpenses} toolbarStart={expensesToolbarStart} />
       </div> : <form className="space-y-4 p-4" onSubmit={submit}>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <Field label={copy.order}><NativeComboboxSelect value={orderId || "__none__"} disabled={busy || saving} onChange={event => { const nextOrderId = event.target.value === "__none__" ? "" : event.target.value; const nextOrder = workspace?.orders.find(item => item.id === nextOrderId); setOrderId(nextOrderId); if (nextOrder) setBillingCurrency(nextOrder.currency); setQuoteId(""); setSelectedLines([]); setLineComments({}); setSelectedOpenServices([]); setOpenServiceComments({}); setSelectedExpenses([]); setSelectedConcierge([]); setCreated(null); }}><option value="__none__">{copy.noOrder}</option>{workspace?.orders.map(item => <option key={item.id} value={item.id}>{item.order_number} · {item.cancellation_reason === "contract_terminated" ? (de ? "gekündigt" : "расторгнут") : copy.orderStatus[item.status] ?? item.status} · {item.currency}</option>)}</NativeComboboxSelect></Field>
+          <Field label={copy.order}><NativeComboboxSelect value={orderId || "__none__"} disabled={busy || saving} onChange={event => { const nextOrderId = event.target.value === "__none__" ? "" : event.target.value; const nextOrder = nextOrderId ? ordersById.get(nextOrderId) : undefined; setOrderId(nextOrderId); if (nextOrder) setBillingCurrency(nextOrder.currency); setQuoteId(""); setSelectedLines([]); setLineComments({}); setSelectedOpenServices([]); setOpenServiceComments({}); setSelectedExpenses([]); setSelectedConcierge([]); setCreated(null); }}><option value="__none__">{copy.noOrder}</option>{workspace?.orders.map(item => <option key={item.id} value={item.id}>{item.order_number} · {item.cancellation_reason === "contract_terminated" ? (de ? "gekündigt" : "расторгнут") : copy.orderStatus[item.status] ?? item.status} · {item.currency}</option>)}</NativeComboboxSelect></Field>
           <Field label={copy.currency}><NativeComboboxSelect value={activeCurrency} disabled={Boolean(order) || busy || saving} onChange={event => { setBillingCurrency(event.target.value); setSelectedExpenses([]); setSelectedOpenServices([]); setOpenServiceComments({}); setSelectedConcierge([]); setCreated(null); }}>{currencyOptions.map(currency => <option key={currency} value={currency}>{currency}</option>)}</NativeComboboxSelect></Field>
           <Field label={copy.quote}><NativeComboboxSelect value={effectiveQuoteId || "__empty__"} disabled={!order || busy || saving} onChange={event => selectQuote(event.target.value === "__empty__" ? "" : event.target.value)}><option value="__empty__">{copy.noQuote}</option>{orderQuotes.map(item => <option key={item.id} value={item.id}>{item.quote_number}</option>)}</NativeComboboxSelect></Field>
           <Field label={copy.type}><NativeComboboxSelect value={invoiceType} disabled={saving} onChange={event => { const value = event.target.value as InvoiceType; setInvoiceType(value); setSelectedLines(serviceLines.map((line, index) => availableQuantity(line, value) > 0 ? index : -1).filter(index => index >= 0)); }}><option value="interim">{copy.interim}</option><option value="final">{copy.final}</option></NativeComboboxSelect></Field>
@@ -988,7 +1010,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
 
         {conciergeSection}
 
-        <DataTableSurface rows={allExpenses} columns={expenseColumns} rowId={row => row.id} dictionary={t as unknown as Record<string, string>} defaultDensity="compact" storageKey={`patient-billing-expenses-${patientId}`} mobilePrimaryColumnId="document" mobileDetailColumnIds={["provider", "payment", "patient_invoice", "amount", "waiver"]} emptyState={copy.noExpenses} toolbarStart={<AdminSectionTitle icon={ReceiptText}>{copy.expenses}</AdminSectionTitle>} />
+        <DataTableSurface rows={allExpenses} columns={expenseColumns} rowId={getExpenseRowId} dictionary={t as unknown as Record<string, string>} defaultDensity="compact" storageKey={`patient-billing-expenses-${patientId}`} mobilePrimaryColumnId="document" mobileDetailColumnIds={EXPENSE_MOBILE_DETAIL_COLS} emptyState={copy.noExpenses} toolbarStart={expensesToolbarStart} />
         {selectedReadyExpenses.length ? <section className="overflow-hidden rounded-xl border border-border/70" data-testid="patient-billing-expense-texts">
           <div className="border-b border-border/60 px-4 py-3"><AdminSectionTitle icon={ReceiptText}>{copy.lineTexts}</AdminSectionTitle></div>
           <div className="divide-y divide-border/60">

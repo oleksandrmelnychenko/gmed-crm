@@ -1,0 +1,31 @@
+[package]
+name = "gmed-mod-orders"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "gmed_mod_orders"
+path = "src/lib.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["multipart", "ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "sync", "process", "time"] }
+tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4" }
+sqlx = { version = "0.9", features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "rust_decimal"] }
+rust_decimal = "1"
+gmed-domain = { path = "../domain" }
+gmed-shared = { path = "../shared" }
+gmed-doc-engine = { path = "../doc-engine" }
+gmed-ops-core = { path = "../ops-core" }
+gmed-db = { path = "../db" }
+gmed-server-core = { path = "../server-core" }
+gmed-mod-finance-ops = { path = "../mod-finance-ops" }
+gmed-mod-concierge = { path = "../mod-concierge" }
+gmed-mod-appointments = { path = "../mod-appointments" }
+gmed-mod-invoices = { path = "../mod-invoices" }
+gmed-mod-contracts = { path = "../mod-contracts" }

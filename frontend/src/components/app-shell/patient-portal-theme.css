@@ -260,19 +260,18 @@
   .patient-portal-theme .portal-feedback :is(select, [role="combobox"]) {
     font-size: 16px;
   }
-  .patient-portal-theme .MuiPickersInputBase-root {
+  .patient-portal-theme [data-slot="picker-root"] {
     min-height: 44px;
     height: auto;
   }
   .patient-portal-theme :is(
-    .MuiPickersInputBase-input,
-    .MuiPickersInputBase-sectionsContainer,
-    .MuiPickersSectionList-sectionContent,
-    .MuiPickersInputBase-sectionContent
+    [data-slot="picker-input"],
+    [data-slot="picker-sections"],
+    [data-slot="picker-segment"]
   ) {
     font-size: 16px;
   }
-  .patient-portal-theme .MuiPickersInputBase-root .MuiIconButton-root {
+  .patient-portal-theme [data-slot="picker-root"] [data-slot="picker-trigger"] {
     min-width: 40px;
     min-height: 40px;
   }

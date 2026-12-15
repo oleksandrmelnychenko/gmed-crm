@@ -21,7 +21,6 @@ pub(super) async fn my_kpis<D: StatsDeps>(
     Extension(auth): Extension<AuthUser>,
     deps: D,
 ) -> axum::response::Response {
-    let user_id = auth.user_id.to_string();
     let Some(section) = my_kpis_section(&auth) else {
         return err(StatusCode::FORBIDDEN, "Forbidden");
     };
@@ -30,19 +29,16 @@ pub(super) async fn my_kpis<D: StatsDeps>(
         "ceo_assistant" => load_ceo_assistant_kpis(&state, auth.user_id)
             .await
             .map(Some),
-        "patient_manager" => load_patient_manager_kpis(&state).await.map(|rows| {
-            rows.into_iter()
-                .find(|item| item["user_id"].as_str() == Some(user_id.as_str()))
-        }),
+        "patient_manager" => load_patient_manager_kpis_for(&state, Some(auth.user_id))
+            .await
+            .map(|rows| rows.into_iter().next()),
         "teamlead_interpreter" => load_interpreter_team_kpis(&state).await.map(Some),
-        "interpreter" => load_interpreter_kpis(&state).await.map(|rows| {
-            rows.into_iter()
-                .find(|item| item["user_id"].as_str() == Some(user_id.as_str()))
-        }),
-        "concierge" => load_concierge_kpis(&state).await.map(|rows| {
-            rows.into_iter()
-                .find(|item| item["user_id"].as_str() == Some(user_id.as_str()))
-        }),
+        "interpreter" => load_interpreter_kpis_for(&state, Some(auth.user_id))
+            .await
+            .map(|rows| rows.into_iter().next()),
+        "concierge" => load_concierge_kpis_for(&state, Some(auth.user_id))
+            .await
+            .map(|rows| rows.into_iter().next()),
         "billing" => load_billing_kpis(&deps, &state).await.map(Some),
         "sales" => load_sales_kpis(&deps, &state).await.map(Some),
         "it_admin" => load_it_admin_kpis(&state, users::can_see_portal_accounts(&auth))
@@ -157,6 +153,13 @@ pub(super) async fn load_it_admin_kpis(
 }
 
 pub(super) async fn load_patient_manager_kpis(state: &AppState) -> Result<Vec<Value>, sqlx::Error> {
+    load_patient_manager_kpis_for(state, None).await
+}
+
+async fn load_patient_manager_kpis_for(
+    state: &AppState,
+    user_id: Option<uuid::Uuid>,
+) -> Result<Vec<Value>, sqlx::Error> {
     let rows = sqlx::query(
         r#"SELECT
                 u.id,
@@ -211,8 +214,10 @@ pub(super) async fn load_patient_manager_kpis(state: &AppState) -> Result<Vec<Va
            FROM users u
            WHERE u.role = 'patient_manager'
              AND u.is_active = true
+             AND ($1::uuid IS NULL OR u.id = $1)
            ORDER BY active_patients DESC, open_tasks DESC, u.name"#,
     )
+    .bind(user_id)
     .fetch_all(&state.db)
     .await?;
 
@@ -346,6 +351,13 @@ pub(super) async fn load_interpreter_team_kpis(state: &AppState) -> Result<Value
 }
 
 pub(super) async fn load_interpreter_kpis(state: &AppState) -> Result<Vec<Value>, sqlx::Error> {
+    load_interpreter_kpis_for(state, None).await
+}
+
+async fn load_interpreter_kpis_for(
+    state: &AppState,
+    user_id: Option<uuid::Uuid>,
+) -> Result<Vec<Value>, sqlx::Error> {
     let rows = sqlx::query(
         r#"SELECT
                 u.id,
@@ -412,8 +424,10 @@ pub(super) async fn load_interpreter_kpis(state: &AppState) -> Result<Vec<Value>
            FROM users u
            WHERE u.role IN ('teamlead_interpreter', 'interpreter')
              AND u.is_active = true
+             AND ($1::uuid IS NULL OR u.id = $1)
            ORDER BY booked_hours_30d DESC, completed_appointments_30d DESC, u.name"#,
     )
+    .bind(user_id)
     .fetch_all(&state.db)
     .await?;
 
@@ -460,6 +474,13 @@ pub(super) async fn load_interpreter_kpis(state: &AppState) -> Result<Vec<Value>
 }
 
 pub(super) async fn load_concierge_kpis(state: &AppState) -> Result<Vec<Value>, sqlx::Error> {
+    load_concierge_kpis_for(state, None).await
+}
+
+async fn load_concierge_kpis_for(
+    state: &AppState,
+    user_id: Option<uuid::Uuid>,
+) -> Result<Vec<Value>, sqlx::Error> {
     let rows = sqlx::query(
         r#"SELECT
                 u.id,
@@ -526,8 +547,10 @@ pub(super) async fn load_concierge_kpis(state: &AppState) -> Result<Vec<Value>, 
            FROM users u
            WHERE u.role = 'concierge'
              AND u.is_active = true
+             AND ($1::uuid IS NULL OR u.id = $1)
            ORDER BY active_services DESC, completed_services_30d DESC, u.name"#,
     )
+    .bind(user_id)
     .fetch_all(&state.db)
     .await?;
 
@@ -813,54 +836,13 @@ pub(super) async fn load_provider_kpis(state: &AppState) -> Result<Vec<Value>, s
                       AND ol.status IN ('delivered', 'approved', 'invoiced')
                 ) AS gross_service_volume,
                 (
-                    SELECT COUNT(*)::bigint
-                    FROM patient_feedback_forms f
-                    WHERE f.provider_id = p.id
-                ) AS feedback_count,
-                (
                     SELECT ROUND(
                         AVG(COALESCE(f.treatment_score, f.overall_score))::numeric,
                         2
                     )
                     FROM patient_feedback_forms f
                     WHERE f.provider_id = p.id
-                ) AS avg_feedback_score,
-                (
-                    SELECT ROUND(
-                        AVG(COALESCE(f.treatment_score, f.overall_score))::numeric,
-                        2
-                    )
-                    FROM patient_feedback_forms f
-                    WHERE f.provider_id = p.id
-                ) AS avg_treatment_score,
-                (
-                    SELECT ROUND(
-                        AVG(COALESCE(f.doctor_score, f.treatment_score, f.overall_score))::numeric,
-                        2
-                    )
-                    FROM patient_feedback_forms f
-                    WHERE f.provider_id = p.id
-                ) AS avg_doctor_score,
-                (
-                    SELECT COUNT(DISTINCT ol.order_id)::bigint
-                    FROM order_leistungen ol
-                    JOIN order_followup_flows off ON off.order_id = ol.order_id
-                    WHERE ol.provider_id = p.id
-                      AND ol.status IN ('delivered', 'approved', 'invoiced')
-                ) AS followup_orders_total,
-                (
-                    SELECT COUNT(DISTINCT ol.order_id)::bigint
-                    FROM order_leistungen ol
-                    JOIN order_followup_flows off ON off.order_id = ol.order_id
-                    WHERE ol.provider_id = p.id
-                      AND ol.status IN ('delivered', 'approved', 'invoiced')
-                      AND off.doctor_followup_status IN ('completed', 'not_required')
-                      AND off.followup_1w_status IN ('completed', 'not_required')
-                      AND off.followup_1m_status IN ('completed', 'not_required')
-                      AND off.followup_6m_status IN ('completed', 'not_required')
-                      AND off.package_end_status IN ('completed', 'not_required')
-                      AND off.results_handoff_status = 'completed'
-                ) AS followup_completed_orders
+                ) AS avg_feedback_score
            FROM providers p
            LEFT JOIN LATERAL (
                 SELECT

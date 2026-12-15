@@ -1,4 +1,12 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { ColumnVisibilityMenu } from "@/components/data-table/column-visibility-menu";
 import { DataTablePager } from "@/components/data-table/data-table-pager";
@@ -9,6 +17,7 @@ import {
   splitTranslationTree,
   translationIndent,
   withTranslationChildren,
+  type TranslationTree,
 } from "@/components/data-table/document-translation-tree";
 import { applyFilters } from "@/components/data-table/filter-logic";
 import { FilterBuilder } from "@/components/data-table/filter-builder";
@@ -21,7 +30,7 @@ import type {
 } from "@/components/data-table/types";
 import { Badge } from "@/components/ui/badge";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { uiText, useLang } from "@/lib/i18n";
+import { uiText, useLang, type Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { documentPartyUploadTypeLabel } from "@/pages/documents/model/document-model";
 import { isOutdatedCurrentVersion } from "@/pages/documents/model/outdated-document-version";
@@ -47,7 +56,7 @@ import {
   formatDocumentCount,
 } from "@/pages/documents/model/document-pagination";
 
-type DocumentsGridItem = {
+export type DocumentsGridItem = {
   id: string;
   medical_specialty?: string | null;
   auto_name: string;
@@ -140,10 +149,99 @@ type DocumentsGridProps = {
   initialExpandedVersions?: readonly string[];
 };
 
+type DocumentsRowContextValue = {
+  expandedVersions: ReadonlySet<string>;
+  onToggleVersions: (id: string) => void;
+  depthById: ReadonlyMap<string, number>;
+  lang: Lang;
+};
+
+const DocumentsRowContext = createContext<DocumentsRowContextValue | null>(null);
+
+function DocumentFilenameCell({
+  item,
+  localizeCode,
+  unclassifiedLabel,
+  currentVersionLabel,
+  needsCategorization,
+}: {
+  item: DocumentsGridItem;
+  localizeCode: (value: string) => string;
+  unclassifiedLabel: string;
+  currentVersionLabel: string;
+  needsCategorization: string;
+}) {
+  const ctx = useContext(DocumentsRowContext);
+  const lang = ctx?.lang ?? "de";
+  const depth = ctx?.depthById.get(item.id);
+  const expanded = ctx?.expandedVersions.has(item.id) ?? false;
+  const onToggleVersions = ctx?.onToggleVersions;
+
+  if (isPreviousVersionRow(item)) {
+    return (
+      <div className="flex min-w-0 items-center gap-2" title={item.original_filename ?? undefined}>
+        <PreviousVersionLabel document={item} />
+        <span className="truncate text-xs text-muted-foreground">
+          {localizeCode(item.auto_name)}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="flex min-w-0 items-center gap-2"
+      style={{ paddingLeft: translationIndent(depth) }}
+      title={`${item.original_filename ?? unclassifiedLabel} · ${uiText("common_version_prefix", lang)}${item.version_number}${item.is_latest_version ? ` · ${currentVersionLabel}` : ""}`}
+    >
+      {depth ? (
+        <span aria-hidden className="shrink-0 font-mono text-xs text-muted-foreground">└</span>
+      ) : null}
+      <span className="truncate text-xs font-medium text-foreground">
+        {localizeCode(item.auto_name)}
+      </span>
+      {onToggleVersions ? (
+        <DocumentVersionToggle
+          document={item}
+          expanded={expanded}
+          onToggle={onToggleVersions}
+          lang={lang}
+        />
+      ) : null}
+      {item.translation_source_document_id ? (
+        <Badge
+          variant="outline"
+          className="shrink-0 rounded-full border-sky-200 bg-sky-50 text-[10px] text-sky-700"
+        >
+          {item.document_language?.toUpperCase() ?? "Translation"}
+        </Badge>
+      ) : null}
+      {item.needs_categorization ? (
+        <Badge
+          variant="outline"
+          className="shrink-0 rounded-full border-amber-200 bg-amber-50 text-[10px] text-amber-700"
+        >
+          {needsCategorization}
+        </Badge>
+      ) : null}
+      {item.clinical_import_applied ? (
+        <Badge
+          variant="outline"
+          data-testid="document-clinical-import-applied"
+          className="shrink-0 rounded-full border-emerald-200 bg-emerald-50 text-[10px] text-emerald-700"
+        >
+          {lang === "de" ? "In Akte übernommen" : "Импорт в карту"}
+        </Badge>
+      ) : null}
+    </div>
+  );
+}
+
 type PaginatedDocumentsTableProps = {
   columns: readonly ColumnDef<DocumentsGridItem>[];
   documents: readonly DocumentsGridItem[];
-  onOpenDocument: (id: string) => void;
+  tree: TranslationTree<DocumentsGridItem>;
+  onRowClick: (item: DocumentsGridItem) => void;
   onSelectionChange: (ids: string[]) => void;
   paginationResetKey: string;
   selectedDocumentIds: string[];
@@ -154,13 +252,20 @@ type PaginatedDocumentsTableProps = {
   rowActionsWidth?: number;
 };
 
+const DEFAULT_HIDDEN_COLUMNS: string[] = ["updated_at"];
+const DEFAULT_SORT: SortStack = [{ field: "updated_at", dir: "desc" }];
+
 const versionRowId = (item: DocumentsGridItem) =>
   isPreviousVersionRow(item) ? `${item.previous_version_of}:${item.id}` : item.id;
 
-function PaginatedDocumentsTable({
+const versionRowBackground = (item: DocumentsGridItem) =>
+  isPreviousVersionRow(item) ? "bg-muted/30" : null;
+
+const PaginatedDocumentsTable = memo(function PaginatedDocumentsTable({
   columns,
   documents,
-  onOpenDocument,
+  tree,
+  onRowClick,
   onSelectionChange,
   paginationResetKey,
   selectedDocumentIds,
@@ -172,10 +277,8 @@ function PaginatedDocumentsTable({
 }: PaginatedDocumentsTableProps) {
   const { t, lang } = useLang();
   const [filters, setFilters] = useState<FilterPredicate[]>([]);
-  const [sortStack, setSortStack] = useState<SortStack>([
-    { field: "updated_at", dir: "desc" },
-  ]);
-  const [hiddenColumns, setHiddenColumns] = useState<string[]>(["updated_at"]);
+  const [sortStack, setSortStack] = useState<SortStack>(DEFAULT_SORT);
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>(DEFAULT_HIDDEN_COLUMNS);
   const defaultFrozenColumns = useMemo(
     () =>
       columns.some((column) => column.id === "preview")
@@ -197,21 +300,27 @@ function PaginatedDocumentsTable({
       : 0;
   const pageSize = paginationState.pageSize;
 
-  function setPageIndex(nextPageIndex: number) {
-    setPaginationState((current) => ({
-      ...current,
-      pageIndex: nextPageIndex,
-      resetKey: paginationResetKey,
-    }));
-  }
+  const setPageIndex = useCallback(
+    (nextPageIndex: number) => {
+      setPaginationState((current) => ({
+        ...current,
+        pageIndex: nextPageIndex,
+        resetKey: paginationResetKey,
+      }));
+    },
+    [paginationResetKey],
+  );
 
-  function setPageSize(nextPageSize: number) {
-    setPaginationState({
-      pageIndex: 0,
-      pageSize: nextPageSize,
-      resetKey: paginationResetKey,
-    });
-  }
+  const setPageSize = useCallback(
+    (nextPageSize: number) => {
+      setPaginationState({
+        pageIndex: 0,
+        pageSize: nextPageSize,
+        resetKey: paginationResetKey,
+      });
+    },
+    [paginationResetKey],
+  );
 
   const visibleColumnIds = useMemo(
     () => new Set(columns.map((column) => column.id)),
@@ -221,12 +330,15 @@ function PaginatedDocumentsTable({
     () => frozenColumns.filter((id) => visibleColumnIds.has(id)),
     [frozenColumns, visibleColumnIds],
   );
+  const frozenSet = useMemo(
+    () => new Set(effectiveFrozenColumns),
+    [effectiveFrozenColumns],
+  );
   const effectiveHiddenColumns = useMemo(
     () => hiddenColumns.filter((id) => visibleColumnIds.has(id)),
     [hiddenColumns, visibleColumnIds],
   );
   const enhancedColumns = useMemo<ColumnDef<DocumentsGridItem>[]>(() => {
-    const frozenSet = new Set(effectiveFrozenColumns);
     return columns.map((column) => ({
       ...column,
       filterType:
@@ -234,7 +346,7 @@ function PaginatedDocumentsTable({
       pinned: frozenSet.has(column.id) ? "left" : undefined,
       sortable: column.sortable ?? true,
     }));
-  }, [columns, effectiveFrozenColumns]);
+  }, [columns, frozenSet]);
   const accessors = useMemo(
     () =>
       Object.fromEntries(
@@ -242,7 +354,6 @@ function PaginatedDocumentsTable({
       ),
     [enhancedColumns],
   );
-  const tree = useMemo(() => splitTranslationTree(documents), [documents]);
   const visibleRows = useMemo(
     () =>
       applySort(applyFilters(tree.roots, filters, { accessors }), sortStack, {
@@ -272,34 +383,54 @@ function PaginatedDocumentsTable({
     [pageIdSet, selectedDocumentIds],
   );
 
-  function updateFilters(next: FilterPredicate[]) {
-    setFilters(next);
-    setPageIndex(0);
-  }
+  const updateFilters = useCallback(
+    (next: FilterPredicate[]) => {
+      setFilters(next);
+      setPageIndex(0);
+    },
+    [setPageIndex],
+  );
 
-  function updateSort(next: SortStack) {
-    setSortStack(next);
-    setPageIndex(0);
-  }
+  const updateSort = useCallback(
+    (next: SortStack) => {
+      setSortStack(next);
+      setPageIndex(0);
+    },
+    [setPageIndex],
+  );
 
-  function updatePageSelection(nextPageIds: string[]) {
-    const preservedIds = selectedDocumentIds.filter((id) => !pageIdSet.has(id));
-    onSelectionChange([...preservedIds, ...nextPageIds]);
-  }
+  const updatePageSelection = useCallback(
+    (nextPageIds: string[]) => {
+      const preservedIds = selectedDocumentIds.filter((id) => !pageIdSet.has(id));
+      onSelectionChange([...preservedIds, ...nextPageIds]);
+    },
+    [onSelectionChange, pageIdSet, selectedDocumentIds],
+  );
 
-  function updateColumnFreeze(columnId: string, frozen: boolean) {
-    if (frozen) {
-      if (
-        effectiveFrozenColumns.includes(columnId) ||
-        effectiveFrozenColumns.length >= 3
-      ) {
+  const updateColumnFreeze = useCallback(
+    (columnId: string, frozen: boolean) => {
+      if (frozen) {
+        if (
+          frozenSet.has(columnId) ||
+          effectiveFrozenColumns.length >= 3
+        ) {
+          return;
+        }
+        setFrozenColumns([...effectiveFrozenColumns, columnId]);
         return;
       }
-      setFrozenColumns([...effectiveFrozenColumns, columnId]);
-      return;
-    }
-    setFrozenColumns(effectiveFrozenColumns.filter((id) => id !== columnId));
-  }
+      setFrozenColumns(effectiveFrozenColumns.filter((id) => id !== columnId));
+    },
+    [effectiveFrozenColumns, frozenSet],
+  );
+
+  const isColumnFreezeDisabled = useCallback(
+    (column: ColumnDef<DocumentsGridItem>, nextFrozen: boolean) =>
+      nextFrozen &&
+      !frozenSet.has(column.id) &&
+      effectiveFrozenColumns.length >= 3,
+    [effectiveFrozenColumns.length, frozenSet],
+  );
 
   return (
     <div className="overflow-hidden rounded-lg border border-border/70 bg-card shadow-sm">
@@ -319,7 +450,7 @@ function PaginatedDocumentsTable({
           columns={enhancedColumns}
           hiddenColumns={effectiveHiddenColumns}
           onChange={setHiddenColumns}
-          defaultHidden={["updated_at"]}
+          defaultHidden={DEFAULT_HIDDEN_COLUMNS}
           frozenColumns={effectiveFrozenColumns}
           onFrozenColumnsChange={setFrozenColumns}
           defaultFrozen={defaultFrozenColumns}
@@ -359,27 +490,23 @@ function PaginatedDocumentsTable({
         sort={sortStack}
         onSortChange={updateSort}
         onColumnFreezeChange={updateColumnFreeze}
-        isColumnFreezeDisabled={(column, nextFrozen) =>
-          nextFrozen &&
-          !effectiveFrozenColumns.includes(column.id) &&
-          effectiveFrozenColumns.length >= 3
-        }
+        isColumnFreezeDisabled={isColumnFreezeDisabled}
         rowId={versionRowId}
         activeRowId={selectedId}
-        rowBackground={(document) => (isPreviousVersionRow(document) ? "bg-muted/30" : null)}
-        rowActions={rowActions ? (document) => (isPreviousVersionRow(document) ? null : rowActions(document)) : undefined}
+        rowBackground={versionRowBackground}
+        rowActions={rowActions}
         rowActionsWidth={rowActionsWidth}
         rowsGrowWithContent
         selectionEnabled={showSelection}
         selectedIds={pageSelectedIds}
         onSelectedIdsChange={updatePageSelection}
-        onRowClick={(document) => onOpenDocument(document.id)}
+        onRowClick={onRowClick}
         className="min-h-[360px] rounded-none border-0 shadow-none"
         footer={formatDocumentCount(lang, visibleRows.length)}
       />
     </div>
   );
-}
+});
 
 export function DocumentsGrid({
   documents,
@@ -431,7 +558,6 @@ export function DocumentsGrid({
     uploadedBy: uploadedByLabel,
     unclassified: unclassifiedLabel,
     current: currentVersionLabel,
-    pidFallback,
     notSet,
     unknownUploader,
     needsCategorization,
@@ -439,6 +565,15 @@ export function DocumentsGrid({
   } = labels;
 
   const tree = useMemo(() => splitTranslationTree(documents), [documents]);
+  const rowContextValue = useMemo<DocumentsRowContextValue>(
+    () => ({
+      expandedVersions,
+      onToggleVersions: toggleVersions,
+      depthById: tree.depthById,
+      lang,
+    }),
+    [expandedVersions, lang, toggleVersions, tree.depthById],
+  );
   const columns = useMemo<ColumnDef<DocumentsGridItem>[]>(() => [
     ...(onPreviewDocument && previewLabel
       ? [
@@ -476,57 +611,14 @@ export function DocumentsGrid({
       required: true,
       pinned: "left",
       width: 300,
-      render: (item) => isPreviousVersionRow(item) ? (
-        <div className="flex min-w-0 items-center gap-2" title={item.original_filename ?? undefined}>
-          <PreviousVersionLabel document={item} />
-          <span className="truncate text-xs text-muted-foreground">
-            {localizeCode(item.auto_name)}
-          </span>
-        </div>
-      ) : (
-        <div
-          className="flex min-w-0 items-center gap-2"
-          style={{ paddingLeft: translationIndent(tree.depthById.get(item.id)) }}
-          title={`${item.original_filename ?? unclassifiedLabel} · ${uiText("common_version_prefix", lang)}${item.version_number}${item.is_latest_version ? ` · ${currentVersionLabel}` : ""}`}
-        >
-          {tree.depthById.get(item.id) ? (
-            <span aria-hidden className="shrink-0 font-mono text-xs text-muted-foreground">└</span>
-          ) : null}
-          <span className="truncate text-xs font-medium text-foreground">
-            {localizeCode(item.auto_name)}
-          </span>
-          <DocumentVersionToggle
-            document={item}
-            expanded={expandedVersions.has(item.id)}
-            onToggle={toggleVersions}
-            lang={lang}
-          />
-          {item.translation_source_document_id ? (
-            <Badge
-              variant="outline"
-              className="shrink-0 rounded-full border-sky-200 bg-sky-50 text-[10px] text-sky-700"
-            >
-              {item.document_language?.toUpperCase() ?? "Translation"}
-            </Badge>
-          ) : null}
-          {item.needs_categorization ? (
-            <Badge
-              variant="outline"
-              className="shrink-0 rounded-full border-amber-200 bg-amber-50 text-[10px] text-amber-700"
-            >
-              {needsCategorization}
-            </Badge>
-          ) : null}
-          {item.clinical_import_applied ? (
-            <Badge
-              variant="outline"
-              data-testid="document-clinical-import-applied"
-              className="shrink-0 rounded-full border-emerald-200 bg-emerald-50 text-[10px] text-emerald-700"
-            >
-              {lang === "de" ? "In Akte übernommen" : "Импорт в карту"}
-            </Badge>
-          ) : null}
-        </div>
+      render: (item) => (
+        <DocumentFilenameCell
+          item={item}
+          localizeCode={localizeCode}
+          unclassifiedLabel={unclassifiedLabel}
+          currentVersionLabel={currentVersionLabel}
+          needsCategorization={needsCategorization}
+        />
       ),
     },
     {
@@ -688,8 +780,6 @@ export function DocumentsGrid({
   ], [
     categoryLabel,
     currentVersionLabel,
-    expandedVersions,
-    toggleVersions,
     filenameLabel,
     formatDateTime,
     formatSensitivityLabel,
@@ -705,7 +795,6 @@ export function DocumentsGrid({
     onTranslateDocument,
     translateLabel,
     patientLabel,
-    pidFallback,
     previewLabel,
     sensitivityBadge,
     statusBadge,
@@ -715,58 +804,90 @@ export function DocumentsGrid({
     uploadedByLabel,
     visibilityBadge,
     visibilityLabel,
-    tree.depthById,
   ]);
+
+  const handleRowClick = useCallback(
+    (item: DocumentsGridItem) => onOpenDocument(item.id),
+    [onOpenDocument],
+  );
+
+  const effectiveRowActions = useMemo(
+    () =>
+      rowActions
+        ? (item: DocumentsGridItem) =>
+            isPreviousVersionRow(item) ? null : rowActions(item)
+        : undefined,
+    [rowActions],
+  );
+
+  const expandRow = useCallback(
+    (item: DocumentsGridItem) => {
+      if (isPreviousVersionRow(item)) return null;
+      const versions = previousVersionRows(item, expandedVersions);
+      const translations = tree.childrenByParent.get(item.id);
+      if (versions.length === 0) {
+        return translations && translations.length > 0 ? translations : null;
+      }
+      if (!translations || translations.length === 0) {
+        return versions;
+      }
+      return [...versions, ...translations];
+    },
+    [expandedVersions, tree.childrenByParent],
+  );
+
+  const renderFooter = useCallback(
+    ({ filteredCount, totalCount }: { filteredCount: number; totalCount: number }) => (
+      <span className="tabular-nums">
+        {filteredCount === totalCount
+          ? formatDocumentCount(lang, totalCount)
+          : `${filteredCount} / ${formatDocumentCount(lang, totalCount)}`}
+      </span>
+    ),
+    [lang],
+  );
 
   if (paginated) {
     return (
-      <PaginatedDocumentsTable
-        columns={columns}
-        documents={documents}
-        onOpenDocument={onOpenDocument}
-        onSelectionChange={onSelectionChange}
-        paginationResetKey={paginationResetKey}
-        selectedDocumentIds={selectedDocumentIds}
-        selectedId={selectedId}
-        showSelection={showSelection}
-        expandedVersions={expandedVersions}
-        rowActions={rowActions}
-        rowActionsWidth={rowActionsWidth}
-      />
+      <DocumentsRowContext.Provider value={rowContextValue}>
+        <PaginatedDocumentsTable
+          columns={columns}
+          documents={documents}
+          tree={tree}
+          onRowClick={handleRowClick}
+          onSelectionChange={onSelectionChange}
+          paginationResetKey={paginationResetKey}
+          selectedDocumentIds={selectedDocumentIds}
+          selectedId={selectedId}
+          showSelection={showSelection}
+          expandedVersions={expandedVersions}
+          rowActions={effectiveRowActions}
+          rowActionsWidth={rowActionsWidth}
+        />
+      </DocumentsRowContext.Provider>
     );
   }
 
   return (
-    <DataTableSurface
-      rows={tree.roots}
-      expandRow={(item) => {
-        if (isPreviousVersionRow(item)) return null;
-        const children = [
-          ...previousVersionRows(item, expandedVersions),
-          ...(tree.childrenByParent.get(item.id) ?? []),
-        ];
-        return children.length > 0 ? children : null;
-      }}
-      rowBackground={(item) => (isPreviousVersionRow(item) ? "bg-muted/30" : null)}
-      rowActions={rowActions ? (item) => (isPreviousVersionRow(item) ? null : rowActions(item)) : undefined}
-      rowActionsWidth={rowActionsWidth}
-      columns={columns}
-      defaultHiddenColumns={["updated_at"]}
-      defaultSort={[{ field: "updated_at", dir: "desc" }]}
-      rowId={versionRowId}
-      activeRowId={selectedId}
-      selectionEnabled={showSelection}
-      selectedIds={selectedDocumentIds}
-      onSelectedIdsChange={onSelectionChange}
-      onRowClick={(item) => onOpenDocument(item.id)}
-      tableClassName="min-h-[360px]"
-      footer={({ filteredCount, totalCount }) => (
-        <span className="tabular-nums">
-          {filteredCount === totalCount
-            ? formatDocumentCount(lang, totalCount)
-            : `${filteredCount} / ${formatDocumentCount(lang, totalCount)}`}
-        </span>
-      )}
-    />
+    <DocumentsRowContext.Provider value={rowContextValue}>
+      <DataTableSurface
+        rows={tree.roots}
+        expandRow={expandRow}
+        rowBackground={versionRowBackground}
+        rowActions={effectiveRowActions}
+        rowActionsWidth={rowActionsWidth}
+        columns={columns}
+        defaultHiddenColumns={DEFAULT_HIDDEN_COLUMNS}
+        defaultSort={DEFAULT_SORT}
+        rowId={versionRowId}
+        activeRowId={selectedId}
+        selectionEnabled={showSelection}
+        selectedIds={selectedDocumentIds}
+        onSelectedIdsChange={onSelectionChange}
+        onRowClick={handleRowClick}
+        tableClassName="min-h-[360px]"
+        footer={renderFooter}
+      />
+    </DocumentsRowContext.Provider>
   );
 }

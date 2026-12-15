@@ -1791,6 +1791,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "gmed-mod-contracts"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "gmed-doc-engine",
+ "gmed-domain",
+ "gmed-mod-concierge",
+ "gmed-mod-invoices",
+ "gmed-ops-core",
+ "gmed-server-core",
+ "gmed-shared",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "gmed-mod-finance-ops"
 version = "0.1.0"
 dependencies = [
@@ -1898,6 +1920,32 @@ dependencies = [
  "tracing",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "gmed-mod-orders"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "gmed-db",
+ "gmed-doc-engine",
+ "gmed-domain",
+ "gmed-mod-appointments",
+ "gmed-mod-concierge",
+ "gmed-mod-contracts",
+ "gmed-mod-finance-ops",
+ "gmed-mod-invoices",
+ "gmed-ops-core",
+ "gmed-server-core",
+ "gmed-shared",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2027,9 +2075,11 @@ dependencies = [
  "gmed-mod-appointments",
  "gmed-mod-clinical",
  "gmed-mod-concierge",
+ "gmed-mod-contracts",
  "gmed-mod-finance-ops",
  "gmed-mod-invoices",
  "gmed-mod-ops",
+ "gmed-mod-orders",
  "gmed-mod-platform",
  "gmed-ops-core",
  "gmed-pdf-core",

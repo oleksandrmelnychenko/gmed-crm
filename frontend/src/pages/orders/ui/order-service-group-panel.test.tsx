@@ -1,7 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 
 import {
   OrderServiceGroupPanel,
@@ -132,45 +130,43 @@ describe("OrderServiceGroupWizard catalog pricing", () => {
 
   it("renders catalog service and price selectors in the embedded wizard", () => {
     const html = renderToStaticMarkup(
-      <LocalizationProvider dateAdapter={AdapterDayjs}>
-        <OrderServiceGroupWizard
-          embedded
-          providers={[]}
-          taxonomyNodes={[]}
-          providerDoctors={{}}
-          orderDate="2026-07-15"
-          agencyServices={[
-            {
-              id: "service-1",
-              service_key: "consultation",
-              service_name: "Consultation",
-              description: "Catalog consultation",
-              unit_label: "hour",
-              unit_price: "100",
-              currency: "EUR",
-              vat_rate: "19",
-              is_active: true,
-              valid_from: "2026-01-01",
-              valid_to: null,
-              created_at: "2026-01-01T10:00:00Z",
-              updated_at: null,
-              price_versions: [
-                {
-                  id: "price-1",
-                  name: "Standard",
-                  unit_price: "120",
-                  currency: "EUR",
-                  vat_rate: "19",
-                  valid_from: "2026-07-01",
-                  valid_to: null,
-                  created_at: "2026-06-01T10:00:00Z",
-                },
-              ],
-            },
-          ]}
-          onCreate={() => undefined}
-        />
-      </LocalizationProvider>,
+      <OrderServiceGroupWizard
+        embedded
+        providers={[]}
+        taxonomyNodes={[]}
+        providerDoctors={{}}
+        orderDate="2026-07-15"
+        agencyServices={[
+          {
+            id: "service-1",
+            service_key: "consultation",
+            service_name: "Consultation",
+            description: "Catalog consultation",
+            unit_label: "hour",
+            unit_price: "100",
+            currency: "EUR",
+            vat_rate: "19",
+            is_active: true,
+            valid_from: "2026-01-01",
+            valid_to: null,
+            created_at: "2026-01-01T10:00:00Z",
+            updated_at: null,
+            price_versions: [
+              {
+                id: "price-1",
+                name: "Standard",
+                unit_price: "120",
+                currency: "EUR",
+                vat_rate: "19",
+                valid_from: "2026-07-01",
+                valid_to: null,
+                created_at: "2026-06-01T10:00:00Z",
+              },
+            ],
+          },
+        ]}
+        onCreate={() => undefined}
+      />,
     );
 
     expect(html).toContain("Услуга каталога");

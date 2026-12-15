@@ -1,5 +1,3 @@
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -296,16 +294,14 @@ describe("Lead Wizard 5-step shell components", () => {
     };
 
     const html = renderToStaticMarkup(
-      <LocalizationProvider dateAdapter={AdapterDayjs}>
-        <LeadIdentityDocumentData
-          leadId="lead-minor"
-          intake={minorIntake}
-          minor
-          tx={ru}
-          lang="ru"
-          onSaved={() => undefined}
-        />
-      </LocalizationProvider>,
+      <LeadIdentityDocumentData
+        leadId="lead-minor"
+        intake={minorIntake}
+        minor
+        tx={ru}
+        lang="ru"
+        onSaved={() => undefined}
+      />,
     );
     const parentPos = html.indexOf("Документы родителей или законных представителей");
     const childDisclosurePos = html.indexOf('data-testid="lead-minor-child-id-disclosure"');

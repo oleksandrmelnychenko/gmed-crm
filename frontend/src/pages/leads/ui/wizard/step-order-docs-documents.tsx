@@ -226,6 +226,7 @@ export type StepOrderDocsDocumentsProps = {
 };
 
 const CONSENT_REASONS = ["Privacy practices consent is missing", "Healthcare consent is missing"];
+const CONSENT_REASON_SET = new Set<string>(CONSENT_REASONS);
 
 export function StepOrderDocsDocuments({
   lead,
@@ -416,7 +417,7 @@ export function StepOrderDocsDocuments({
       } : undefined,
     },
     ...leadOpenBlockingReasons(lead.readiness, lead.qualification_status)
-      .filter((reason) => readinessReasonStep(reason) === "order_docs" && !CONSENT_REASONS.includes(reason))
+      .filter((reason) => readinessReasonStep(reason) === "order_docs" && !CONSENT_REASON_SET.has(reason))
       .map((reason): RequestReviewRow => ({
         key: `request:${reason}`,
         label: tx("В этом обращении", "In dieser Anfrage"),
@@ -427,19 +428,28 @@ export function StepOrderDocsDocuments({
       })),
   ] : [];
 
+  const knownPatientContractIds = new Set(patientReview.contracts.map((known) => known.id));
   const reviewContracts = [
-    ...contracts.filter((item) => item.lead_id && !patientReview.contracts.some((known) => known.id === item.id)),
+    ...contracts.filter((item) => item.lead_id && !knownPatientContractIds.has(item.id)),
     ...patientReview.contracts,
   ];
+  const reviewContractIds = new Set(reviewContracts.map((item) => item.id));
 
   const peopleRows = mergeLeadPeople(
     draft.trustedContacts,
     cabinetPeople(portalIntake?.trusted_persons, portalIntake?.consent_form),
   );
   const storedCabinetPersons = portalIntake?.trusted_persons ?? [];
+  const storedCabinetIndexByName = new Map<string, number>();
+  for (let i = 0; i < storedCabinetPersons.length; i += 1) {
+    const key = personNameKey(storedCabinetPersons[i].name);
+    if (!storedCabinetIndexByName.has(key)) {
+      storedCabinetIndexByName.set(key, i);
+    }
+  }
   const cabinetEdit = (person: CabinetPerson): CabinetPersonEditTarget | null => {
-    const index = storedCabinetPersons.findIndex((stored) => personNameKey(stored.name) === personNameKey(person.name));
-    return index >= 0 && leadId
+    const index = storedCabinetIndexByName.get(personNameKey(person.name));
+    return index !== undefined && leadId
       ? {
           leadId,
           index,
@@ -463,6 +473,7 @@ export function StepOrderDocsDocuments({
   );
   const formRecipientKeys = new Set(formRecipients.names.map(personNameKey));
   const inConsentForm = (name: string) => formRecipientKeys.has(personNameKey(name));
+  const demoSignatureCheckSet = new Set(demoSignatureChecks);
 
   const hasValidLine = lines.some(validLine);
   const fwOutdated = commercialDocuments.framework_contract.some((item) => item.is_latest_version && !wizardDocumentIsArchived(item) && item.terms_current === false);
@@ -489,7 +500,7 @@ export function StepOrderDocsDocuments({
           ? "outdated"
           : fwSigned
             ? "signed"
-            : demoSignatureChecks.includes("contract_signed")
+            : demoSignatureCheckSet.has("contract_signed")
               ? "demo"
               : commercialDocuments.framework_contract.length > 0
                 ? "current"
@@ -502,7 +513,7 @@ export function StepOrderDocsDocuments({
           ? tx("Устарел", "Veraltet")
           : fwSigned
             ? tx("Подписан", "Unterzeichnet")
-            : demoSignatureChecks.includes("contract_signed")
+            : demoSignatureCheckSet.has("contract_signed")
               ? tx("DEMO-подпись", "DEMO-Unterschrift")
               : commercialDocuments.framework_contract.length > 0
                 ? tx("Создан", "Erstellt")
@@ -566,7 +577,7 @@ export function StepOrderDocsDocuments({
         ? "outdated"
         : signedPatient
           ? "signed"
-          : demoSignatureChecks.includes("order_signed_patient")
+          : demoSignatureCheckSet.has("order_signed_patient")
             ? "demo"
             : commercialDocuments.single_order.length > 0
               ? "current"
@@ -577,7 +588,7 @@ export function StepOrderDocsDocuments({
         ? tx("Устарел", "Veraltet")
         : signedPatient
           ? tx("Подписан", "Unterzeichnet")
-          : demoSignatureChecks.includes("order_signed_patient")
+          : demoSignatureCheckSet.has("order_signed_patient")
             ? tx("DEMO-подпись", "DEMO-Unterschrift")
             : commercialDocuments.single_order.length > 0
               ? tx("Создан", "Erstellt")
@@ -639,12 +650,12 @@ export function StepOrderDocsDocuments({
             onDelete={onDeleteDocument}
             onChanged={onRefreshDocuments}
             renderPaperSignature={(document) => (
-              document.id === orderClientSignature.documentToSign?.id && !demoSignatureChecks.includes("order_signed_patient")
+              document.id === orderClientSignature.documentToSign?.id && !demoSignatureCheckSet.has("order_signed_patient")
                 ? renderOrderPaperSignature(document, "xs")
                 : null
             )}
           />
-          {!agencyOrderConfirmationBlocked(signedPatient, signedAgency) && !demoSignatureChecks.includes("order_signed_agency") ? (
+          {!agencyOrderConfirmationBlocked(signedPatient, signedAgency) && !demoSignatureCheckSet.has("order_signed_agency") ? (
             <div className="px-2.5" data-testid="lead-order-agency-confirmation-docs">
               {renderAgencyOrderConfirmation(false)}
             </div>
@@ -795,14 +806,14 @@ export function StepOrderDocsDocuments({
       required: true,
       state: dsgvoSigned
         ? "signed"
-        : demoSignatureChecks.includes("dsgvo_signed")
+        : demoSignatureCheckSet.has("dsgvo_signed")
           ? "demo"
           : wizardDocuments.privacy_consents.length > 0
             ? "current"
             : "missing",
       stateLabel: dsgvoSigned
         ? tx("Подписано", "Unterzeichnet")
-        : demoSignatureChecks.includes("dsgvo_signed")
+        : demoSignatureCheckSet.has("dsgvo_signed")
           ? tx("DEMO-подпись", "DEMO-Unterschrift")
           : wizardDocuments.privacy_consents.length > 0
             ? tx("Создано", "Erstellt")
@@ -843,14 +854,14 @@ export function StepOrderDocsDocuments({
       required: !draftIsMinor,
       state: confSigned
         ? "signed"
-        : demoSignatureChecks.includes("confidentiality_release_signed")
+        : demoSignatureCheckSet.has("confidentiality_release_signed")
           ? "demo"
           : wizardDocuments.confidentiality_release.length > 0
             ? "current"
             : "missing",
       stateLabel: confSigned
         ? tx("Подписано", "Unterzeichnet")
-        : demoSignatureChecks.includes("confidentiality_release_signed")
+        : demoSignatureCheckSet.has("confidentiality_release_signed")
           ? tx("DEMO-подпись", "DEMO-Unterschrift")
           : wizardDocuments.confidentiality_release.length > 0
             ? tx("Создано", "Erstellt")
@@ -1160,7 +1171,7 @@ export function StepOrderDocsDocuments({
               lang={lang}
               busy={isBusy || patientReview.loading}
               onSelect={(id) => {
-                if (reviewContracts.some((item) => item.id === id)) onSelectFrameworkContract(id);
+                if (reviewContractIds.has(id)) onSelectFrameworkContract(id);
               }}
             />
             {inheritedContract ? (

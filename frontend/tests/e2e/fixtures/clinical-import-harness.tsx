@@ -1,7 +1,5 @@
 import { useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import { ClinicalDocumentImportSheet } from "../../../src/pages/patients/ui/sections/clinical-document-import-sheet";
 import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "../../../src/lib/auth";
@@ -28,5 +26,5 @@ function Harness() {
 
 window.__clinicalTestRoot ??= createRoot(document.getElementById("root")!);
 window.__clinicalTestRoot.render(
-  <MemoryRouter><AuthProvider><LocalizationProvider dateAdapter={AdapterDayjs}><Harness /></LocalizationProvider></AuthProvider></MemoryRouter>,
+  <MemoryRouter><AuthProvider><Harness /></AuthProvider></MemoryRouter>,
 );

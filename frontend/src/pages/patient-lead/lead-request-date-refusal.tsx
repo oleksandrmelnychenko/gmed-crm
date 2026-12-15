@@ -56,7 +56,7 @@ export type DateLimits = { min?: string; max?: string };
 
 const EMPTY_LIMITS: DateLimits = {};
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const DATE_SECTIONS = '[role="spinbutton"], .MuiPickersSectionList-root';
+const DATE_SECTIONS = '[role="spinbutton"], [data-slot="picker-sections"]';
 
 export function dateRefusalMessage(lang: string, reason: string, limits: DateLimits = EMPTY_LIMITS, today: string = appDateKey()): string {
   const text = textOf(lang);
