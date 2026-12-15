@@ -1009,7 +1009,8 @@ function LeadRequestView({
   const position = steps.indexOf(step);
   const topRef = useRef<HTMLElement | null>(null);
   const languageSwitch = useContext(CabinetLanguageContext);
-  useEffect(() => languageSwitch?.claim(), [languageSwitch?.claim]);
+  // Remove the frame's switch before painting the one in the request header.
+  useLayoutEffect(() => languageSwitch?.claim(), [languageSwitch?.claim]);
 
   // Base-step badges appear after "next" or opening the summary. Live country
   // questions expose their pending count as soon as the server opens them.
@@ -1098,8 +1099,17 @@ function LeadRequestView({
       mountedRef.current = false;
     };
   }, []);
-  const go = useCallback((next: StepId, validateCurrent = false, target?: CabinetTarget) => {
-    void preloadStep(next);
+  const stepIntent = useRef(0);
+  const go = useCallback(async (next: StepId, validateCurrent = false, target?: CabinetTarget) => {
+    const intent = ++stepIntent.current;
+    const loading = preloadStep(next);
+    if (!validateCurrent && !target) {
+      // Loading a tab must not hold the save lock. A subsequent selection
+      // supersedes it, and edits made while loading still need to be saved.
+      const from = chosenStepRef.current;
+      await loading;
+      if (!mountedRef.current || intent !== stepIntent.current || from !== chosenStepRef.current) return;
+    }
     if (validateCurrent) setNextPressed(true);
     // A link into the step on screen needs no saving and no step change: it only shows the field.
     if (next === step && target) {
@@ -1215,7 +1225,10 @@ function LeadRequestView({
   const [popCount, setPopCount] = useState(0);
   useEffect(() => {
     if (!syncAddress) return;
-    const moved = () => setPopCount((count) => count + 1);
+    const moved = () => {
+      stepIntent.current++;
+      setPopCount((count) => count + 1);
+    };
     window.addEventListener("popstate", moved);
     return () => window.removeEventListener("popstate", moved);
   }, [syncAddress]);

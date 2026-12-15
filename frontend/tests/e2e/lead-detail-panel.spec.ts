@@ -197,6 +197,7 @@ test.describe("lead side panel screenshots", () => {
             const button = page.getByRole("dialog").getByRole("button", { name: item.name }).first();
             if (!(await button.isVisible().catch(() => false))) continue;
             await button.click();
+            await expect(page.getByRole("dialog").getByText(/^(Lead wird geladen|Загрузка лида)$/)).toHaveCount(0);
             await page.screenshot({ path: `${shots}/${state}-${lang}-${width}-${item.key}.png`, fullPage: false });
             const scroller = page.getByRole("dialog").locator(".overflow-y-auto").first();
             await scroller.evaluate((node) => { node.scrollTop = node.scrollHeight; });

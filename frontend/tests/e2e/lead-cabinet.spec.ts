@@ -2324,6 +2324,21 @@ test.describe("lead cabinet", () => {
     await expect(page.getByTestId("lead-request-summary-payer")).toContainText("Die Patientin / der Patient selbst");
   });
 
+  test("a second tab choice wins while a cold step is loading", async ({ page }) => {
+    await setup(page, "lead", { prepare: completeRequest });
+    await page.goto("/");
+    await expect(page.locator("#lead-request-first_name")).toHaveValue("Anna");
+    const tabs = page.getByTestId("lead-request");
+    // No event-loop delay between the clicks. The first step can still be
+    // loading and must not replace the user's newer choice when it resolves.
+    await tabs.evaluate((card) => {
+      card.querySelector<HTMLButtonElement>('[data-step="documents"]')!.click();
+      card.querySelector<HTMLButtonElement>('[data-step="send"]')!.click();
+    });
+    await expect(tabs.locator('[data-step="send"]')).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("lead-request-submit")).toBeVisible();
+  });
+
   test("a server without the identification shows the request as before", async ({ page }) => {
     const { calls } = await setup(page, "lead", {
       prepare: (request) => {
@@ -2347,20 +2362,23 @@ test.describe("lead cabinet", () => {
     // The contact is part of the first step (owner 2026-10-09).
     await expect(page.locator("#lead-request-city")).toHaveValue("Berlin");
     await expect(page.getByTestId("lead-request-contact-channels")).toHaveCount(0);
-    await step(page, "identity");
+    const openStep = async (id: string) => {
+      await step(page, id);
+      await expect(page.locator(`[data-step="${id}"]`)).toHaveAttribute("aria-selected", "true");
+    };
+    await openStep("identity");
     await expect(page.getByTestId("lead-request-identity")).toHaveCount(0);
-    await step(page, "billing");
+    await openStep("billing");
     await expect(page.getByTestId("lead-request-payer").getByRole("combobox")).toHaveCount(1);
-    await step(page, "billing");
     await expect(page.getByTestId("lead-request-billing")).toHaveCount(0);
     await expect(page.getByTestId("lead-request-payment-route")).toHaveCount(0);
     await expect(page.getByTestId("lead-request-payment-route-by-payer")).toHaveCount(0);
     await expect(page.locator('[data-step="declarations"]')).toHaveCount(0);
     await expect(page.getByTestId("lead-request-legal")).toHaveCount(0);
-    await step(page, "documents");
+    await openStep("documents");
     await expect(page.getByTestId("lead-request-reason")).toHaveCount(0);
 
-    await step(page, "send");
+    await openStep("send");
     await expect(page.getByTestId("lead-request-summary-identity")).toHaveCount(0);
     await expect(page.getByTestId("lead-request-summary-billing")).toHaveCount(0);
     await expect(page.getByTestId("lead-request-declaration")).toHaveCount(0);
@@ -2423,7 +2441,9 @@ test.describe("lead cabinet", () => {
   test("the lead switches the cabinet to English and keeps the choice; no Ukrainian is offered", async ({ page }) => {
     await setup(page, "lead");
     await page.goto("/");
+    await expect(page.getByTestId("lead-request")).toBeVisible();
     const languages = page.getByTestId("lead-cabinet-language");
+    await expect(languages).toHaveCount(1);
     await expect(languages.getByRole("radio", { name: "DE" })).toHaveAttribute("aria-checked", "true");
     // Owner 2026-12-09 (QA T9-15): DE, EN and RU only.
     await expect(languages.getByRole("radio")).toHaveText(["DE", "EN", "RU"]);
