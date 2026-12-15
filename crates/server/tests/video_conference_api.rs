@@ -1535,12 +1535,15 @@ async fn a_participant_who_lost_access_no_longer_reads_the_call() {
     assert_eq!(status, StatusCode::OK, "{active}");
     assert_eq!(active["calls"].as_array().unwrap().len(), 1, "{active}");
 
-    // An ended call is history every participant reads.
+    // Once patient access is revoked, the interpreter may no longer read even the ended call
+    // (DSGVO Art. 9 privacy hardening), while the still-assigned manager keeps history access.
     assert_eq!(
         post_action(&test.app, &case.manager_bearer, call_id, "end").await,
         StatusCode::NO_CONTENT
     );
-    let view = view_of(&test.app, &interpreter_bearer, call_id).await;
+    let (status, hidden) = call_api(&test.app, "GET", &path, &interpreter_bearer, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    let view = view_of(&test.app, &case.manager_bearer, call_id).await;
     assert_eq!(view["state"], "ended");
 }
 
@@ -2555,13 +2558,19 @@ async fn a_participant_who_lost_access_no_longer_sees_the_open_call_in_recent() 
     let listed = recent_of(&test.app, &interpreter_bearer).await;
     assert!(!ids_of(&listed, "id").contains(&call_id), "{listed:?}");
 
-    // Once closed, the call is history every participant reads.
+    // Even after closing, revoked patient access hides the call from the interpreter's
+    // recent list (DSGVO Art. 9), while the still-assigned manager keeps it.
     assert_eq!(
         post_action(&test.app, &case.manager_bearer, call_id, "end").await,
         StatusCode::NO_CONTENT
     );
     let listed = recent_of(&test.app, &interpreter_bearer).await;
-    assert_eq!(recent_row(&listed, call_id)["outcome"], "missed");
+    assert!(!ids_of(&listed, "id").contains(&call_id), "{listed:?}");
+    let manager_listed = recent_of(&test.app, &case.manager_bearer).await;
+    assert_eq!(
+        recent_row(&manager_listed, call_id)["outcome"],
+        "unanswered"
+    );
 }
 
 #[tokio::test]

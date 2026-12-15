@@ -59,7 +59,7 @@ services:
       GMED_LIVEKIT_URL: "http://livekit:7880"
       GMED_LIVEKIT_API_KEY: "${GMED_LIVEKIT_API_KEY:?Set the DEV LiveKit API key}"
       GMED_LIVEKIT_API_SECRET: "${GMED_LIVEKIT_API_SECRET:?Set the DEV LiveKit API secret}"
-    networks: [default, invoice-internal, translation-internal]
+    networks: [default, invoice-internal, translation-internal, video-internal]
     # Publish the metrics-only listener so monitoring's Prometheus can
     # scrape `gmed-dev:9091` via tailnet. The main API port (3000)
     # stays internal to the docker network — Caddy is the only public
@@ -103,23 +103,27 @@ services:
       timeout: 5s
       retries: 3
 
+  caddy:
+    networks: [default, video-internal]
+
   # Video calls media server (PROD runs the same service from
   # docker-compose.prod-hetzner.yml). The browser reaches its signalling
   # through Caddy at /livekit (port 7880 stays internal) and sends media
   # straight to 7882/udp, or 7881/tcp as the fallback. It advertises only
   # GMED_LIVEKIT_NODE_IP and asks no outside STUN server (use_external_ip
-  # false); no TURN, no Redis. The configuration is strict: an unknown key
-  # stops the server. The secret lives only in the env file.
-  # Profile `video`: the main `up` of the DEV deploy ignores it, and
-  # scripts/deploy-dev-current.sh starts it on its own after the release is
-  # final, so a failed pull or a busy port only warns. Nothing depends on it.
+  # false); no TURN, no Redis. Isolated on `video-internal` (reachable only by
+  # Caddy and backend, never postgres). Media is browser-to-browser E2EE.
   livekit:
     profiles: ["video"]
     image: livekit/livekit-server:v1.14.0@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2
     restart: unless-stopped
+    networks: [video-internal]
     ports:
       - "7881:7881/tcp"
       - "7882:7882/udp"
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     # A 6-person call (camera, microphone, screen share each) is forwarding
@@ -143,12 +147,17 @@ services:
           urls:
             - http://backend:3000/api/v1/public/livekit/webhook
         room:
-          max_participants: 8
+          auto_create: false
+          max_participants: 6
           empty_timeout: 300
           # The backend keeps a call open 60 s after the last staff member left.
           departure_timeout: 60
+        limit:
+          num_tracks: 24
+          bytes_per_sec: 15000000
+          subscription_limit_video: 12
         logging:
-          level: info
+          level: warn
     logging:
       driver: json-file
       options:
@@ -308,3 +317,5 @@ networks:
     internal: true
   docker-proxy-internal:
     internal: true
+  video-internal:
+    internal: false

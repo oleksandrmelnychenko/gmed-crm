@@ -626,9 +626,11 @@ pub(super) async fn anonymize_patient_record_in_tx(
     .await
     .map_err(|e| failed(e, "remove patient notifications"))?
     .rows_affected();
-    let removed_video_calls = crate::video::privacy::delete_patient_calls_in_tx(tx, patient_id)
-        .await
-        .map_err(|e| failed(e, "remove video calls"))?;
+    let erased_video_calls =
+        crate::video::privacy::delete_patient_calls_detailed_in_tx(tx, patient_id)
+            .await
+            .map_err(|e| failed(e, "remove video calls"))?;
+    let removed_video_calls = erased_video_calls.deleted_calls;
 
     let disabled_portal_accounts =
         disable_patient_portal_accounts_in_tx(tx, patient_id, &source_lead_ids)
@@ -696,6 +698,8 @@ pub(super) async fn anonymize_patient_record_in_tx(
         }),
         post_commit_cleanup_files: cleanup_files,
         post_commit_chat_attachments: attachment_keys,
+        post_commit_video_rooms: erased_video_calls.open_rooms,
+        post_commit_video_recordings: erased_video_calls.recording_storage_keys,
         post_commit_audit_events: vec![audit_event],
         post_commit_patient_events: Vec::new(),
     })
@@ -1101,6 +1105,8 @@ pub(super) async fn revoke_third_party_consents_in_tx(
         }),
         post_commit_cleanup_files: Vec::new(),
         post_commit_chat_attachments: Vec::new(),
+        post_commit_video_rooms: Vec::new(),
+        post_commit_video_recordings: Vec::new(),
         post_commit_audit_events,
         post_commit_patient_events,
     })

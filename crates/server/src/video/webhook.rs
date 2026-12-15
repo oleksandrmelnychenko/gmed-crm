@@ -10,10 +10,12 @@
 //! may report the leave of the old connection after the join of the new one.
 //! Neither the body, the header nor the room name is logged.
 
+use std::net::SocketAddr;
+
 use axum::{
-    Router,
+    Extension, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{ConnectInfo, DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     response::{IntoResponse, Response},
     routing::post,
@@ -26,9 +28,27 @@ use uuid::Uuid;
 use super::calls::spawn_changed;
 use super::lifecycle::{self, LeaveOutcome};
 use crate::mail::coded;
+use crate::rate_limit;
 use crate::state::AppState;
 
 const MAX_BODY_BYTES: usize = 64 * 1024;
+
+fn webhook_source_is_internal(headers: &HeaderMap, peer: Option<SocketAddr>) -> bool {
+    // LiveKit calls backend directly on the internal network without proxy headers.
+    // Reject non-internal peer sockets AND any public client IP forwarded via
+    // X-Forwarded-For / X-Real-IP regardless of TRUST_FORWARDED_HEADERS.
+    if let Some(addr) = peer
+        && !rate_limit::is_proxy_internal_ip(addr.ip())
+    {
+        return false;
+    }
+    if let Some(forwarded) = rate_limit::extract_forwarded_client_ip(headers)
+        && !rate_limit::is_proxy_internal_ip(forwarded)
+    {
+        return false;
+    }
+    true
+}
 
 pub fn public_router() -> Router<AppState> {
     Router::new()
@@ -40,6 +60,8 @@ pub fn public_router() -> Router<AppState> {
 /// room name must not reach a log.
 #[derive(Deserialize)]
 struct Event {
+    #[serde(default)]
+    id: Option<String>,
     event: String,
     #[serde(default)]
     room: Option<EventRoom>,
@@ -63,7 +85,16 @@ struct EventParticipant {
     identity: Option<String>,
 }
 
-async fn receive(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+async fn receive(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    body: Bytes,
+) -> Response {
+    if !webhook_source_is_internal(&headers, peer.map(|Extension(addr)| addr.0)) {
+        tracing::warn!("refused LiveKit webhook from non-internal client IP");
+        return coded(StatusCode::NOT_FOUND, "not_found", "API route not found");
+    }
     let Some(video) = state.video.clone() else {
         return coded(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -71,11 +102,12 @@ async fn receive(State(state): State<AppState>, headers: HeaderMap, body: Bytes)
             "Video calls are not configured",
         );
     };
+    let now = Utc::now();
     let authorization = headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    if let Err(error) = video.verify_webhook(authorization, &body, Utc::now()) {
+    if let Err(error) = video.verify_webhook(authorization, &body, now) {
         tracing::warn!(%error, "refused a LiveKit webhook");
         return coded(
             StatusCode::UNAUTHORIZED,
@@ -86,6 +118,11 @@ async fn receive(State(state): State<AppState>, headers: HeaderMap, body: Bytes)
     let Ok(event) = serde_json::from_slice::<Event>(&body) else {
         return StatusCode::OK.into_response();
     };
+    if let Some(event_id) = event.id.as_deref()
+        && !video.remember_webhook_event(event_id, now)
+    {
+        return StatusCode::OK.into_response();
+    }
     match handle(&state, event).await {
         Ok(()) => StatusCode::OK.into_response(),
         Err(error) => {

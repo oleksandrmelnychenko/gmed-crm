@@ -228,8 +228,10 @@ async fn handle_events_ws(
         if !release_workspace_allows_realtime_event(auth.role, &event.event_type) {
             continue;
         }
-        if (matches!(event.entity_type.as_str(), "notification" | "message_peer")
-            || event.event_type == "announcement.dismissed")
+        if (matches!(
+            event.entity_type.as_str(),
+            "notification" | "message_peer" | "video_call"
+        ) || event.event_type == "announcement.dismissed")
             && !event.target_user_ids.contains(&auth.user_id)
         {
             continue;

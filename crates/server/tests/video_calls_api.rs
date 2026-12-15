@@ -206,6 +206,13 @@ async fn fake_livekit(
     }
     let mut rooms = fake.rooms.lock().unwrap();
     let answer = match method.as_str() {
+        "CreateRoom" => {
+            let name = body["name"].as_str().unwrap_or_default().to_string();
+            if !name.is_empty() {
+                rooms.entry(name.clone()).or_default();
+            }
+            json!({ "name": name })
+        }
         "ListRooms" => json!({
             "rooms": rooms.keys().map(|name| json!({ "name": name })).collect::<Vec<_>>()
         }),
@@ -4368,15 +4375,19 @@ async fn a_participant_with_an_unreadable_role_is_not_taken_for_a_stranger() {
         .await
         .unwrap();
 
+    // Security hardening (fail-closed): a participant whose stored role is unknown/unreadable
+    // is actively removed from the room (counted as participant removal, not stranger) and presence closed.
     let outcome = reconcile::reconcile_open_calls(&test.state, Utc::now()).await;
     assert_eq!(outcome.strangers_removed, 0, "{outcome:?}");
+    assert_eq!(outcome.participants_removed, 2, "{outcome:?}");
     assert!(
-        !removed_identities(&test.livekit).contains(&case.portal),
+        removed_identities(&test.livekit).contains(&case.portal),
         "{outcome:?}"
     );
-    assert_eq!(
-        open_sessions(&test.pool, call_id, case.portal).await,
-        vec!["PA_portal".to_string()]
+    assert!(
+        open_sessions(&test.pool, call_id, case.portal)
+            .await
+            .is_empty()
     );
     assert_eq!(end_state(&test.pool, call_id).await, (false, None));
 }

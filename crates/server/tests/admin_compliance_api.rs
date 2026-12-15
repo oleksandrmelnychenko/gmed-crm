@@ -3724,10 +3724,12 @@ async fn the_patient_export_lists_video_calls_without_room_names_or_staff_names(
                     "end_reason",
                     "ended_at",
                     "participants",
+                    "recordings",
                     "staff_joined_at"
                 ],
                 "{audience}"
             );
+            assert!(call["recordings"].is_array(), "{audience}");
             for participant in call["participants"].as_array().unwrap() {
                 let mut keys: Vec<&str> = participant
                     .as_object()

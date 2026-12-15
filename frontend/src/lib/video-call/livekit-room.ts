@@ -1,4 +1,5 @@
 import type {
+  ExternalE2EEKeyProvider,
   LocalAudioTrack,
   LocalVideoTrack,
   Participant,
@@ -25,6 +26,11 @@ export interface RoomTile {
   camOn: boolean;
 }
 
+export interface RoomMediaStreams {
+  audioTracks: MediaStreamTrack[];
+  videoTracks: { key: string; userId: string; track: MediaStreamTrack; isScreen: boolean }[];
+}
+
 export type CallRoomEvent =
   | { type: "tracks"; tiles: RoomTile[] }
   | {
@@ -35,10 +41,12 @@ export type CallRoomEvent =
     }
   | { type: "local"; micOn: boolean; camOn: boolean; sharing: boolean }
   /** The browser blocks sound until the person interacts (`startAudio`). */
-  | { type: "audio"; blocked: boolean };
+  | { type: "audio"; blocked: boolean }
+  /** Browser-to-browser E2EE media encryption state. */
+  | { type: "e2ee"; active: boolean };
 
 export interface CallRoom {
-  connect(url: string, token: string): Promise<void>;
+  connect(url: string, token: string, e2eeKey?: string): Promise<void>;
   /** Stops every local track, also one taken before `connect`. */
   disconnect(): Promise<void>;
   /** Before `connect`: takes (or drops) the device, rejecting when it is refused. */
@@ -51,6 +59,8 @@ export interface CallRoom {
   onEvent(listener: (event: CallRoomEvent) => void): () => void;
   /** Shows the tile's track in `element` (re-bound when the track changes); returns the detach. */
   attach(trackKey: string, element: HTMLMediaElement): () => void;
+  /** Live decrypted local + remote media tracks for consented client-side recording. */
+  getMediaStreams?(): RoomMediaStreams;
 }
 
 export type CallDevice = { id: string; label: string };
@@ -80,13 +90,52 @@ function disconnectReason(lk: LivekitModule, reason: number | undefined): string
   return lk.DisconnectReason[reason] ?? String(reason);
 }
 
-export async function createLivekitRoom(): Promise<CallRoom> {
-  const lk = await import("livekit-client");
-  const room = new lk.Room({ adaptiveStream: true, dynacast: true, stopLocalTrackOnUnpublish: true });
-  return wrapRoom(lk, room);
+export const E2EE_UNSUPPORTED_ERROR = "e2ee_unsupported";
+
+function decodeBase64ToArrayBuffer(encoded: string): ArrayBuffer {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
 }
 
-function wrapRoom(lk: LivekitModule, room: Room): CallRoom {
+interface E2eeContext {
+  keyProvider: ExternalE2EEKeyProvider;
+  worker: Worker;
+}
+
+export async function createLivekitRoom(): Promise<CallRoom> {
+  const lk = await import("livekit-client");
+  let e2ee: E2eeContext | null = null;
+  const canTryE2ee =
+    typeof Worker === "function" &&
+    typeof lk.ExternalE2EEKeyProvider === "function" &&
+    (typeof lk.isE2EESupported !== "function" || lk.isE2EESupported());
+
+  if (canTryE2ee) {
+    try {
+      const workerModule = await import("livekit-client/e2ee-worker?url");
+      const worker = new Worker(workerModule.default, { type: "module" });
+      const keyProvider = new lk.ExternalE2EEKeyProvider({ keySize: 256 });
+      e2ee = { keyProvider, worker };
+    } catch {
+      e2ee = null;
+    }
+  }
+
+  const roomOptions: ConstructorParameters<typeof lk.Room>[0] = {
+    adaptiveStream: true,
+    dynacast: true,
+    stopLocalTrackOnUnpublish: true,
+    ...(e2ee ? { e2ee } : {}),
+  };
+  const room = new lk.Room(roomOptions);
+  return wrapRoom(lk, room, e2ee);
+}
+
+function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): CallRoom {
   const Source = lk.Track.Source;
   const listeners = new Set<(event: CallRoomEvent) => void>();
   const attached = new Map<string, Set<HTMLMediaElement>>();
@@ -243,10 +292,27 @@ function wrapRoom(lk: LivekitModule, room: Room): CallRoom {
   };
 
   return {
-    async connect(url, token) {
+    async connect(url, token, e2eeKey) {
+      let e2eeActive = false;
+      if (e2eeKey) {
+        if (e2ee) {
+          await e2ee.keyProvider.setKey(decodeBase64ToArrayBuffer(e2eeKey));
+          if (typeof room.setE2EEEnabled === "function") {
+            await room.setE2EEEnabled(true);
+          }
+          e2eeActive = true;
+        } else if (
+          typeof window !== "undefined" &&
+          typeof RTCPeerConnection !== "undefined" &&
+          typeof lk.isE2EESupported === "function"
+        ) {
+          throw new Error(E2EE_UNSUPPORTED_ERROR);
+        }
+      }
       await room.connect(url, token, connectOptions());
       if (closed) return;
       connected = true;
+      emit({ type: "e2ee", active: e2eeActive });
       const held = [heldMic, heldCam].filter((track): track is LocalAudioTrack | LocalVideoTrack => track !== null);
       heldMic = null;
       heldCam = null;
@@ -281,6 +347,11 @@ function wrapRoom(lk: LivekitModule, room: Room): CallRoom {
       try {
         await room.disconnect(true);
       } finally {
+        try {
+          e2ee?.worker.terminate();
+        } catch {
+          /* Ignore worker termination errors. */
+        }
         listeners.clear();
       }
     },
@@ -368,6 +439,44 @@ function wrapRoom(lk: LivekitModule, room: Room): CallRoom {
         bound.get(element)?.detach(element);
         bound.delete(element);
       };
+    },
+
+    getMediaStreams() {
+      const audioTracks: MediaStreamTrack[] = [];
+      const videoTracks: RoomMediaStreams["videoTracks"] = [];
+      const collect = (participant: Participant) => {
+        const mic = participant.getTrackPublication(Source.Microphone);
+        if (mic?.track?.mediaStreamTrack && !mic.isMuted) {
+          audioTracks.push(mic.track.mediaStreamTrack);
+        }
+        const screenAudio = participant.getTrackPublication(Source.ScreenShareAudio);
+        if (screenAudio?.track?.mediaStreamTrack && !screenAudio.isMuted) {
+          audioTracks.push(screenAudio.track.mediaStreamTrack);
+        }
+        const cam = participant.getTrackPublication(Source.Camera);
+        if (cam?.track?.mediaStreamTrack && !cam.isMuted) {
+          videoTracks.push({
+            key: `${participant.identity}:camera`,
+            userId: participant.identity,
+            track: cam.track.mediaStreamTrack,
+            isScreen: false,
+          });
+        }
+        const screen = participant.getTrackPublication(Source.ScreenShare);
+        if (screen?.track?.mediaStreamTrack && !screen.isMuted) {
+          videoTracks.push({
+            key: `${participant.identity}:screen`,
+            userId: participant.identity,
+            track: screen.track.mediaStreamTrack,
+            isScreen: true,
+          });
+        }
+      };
+      if (connected && !closed) {
+        collect(room.localParticipant);
+        for (const participant of room.remoteParticipants.values()) collect(participant);
+      }
+      return { audioTracks, videoTracks };
     },
   };
 }

@@ -34,6 +34,9 @@ pub enum Domain {
     NotificationChannels,
     LoginThrottle,
     AuditIpSalt,
+    VideoCallMediaKeys,
+    VideoCallNotes,
+    VideoCallRecordings,
 }
 
 impl Domain {
@@ -54,6 +57,9 @@ impl Domain {
             Domain::NotificationChannels => b"gmed-kdf-v1:notification_channels",
             Domain::LoginThrottle => b"gmed-kdf-v1:login_throttle",
             Domain::AuditIpSalt => b"gmed-kdf-v1:audit_ip_salt",
+            Domain::VideoCallMediaKeys => b"gmed-kdf-v1:video_call_media_keys",
+            Domain::VideoCallNotes => b"gmed-kdf-v1:video_call_notes",
+            Domain::VideoCallRecordings => b"gmed-kdf-v1:video_call_recordings",
         }
     }
 }
@@ -485,8 +491,16 @@ impl KeyRegistry {
     }
 
     pub fn seal_blob(&self, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        self.seal_blob_for_domain(Domain::Documents, plaintext)
+    }
+
+    pub fn seal_blob_for_domain(
+        &self,
+        domain: Domain,
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
         let entry = self.entry(&self.active)?;
-        let cipher = entry.derive_cipher(Domain::Documents);
+        let cipher = entry.derive_cipher(domain);
         let key_id = self.active.as_bytes();
         let key_id_len = u8::try_from(key_id.len()).map_err(|_| CryptoError::Encrypt)?;
         let nonce = Nonce::generate();
@@ -523,6 +537,15 @@ impl KeyRegistry {
         bytes: &[u8],
         reject_plaintext: bool,
     ) -> Result<Vec<u8>, CryptoError> {
+        self.open_blob_for_domain(Domain::Documents, bytes, reject_plaintext)
+    }
+
+    pub fn open_blob_for_domain(
+        &self,
+        domain: Domain,
+        bytes: &[u8],
+        reject_plaintext: bool,
+    ) -> Result<Vec<u8>, CryptoError> {
         let Some((version, key_id, body_offset)) = parse_blob_header(bytes)? else {
             if reject_plaintext {
                 return Err(CryptoError::PlaintextBlobRejected);
@@ -537,7 +560,7 @@ impl KeyRegistry {
         match version {
             2 => {
                 let entry = self.entry(key_id)?;
-                let cipher = entry.derive_cipher(Domain::Documents);
+                let cipher = entry.derive_cipher(domain);
                 let aad = &bytes[..body_offset + NONCE_LEN];
                 let nonce = Nonce::try_from(nonce).map_err(|_| CryptoError::BadNonce)?;
                 cipher

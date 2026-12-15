@@ -26,7 +26,9 @@ vi.mock("lucide-react", () => {
     [
       "CheckIcon",
       "ChevronDownIcon",
+      "Circle",
       "LoaderCircle",
+      "Lock",
       "Mic",
       "MicOff",
       "Minimize2",
@@ -34,6 +36,7 @@ vi.mock("lucide-react", () => {
       "MonitorUp",
       "PhoneOff",
       "Settings2",
+      "Square",
       "UserPlus",
       "Video",
       "VideoOff",

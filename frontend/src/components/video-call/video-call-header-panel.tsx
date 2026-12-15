@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import {
+  Circle,
   LoaderCircle,
+  Lock,
   Maximize2,
   Mic,
   MicOff,
@@ -58,6 +60,8 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
   const ringingOut = snapshot.phase === "connected" && call.state === "ringing";
   const reconnecting = snapshot.phase === "reconnecting";
   const controls = inCall && !ringingOut;
+  const isRecording =
+    snapshot.recordingStatus === "recording" || Boolean(call.recording?.all_present_consented);
 
   return (
     <div
@@ -73,6 +77,25 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
           reconnecting ? "bg-amber-500" : inCall && !ringingOut ? "bg-emerald-500" : "bg-muted-foreground",
         )}
       />
+      {snapshot.e2eeActive ? (
+        <span
+          title={texts.e2ee_active}
+          aria-label={texts.e2ee_active}
+          className="inline-flex shrink-0 items-center text-emerald-600 dark:text-emerald-400"
+        >
+          <Lock aria-hidden="true" className="size-3" />
+        </span>
+      ) : null}
+      {isRecording ? (
+        <span
+          title={texts.recording_active}
+          aria-label={texts.recording_active}
+          className="inline-flex shrink-0 items-center gap-1 rounded bg-destructive/15 px-1.5 py-0.5 text-[11px] font-semibold text-destructive"
+        >
+          <Circle aria-hidden="true" className="size-2 fill-current animate-pulse motion-reduce:animate-none" />
+          <span>REC</span>
+        </span>
+      ) : null}
       {/* Below 1536 px read out only: shown, it took the room of the logo (1024 px) and of the page title (1280 px) and pushed the portal's 360 px bar over its edge (the mini window names the person). */}
       <span title={name} className="sr-only text-[13px] font-medium text-foreground min-[1536px]:not-sr-only min-[1536px]:max-w-[7rem] min-[1536px]:truncate">
         {name}

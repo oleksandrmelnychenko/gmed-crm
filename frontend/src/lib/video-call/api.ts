@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/api";
+import { apiFetch, apiFetchFile } from "@/lib/api";
 
 /** `CallView` of `crates/server/src/video/calls.rs`. */
 export type VideoCallKind = "direct" | "group" | "appointment";
@@ -13,6 +13,13 @@ export type VideoCallEndReason =
   | "timeout"
   | "appointment_changed";
 export type VideoCallParticipantState = "invited" | "present" | "declined" | "left";
+export type VideoCallRecordingConsent = "granted" | "declined";
+
+export interface VideoCallRecordingState {
+  requested_by: string | null;
+  requested_at: string | null;
+  all_present_consented: boolean;
+}
 
 export interface VideoCallParticipant {
   user_id: string;
@@ -24,6 +31,8 @@ export interface VideoCallParticipant {
   invited_by: string | null;
   /** When this person was last invited (create, add, «Позвонить ещё раз»), RFC 3339. */
   invited_at: string;
+  /** Explicit § 201 StGB recording consent for the current recording request. */
+  recording_consent?: VideoCallRecordingConsent | null;
 }
 
 export interface VideoCall {
@@ -39,11 +48,14 @@ export interface VideoCall {
   participants: VideoCallParticipant[];
   /** Whether the viewer may end the call for everyone. */
   can_end: boolean;
+  recording?: VideoCallRecordingState;
 }
 
 export interface VideoCallJoin {
-  /** The 2-minute LiveKit token: keep it in memory for the `connect` only. */
+  /** The 45-second LiveKit token: keep it in memory for the `connect` only. */
   token: string;
+  /** Per-call 256-bit base64 E2EE key: kept in worker memory only, never sent to LiveKit. */
+  e2ee_key?: string;
   call: VideoCall;
 }
 
@@ -99,13 +111,153 @@ export interface RecentVideoCall {
   outcome: RecentVideoCallOutcome;
   /** Only for `answered`. */
   duration_seconds: number | null;
-  /** Everybody but me, in invitation order. */
+  /** Everybody but me (or all participants in CEO `scope=all`), in invitation order. */
   people: { user_id: string; name: string; role: string; is_staff: boolean }[];
+  title?: string | null;
+  has_notes?: boolean;
+  recording_count?: number;
+  patient_id?: string | null;
+  can_edit?: boolean;
+  can_delete?: boolean;
 }
 
-export async function fetchRecentVideoCalls(): Promise<RecentVideoCall[]> {
-  const body = await apiFetch<{ calls: RecentVideoCall[] }>("/video-calls/recent", FRESH);
+export interface FetchRecentVideoCallsParams {
+  search?: string;
+  scope?: "mine" | "all";
+  outcome?: string;
+  hasRecording?: boolean;
+  limit?: number;
+}
+
+export async function fetchRecentVideoCalls(params?: FetchRecentVideoCallsParams): Promise<RecentVideoCall[]> {
+  const query = new URLSearchParams();
+  if (params?.search?.trim()) query.set("search", params.search.trim());
+  if (params?.scope === "all") query.set("scope", "all");
+  if (params?.outcome?.trim()) query.set("outcome", params.outcome.trim());
+  if (params?.hasRecording) query.set("has_recording", "true");
+  if (params?.limit) query.set("limit", String(params.limit));
+  const suffix = query.toString();
+  const body = await apiFetch<{ calls: RecentVideoCall[] }>(
+    suffix ? `/video-calls/recent?${suffix}` : "/video-calls/recent",
+    FRESH,
+  );
   return body.calls;
+}
+
+export interface VideoCallPresenceSession {
+  joined_at: string;
+  left_at: string | null;
+}
+
+export interface VideoCallDetailedParticipant extends VideoCallParticipant {
+  sessions: VideoCallPresenceSession[];
+}
+
+export interface VideoCallRecording {
+  id: string;
+  call_id: string;
+  recorded_by: string | null;
+  recorded_by_name: string | null;
+  mime_type: string;
+  size_bytes: number;
+  duration_seconds: number | null;
+  consent_count: number;
+  created_at: string;
+}
+
+export interface VideoCallDetails {
+  id: string;
+  kind: VideoCallKind;
+  state: VideoCallState;
+  end_reason: VideoCallEndReason | null;
+  created_at: string;
+  staff_joined_at: string | null;
+  ended_at: string | null;
+  duration_seconds: number | null;
+  patient_id: string | null;
+  initiator_user_id: string | null;
+  title: string | null;
+  notes: string | null;
+  notes_updated_at: string | null;
+  notes_updated_by_name: string | null;
+  participants: VideoCallDetailedParticipant[];
+  recordings: VideoCallRecording[];
+  can_edit: boolean;
+  can_delete: boolean;
+  can_end: boolean;
+}
+
+export function fetchVideoCallDetails(id: string): Promise<VideoCallDetails> {
+  return apiFetch<VideoCallDetails>(`/video-calls/${encodeURIComponent(id)}/details`, FRESH);
+}
+
+export function updateVideoCallMetadata(
+  id: string,
+  input: { title?: string | null; notes?: string | null },
+): Promise<VideoCallDetails> {
+  return apiFetch<VideoCallDetails>(`/video-calls/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteVideoCall(id: string): Promise<void> {
+  await apiFetch<void>(`/video-calls/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function requestVideoCallRecording(id: string): Promise<VideoCall> {
+  return apiFetch<VideoCall>(`/video-calls/${encodeURIComponent(id)}/recording/request`, { method: "POST" });
+}
+
+export function respondVideoCallRecordingConsent(
+  id: string,
+  consent: VideoCallRecordingConsent,
+): Promise<VideoCall> {
+  return apiFetch<VideoCall>(`/video-calls/${encodeURIComponent(id)}/recording/consent`, {
+    method: "POST",
+    body: JSON.stringify({ consent }),
+  });
+}
+
+export function cancelVideoCallRecording(id: string): Promise<VideoCall> {
+  return apiFetch<VideoCall>(`/video-calls/${encodeURIComponent(id)}/recording/cancel`, { method: "POST" });
+}
+
+export function uploadVideoCallRecording(
+  id: string,
+  blob: Blob,
+  durationSeconds?: number,
+): Promise<VideoCallRecording> {
+  const form = new FormData();
+  const ext = blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm";
+  form.append("file", blob, `recording.${ext}`);
+  if (typeof durationSeconds === "number" && Number.isFinite(durationSeconds) && durationSeconds >= 0) {
+    form.append("duration_seconds", String(Math.round(durationSeconds)));
+  }
+  return apiFetch<VideoCallRecording>(`/video-calls/${encodeURIComponent(id)}/recordings`, {
+    method: "POST",
+    body: form,
+    timeoutMs: 300_000,
+  });
+}
+
+export async function fetchVideoCallRecordingBlob(
+  callId: string,
+  recordingId: string,
+  signal?: AbortSignal,
+): Promise<{ blob: Blob; contentType: string }> {
+  const result = await apiFetchFile(
+    `/video-calls/${encodeURIComponent(callId)}/recordings/${encodeURIComponent(recordingId)}/stream`,
+    { cache: "no-store", signal, timeoutMs: 120_000 },
+  );
+  return { blob: result.blob, contentType: result.contentType };
+}
+
+export async function deleteVideoCallRecording(callId: string, recordingId: string): Promise<void> {
+  await apiFetch<void>(
+    `/video-calls/${encodeURIComponent(callId)}/recordings/${encodeURIComponent(recordingId)}`,
+    { method: "DELETE" },
+  );
 }
 
 /** `CallablePerson` of `GET /video-calls/callable`: a colleague, or a patient's login with the patients I share with it. */

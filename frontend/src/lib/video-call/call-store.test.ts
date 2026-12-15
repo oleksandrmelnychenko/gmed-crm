@@ -775,11 +775,21 @@ describe("video call store", () => {
 
   it("a_connected_call_marks_activity_every_minute", async () => {
     const context = setup({ active: [makeCall()] });
-    await connected(context);
+    const room = await connected(context);
 
-    context.clock.advance(59_999);
+    // Alone in an empty room: do not defeat idle lock.
+    context.clock.advance(60_000);
     expect(context.markActivity).toHaveBeenCalledTimes(0);
-    context.clock.advance(1);
+
+    // Once a remote participant is connected, keep the session active every minute.
+    room.emit({
+      type: "tracks",
+      tiles: [
+        { key: "staff-1:camera", userId: STAFF_ME.id, isLocal: true, kind: "camera", micOn: true, camOn: true },
+        { key: "staff-2:camera", userId: STAFF_CALLER.id, isLocal: false, kind: "camera", micOn: true, camOn: true },
+      ],
+    });
+    context.clock.advance(60_000);
     expect(context.markActivity).toHaveBeenCalledTimes(1);
     context.clock.advance(60_000);
     expect(context.markActivity).toHaveBeenCalledTimes(2);

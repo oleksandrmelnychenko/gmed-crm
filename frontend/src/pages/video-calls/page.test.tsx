@@ -167,4 +167,43 @@ describe("recent list details", () => {
     expect(recentListOutdated({ openBefore: 2, openNow: 1, finishedBefore: 0, finishedNow: 0 })).toBe(true);
     expect(recentListOutdated({ openBefore: 1, openNow: 2, finishedBefore: 0, finishedNow: 0 })).toBe(false);
   });
+
+  it("renders_ceo_scope_toggle_filters_badges_and_crud_actions", () => {
+    const html = render({
+      isCeo: true,
+      scope: "all",
+      onScopeChange: vi.fn(),
+      search: "Konsilium",
+      onSearchChange: vi.fn(),
+      outcomeFilter: "answered",
+      onOutcomeFilterChange: vi.fn(),
+      hasRecordingFilter: true,
+      onHasRecordingFilterChange: vi.fn(),
+      onOpenDetails: vi.fn(),
+      onCallAgain: vi.fn(),
+      onDeleteCall: vi.fn(),
+      recent: [
+        recent({
+          id: "rec-call-1",
+          title: "Первичная консультация",
+          has_notes: true,
+          recording_count: 2,
+          can_edit: true,
+          can_delete: true,
+        }),
+      ],
+    });
+    expect(html).toContain("Мои звонки");
+    expect(html).toContain("Все звонки");
+    expect(html).toContain("Первичная консультация");
+    expect(html).toContain("Запись");
+    expect(html).toContain("Заметка");
+    expect(html).toContain("Воспроизвести");
+    expect(html).toContain("Перезвонить");
+    expect(html).toContain("Удалить звонок");
+
+    // Non-CEO should not see the CEO scope toggle
+    const nonCeo = render({ isCeo: false, onScopeChange: vi.fn() });
+    expect(nonCeo).not.toContain("Все звонки");
+  });
 });

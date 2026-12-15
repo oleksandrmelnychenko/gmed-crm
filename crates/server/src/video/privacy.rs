@@ -6,15 +6,39 @@ use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+pub const RECORDINGS_UPLOAD_DIR: &str = "uploads/video-recordings";
+
+#[derive(Debug, Default)]
+pub struct ErasedPatientCalls {
+    pub deleted_calls: u64,
+    pub open_rooms: Vec<String>,
+    pub recording_storage_keys: Vec<String>,
+}
+
 /// Deletes every call about the patient in the erasure transaction: the
-/// participants and the presence rows go with it (foreign keys cascade), the
-/// notifications that point at the calls go first. A call that is still open
-/// loses its row only; the reconciler deletes a media room that belongs to no
-/// open call. Returns the number of deleted calls.
-pub async fn delete_patient_calls_in_tx(
+/// participants, presence rows and recording rows go with it (foreign keys
+/// cascade), the notifications that point at the calls go first. Returns the
+/// deleted call count plus open room names (to delete on LiveKit right after
+/// commit) and recording storage keys (to delete encrypted files from disk).
+pub async fn delete_patient_calls_detailed_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     patient_id: Uuid,
-) -> Result<u64, sqlx::Error> {
+) -> Result<ErasedPatientCalls, sqlx::Error> {
+    let open_rooms: Vec<String> = sqlx::query_scalar(
+        "SELECT room_name FROM video_calls WHERE patient_id = $1 AND ended_at IS NULL",
+    )
+    .bind(patient_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let recording_storage_keys: Vec<String> = sqlx::query_scalar(
+        r#"SELECT r.storage_key
+           FROM video_call_recordings r
+           JOIN video_calls c ON c.id = r.call_id
+           WHERE c.patient_id = $1"#,
+    )
+    .bind(patient_id)
+    .fetch_all(&mut **tx)
+    .await?;
     sqlx::query(
         r#"DELETE FROM user_notifications
            WHERE entity_type = 'video_call'
@@ -23,20 +47,56 @@ pub async fn delete_patient_calls_in_tx(
     .bind(patient_id)
     .execute(&mut **tx)
     .await?;
-    let deleted = sqlx::query("DELETE FROM video_calls WHERE patient_id = $1")
+    let deleted_calls = sqlx::query("DELETE FROM video_calls WHERE patient_id = $1")
         .bind(patient_id)
         .execute(&mut **tx)
         .await?
         .rows_affected();
-    Ok(deleted)
+    Ok(ErasedPatientCalls {
+        deleted_calls,
+        open_rooms,
+        recording_storage_keys,
+    })
+}
+
+/// Convenience wrapper returning only the deleted call count.
+pub async fn delete_patient_calls_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    patient_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    Ok(delete_patient_calls_detailed_in_tx(tx, patient_id)
+        .await?
+        .deleted_calls)
+}
+
+/// Removes an encrypted video call recording blob from disk safely.
+pub async fn remove_recording_blob(storage_key: &str) {
+    let trimmed = storage_key.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let mut components = std::path::Path::new(trimmed).components();
+    let safe_path = match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(_)), None) => {
+            std::path::Path::new(RECORDINGS_UPLOAD_DIR).join(trimmed)
+        }
+        _ => {
+            tracing::warn!(storage_key = trimmed, "refused unsafe video recording path");
+            return;
+        }
+    };
+    if let Err(error) = tokio::fs::remove_file(&safe_path).await
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(storage_key = trimmed, %error, "failed to remove video recording blob");
+    }
 }
 
 /// The calls about the patient for the data export, oldest first:
 /// `[{ created_at, staff_joined_at, ended_at, end_reason, participants:
-/// [{ role, joined_at, left_at }] }]`. A participant is named by the role of
-/// the account only, once per connection (presence row); one who never
-/// connected appears once with both times null. No user id, name, room name
-/// or call id.
+/// [{ role, joined_at, left_at }], recordings: [{ created_at, duration_seconds,
+/// mime_type }] }]`. A participant is named by the role of the account only.
+/// No user id, name, room name, storage key or call id.
 pub async fn export_patient_calls(db: &PgPool, patient_id: Uuid) -> Result<Value, sqlx::Error> {
     sqlx::query_scalar::<_, Value>(
         r#"SELECT COALESCE(jsonb_agg(
@@ -58,6 +118,16 @@ pub async fn export_patient_calls(db: &PgPool, patient_id: Uuid) -> Result<Value
                                      ON presence.call_id = participant.call_id
                                     AND presence.user_id = participant.user_id
                               WHERE participant.call_id = c.id
+                          ), '[]'::jsonb),
+                          'recordings', COALESCE((
+                              SELECT jsonb_agg(
+                                         jsonb_build_object(
+                                             'created_at', r.created_at,
+                                             'duration_seconds', r.duration_seconds,
+                                             'mime_type', r.mime_type)
+                                         ORDER BY r.created_at, r.id)
+                              FROM video_call_recordings r
+                              WHERE r.call_id = c.id
                           ), '[]'::jsonb))
                       ORDER BY c.created_at, c.id), '[]'::jsonb)
            FROM video_calls c
@@ -84,6 +154,16 @@ pub async fn purge_expired_calls(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<u64, sqlx::Error> {
     let mut tx = db.begin().await?;
+    let recording_storage_keys: Vec<String> = sqlx::query_scalar(
+        r#"SELECT r.storage_key
+           FROM video_call_recordings r
+           JOIN video_calls c ON c.id = r.call_id
+           WHERE c.ended_at < $1 - make_interval(months => $2)"#,
+    )
+    .bind(now)
+    .bind(CALL_RETENTION_MONTHS)
+    .fetch_all(&mut *tx)
+    .await?;
     sqlx::query(
         r#"DELETE FROM user_notifications
            WHERE entity_type = 'video_call'
@@ -103,6 +183,9 @@ pub async fn purge_expired_calls(
             .await?
             .rows_affected();
     tx.commit().await?;
+    for key in recording_storage_keys {
+        remove_recording_blob(&key).await;
+    }
     Ok(deleted)
 }
 

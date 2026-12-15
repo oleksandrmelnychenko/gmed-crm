@@ -64,7 +64,7 @@ services:
       INVOICE_PARSER_URL: "http://invoice-parser:8091"
       INVOICE_PARSER_API_KEY: "${GMED_INVOICE_PARSER_API_KEY:?Set the internal invoice parser service key}"
       GMED_MT_API_KEY: "${GMED_MT_API_KEY:?Set the internal machine translation service key}"
-    networks: [default, invoice-internal, translation-internal]
+    networks: [default, invoice-internal, translation-internal, video-internal]
     # Publish the metrics-only listener (9091) for Prometheus scrape
     # over the tailnet. Default to loopback (never 0.0.0.0) if unset so
     # metrics can never be exposed publicly on misconfiguration.
@@ -140,6 +140,7 @@ services:
         max-file: "5"
 
   caddy:
+    networks: [default, video-internal]
     logging:
       driver: json-file
       options:
@@ -162,9 +163,13 @@ services:
     profiles: ["video"]
     image: livekit/livekit-server:v1.14.0@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2
     restart: unless-stopped
+    networks: [video-internal]
     ports:
       - "7881:7881/tcp"
       - "7882:7882/udp"
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     # A 6-person call (camera, microphone, screen share each) is forwarding
@@ -187,12 +192,17 @@ services:
           urls:
             - http://backend:3000/api/v1/public/livekit/webhook
         room:
-          max_participants: 8
+          auto_create: false
+          max_participants: 6
           empty_timeout: 300
           # The backend keeps a call open 60 s after the last staff member left.
           departure_timeout: 60
+        limit:
+          num_tracks: 24
+          bytes_per_sec: 15000000
+          subscription_limit_video: 12
         logging:
-          level: info
+          level: warn
     logging:
       driver: json-file
       options:
@@ -387,3 +397,5 @@ networks:
     internal: true
   docker-proxy-internal:
     internal: true
+  video-internal:
+    internal: false

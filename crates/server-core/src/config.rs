@@ -36,6 +36,38 @@ pub struct VideoConfig {
 const VIDEO_CONFIG_INCOMPLETE: &str = "GMED_LIVEKIT_URL, GMED_LIVEKIT_API_KEY and GMED_LIVEKIT_API_SECRET must be set together or all left empty";
 const LIVEKIT_MIN_SECRET_CHARS: usize = 32;
 
+fn is_internal_http_livekit_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        bracketed.split(']').next().unwrap_or_default()
+    } else {
+        authority.split(':').next().unwrap_or_default()
+    };
+    let host = host.to_ascii_lowercase();
+    matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1")
+        || (!host.is_empty() && !host.contains('.'))
+}
+
+pub fn video_config_from_with_env(
+    url: Option<String>,
+    key: Option<String>,
+    secret: Option<String>,
+    is_prod: bool,
+) -> Result<Option<VideoConfig>, &'static str> {
+    let config = video_config_from(url, key, secret)?;
+    if let Some(cfg) = &config
+        && is_prod
+        && cfg.livekit_url.starts_with("http://")
+        && !is_internal_http_livekit_url(&cfg.livekit_url)
+    {
+        return Err("GMED_LIVEKIT_URL must use https:// for external hosts in production");
+    }
+    Ok(config)
+}
+
 pub fn video_config_from(
     url: Option<String>,
     key: Option<String>,
@@ -340,10 +372,11 @@ impl Config {
             reply_to: env_text("GMED_MAIL_REPLY_TO"),
             console_url,
         };
-        let video = video_config_from(
+        let video = video_config_from_with_env(
             env_text("GMED_LIVEKIT_URL"),
             env_text("GMED_LIVEKIT_API_KEY"),
             env_text("GMED_LIVEKIT_API_SECRET"),
+            is_prod,
         )
         .unwrap_or_else(|problem| panic!("{problem}"));
 

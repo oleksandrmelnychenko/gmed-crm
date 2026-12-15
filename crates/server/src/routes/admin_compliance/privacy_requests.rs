@@ -1039,6 +1039,8 @@ pub(super) struct PrivacyExecutionOutcome {
     pub(super) execution: Value,
     pub(super) post_commit_cleanup_files: Vec<String>,
     pub(super) post_commit_chat_attachments: Vec<String>,
+    pub(super) post_commit_video_rooms: Vec<String>,
+    pub(super) post_commit_video_recordings: Vec<String>,
     pub(super) post_commit_audit_events: Vec<audit::AuditEvent>,
     pub(super) post_commit_patient_events: Vec<(String, Value)>,
 }
@@ -1119,6 +1121,8 @@ pub(super) async fn complete_privacy_request_execution(
             }),
             post_commit_cleanup_files: Vec::new(),
             post_commit_chat_attachments: Vec::new(),
+            post_commit_video_rooms: Vec::new(),
+            post_commit_video_recordings: Vec::new(),
             post_commit_audit_events: Vec::new(),
             post_commit_patient_events: Vec::new(),
         },
@@ -1189,6 +1193,17 @@ pub(super) async fn complete_privacy_request_execution(
     }
     for storage_key in &outcome.post_commit_cleanup_files {
         crate::routes::documents::remove_document_blob(storage_key).await;
+    }
+    for storage_key in &outcome.post_commit_video_recordings {
+        crate::video::privacy::remove_recording_blob(storage_key).await;
+    }
+    if !outcome.post_commit_video_rooms.is_empty()
+        && let Some(video) = state.video.clone()
+    {
+        let rooms = outcome.post_commit_video_rooms;
+        tokio::spawn(async move {
+            video.delete_rooms(&rooms).await;
+        });
     }
     for (event_type, payload) in outcome.post_commit_patient_events {
         crate::realtime::publish_patient_event(
@@ -1309,6 +1324,8 @@ pub(super) async fn apply_processing_restriction_in_tx(
         }),
         post_commit_cleanup_files: Vec::new(),
         post_commit_chat_attachments: Vec::new(),
+        post_commit_video_rooms: Vec::new(),
+        post_commit_video_recordings: Vec::new(),
         post_commit_audit_events: Vec::new(),
         post_commit_patient_events: Vec::new(),
     })

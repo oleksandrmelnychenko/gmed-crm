@@ -88,13 +88,15 @@ export function VideoCallPrejoinView({
   const errorText =
     snapshot.error === "call_full"
       ? texts.call_full
-      : snapshot.error === "connect_failed"
-        ? texts.connect_failed
-        : denied
-          ? texts.device_denied
-          : previewMissing && !cameraOff
-            ? texts.camera_missing
-            : null;
+      : snapshot.error === "e2ee_unsupported"
+        ? texts.e2ee_unsupported
+        : snapshot.error === "connect_failed"
+          ? texts.connect_failed
+          : denied
+            ? texts.device_denied
+            : previewMissing && !cameraOff
+              ? texts.camera_missing
+              : null;
   const { cameras, microphones } = snapshot.devices;
 
   return (

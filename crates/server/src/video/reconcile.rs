@@ -420,51 +420,48 @@ async fn sync_call(
     let mut connected = BTreeSet::new();
     let mut listed_staff = false;
     for connection in &in_room {
-        let Some(role) = participants.get(&connection.user_id) else {
-            strangers.insert(connection.user_id);
+        let Some(user_id) = connection.user_id else {
+            tracing::warn!(call_id = %call.id, "non-UUID identity detected in LiveKit room");
+            strangers.insert(connection.identity.clone());
+            continue;
+        };
+        let Some(role) = participants.get(&user_id) else {
+            strangers.insert(connection.identity.clone());
             continue;
         };
         listed_staff |= role.is_some_and(counts_as_staff);
-        connected.insert(connection.user_id);
+        connected.insert(user_id);
         if open_sessions.contains(connection.session_id.as_str()) {
             continue;
         }
-        match lifecycle::record_join(
-            state,
-            call.id,
-            connection.user_id,
-            &connection.session_id,
-            now,
-        )
-        .await
-        {
+        match lifecycle::record_join(state, call.id, user_id, &connection.session_id, now).await {
             Ok(true) => {
                 outcome.presence_added += 1;
                 progress.changed = true;
             }
             // The session has a row, closed: LiveKit's list is the truth.
-            Ok(false) => match lifecycle::reopen_presence(
-                state,
-                call.id,
-                connection.user_id,
-                &connection.session_id,
-            )
-            .await
-            {
-                Ok(true) => {
-                    outcome.presence_reopened += 1;
-                    progress.changed = true;
+            Ok(false) => {
+                match lifecycle::reopen_presence(state, call.id, user_id, &connection.session_id)
+                    .await
+                {
+                    Ok(true) => {
+                        outcome.presence_reopened += 1;
+                        progress.changed = true;
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        progress.sync_failed(call.id, "reopen a presence", &CallError::from(error));
+                    }
                 }
-                Ok(false) => {}
-                Err(error) => {
-                    progress.sync_failed(call.id, "reopen a presence", &CallError::from(error));
-                }
-            },
+            }
             Err(error) => progress.sync_failed(call.id, "record a join", &CallError::from(error)),
         }
     }
     for stranger in strangers {
-        match video.remove_participant(&call.room_name, stranger).await {
+        match video
+            .remove_participant_identity(&call.room_name, &stranger)
+            .await
+        {
             Ok(()) => outcome.strangers_removed += 1,
             Err(error) => progress.sync_failed(
                 call.id,
@@ -527,11 +524,12 @@ async fn sync_call(
             .map(|(user_id, _)| user_id),
     );
     for user_id in connected {
-        let Some(role) = participants.get(&user_id).copied().flatten() else {
-            // Unreadable role: the access rule cannot be run for it.
-            continue;
+        let may_stay = match participants.get(&user_id).copied().flatten() {
+            // Fail closed: an unreadable or missing role cannot stay in a medical call.
+            None => Ok(false),
+            Some(role) => access::participant_may_stay(state, call, user_id, role).await,
         };
-        match access::participant_may_stay(state, call, user_id, role).await {
+        match may_stay {
             Ok(true) => {}
             Ok(false) => {
                 if let Err(error) = video.remove_participant(&call.room_name, user_id).await {

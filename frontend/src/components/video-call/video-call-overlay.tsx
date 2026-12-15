@@ -1,6 +1,8 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
 import {
+  Circle,
   LoaderCircle,
+  Lock,
   Mic,
   MicOff,
   Minimize2,
@@ -8,6 +10,7 @@ import {
   MonitorUp,
   PhoneOff,
   Settings2,
+  Square,
   UserPlus,
   Video,
   VideoOff,
@@ -98,6 +101,22 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
   const absent = absentParticipants(call, screen.meId);
   const columns =
     snapshot.tiles.length <= 1 ? "grid-cols-1" : snapshot.tiles.length <= 4 ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-2 lg:grid-cols-3";
+  const meParticipant = screen.meId ? participantOf(call, screen.meId) : undefined;
+  const recordingRequestedBy = call.recording?.requested_by ?? null;
+  const recordingAllConsented = Boolean(call.recording?.all_present_consented);
+  const myRecordingConsent = meParticipant?.recording_consent ?? null;
+  const needsMyRecordingConsent =
+    Boolean(recordingRequestedBy) &&
+    recordingRequestedBy !== screen.meId &&
+    myRecordingConsent === null;
+  const isRecordingActive = recordingAllConsented || snapshot.recordingStatus === "recording";
+  const isRecordingWaiting = Boolean(recordingRequestedBy) && !recordingAllConsented;
+  const isRecordingUploading = snapshot.recordingStatus === "uploading";
+  const canToggleRecording =
+    screen.isStaff &&
+    snapshot.phase === "connected" &&
+    meParticipant?.state === "present" &&
+    !isRecordingUploading;
 
   const toggleDevices = () => {
     if (!devicesOpen) void actions.loadDevices();
@@ -122,6 +141,36 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           <DialogTitle className="min-w-0 truncate pr-0 text-base font-semibold sm:pr-0">
             {otherPartyLabel(call, screen.meId)}
           </DialogTitle>
+          {snapshot.e2eeActive ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+              <Lock aria-hidden="true" className="size-3" />
+              {texts.e2ee_active}
+            </span>
+          ) : null}
+          {isRecordingUploading ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+              <LoaderCircle aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />
+              {texts.recording_uploading}
+            </span>
+          ) : isRecordingActive ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-destructive/15 px-2.5 py-0.5 text-xs font-semibold text-destructive">
+              <Circle aria-hidden="true" className="size-2 fill-current animate-pulse motion-reduce:animate-none" />
+              {texts.recording_active}
+              {recordingRequestedBy !== screen.meId ? (
+                <button
+                  type="button"
+                  onClick={() => void actions.respondRecordingConsent("declined")}
+                  className="ml-1 underline hover:no-underline"
+                >
+                  {texts.recording_withdraw_consent}
+                </button>
+              ) : null}
+            </span>
+          ) : isRecordingWaiting ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+              {texts.recording_waiting_consent}
+            </span>
+          ) : null}
           {snapshot.phase === "reconnecting" ? (
             <span className="flex items-center gap-1 text-sm text-muted-foreground">
               <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -136,6 +185,36 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           )}
           {snapshot.sharing ? <span className="text-sm text-muted-foreground">{texts.sharing}</span> : null}
         </div>
+
+        {needsMyRecordingConsent ? (
+          <div
+            role="alertdialog"
+            aria-label={texts.recording_consent_title}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-sm"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-semibold text-foreground">{texts.recording_consent_title}</p>
+              <p className="text-xs text-muted-foreground">{texts.recording_consent_body}</p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void actions.respondRecordingConsent("declined")}
+              >
+                {texts.recording_consent_decline}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void actions.respondRecordingConsent("granted")}
+              >
+                {texts.recording_consent_allow}
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         {absent.length > 0 ? (
           <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
@@ -226,6 +305,22 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
               variant="default"
               onClick={() => setAddOpen(true)}
             />
+          ) : null}
+          {canToggleRecording ? (
+            isRecordingActive || isRecordingWaiting ? (
+              <ControlButton
+                label={texts.stop_recording}
+                icon={<Square aria-hidden="true" className="fill-current" />}
+                variant="destructive"
+                onClick={() => void actions.stopRecording()}
+              />
+            ) : (
+              <ControlButton
+                label={texts.record}
+                icon={<Circle aria-hidden="true" className="fill-destructive text-destructive" />}
+                onClick={() => void actions.requestRecording()}
+              />
+            )
           ) : null}
           {call.can_end ? (
             <ControlButton

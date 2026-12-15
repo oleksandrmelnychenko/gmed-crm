@@ -54,6 +54,15 @@ scrape_configs:
         replacement: ${HOST_LABEL}
     pipeline_stages:
       - docker: {}
+      - match:
+          selector: '{container=~".*livekit.*"}'
+          stages:
+            - replace:
+                expression: '(gmed-[0-9a-f]{32})'
+                replace: 'gmed-REDACTED'
+            - replace:
+                expression: '(access_token|join_request)=[^&\s"]+'
+                replace: '${1}=REDACTED'
 
   # System logs (auditd, fail2ban, sshd, unattended-upgrades). These
   # complement container logs — the host itself doesn't write much,

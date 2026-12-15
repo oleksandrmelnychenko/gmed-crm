@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-pub const JOIN_TOKEN_SECONDS: i64 = 120;
+pub const JOIN_TOKEN_SECONDS: i64 = 45;
 pub const ADMIN_TOKEN_SECONDS: i64 = 60;
 const WEBHOOK_CLOCK_SKEW_SECONDS: i64 = 10;
 
@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(claims["nbf"], json!(now.timestamp()));
         assert_eq!(
             claims["exp"].as_i64().unwrap() - claims["nbf"].as_i64().unwrap(),
-            120
+            45
         );
         assert_eq!(
             claims["video"],

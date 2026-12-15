@@ -90,9 +90,17 @@ export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
   // A remote screen first, then a remote camera (the store sorts them); never the own picture.
   const tile = snapshot.tiles.find((candidate) => !candidate.isLocal);
   const name = tile?.name || otherPartyLabel(call, screen.meId);
+  const meParticipant = screen.meId ? call.participants.find((p) => p.user_id === screen.meId) : undefined;
+  const needsRecordingConsent =
+    Boolean(call.recording?.requested_by) &&
+    call.recording?.requested_by !== screen.meId &&
+    (meParticipant?.recording_consent ?? null) === null;
   // The own states in words: the header shows them as icons only below 1800 px.
   const states = [
     snapshot.phase === "reconnecting" ? texts.reconnecting : null,
+    snapshot.recordingStatus === "recording" || call.recording?.all_present_consented
+      ? texts.recording_active
+      : null,
     snapshot.micOn ? null : texts.mic_off,
     snapshot.camOn ? null : texts.camera_off,
     snapshot.sharing ? texts.sharing : null,
@@ -123,6 +131,30 @@ export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
         ))}
       </div>
       <div className="absolute inset-x-0 bottom-0 flex flex-col gap-1 p-1.5">
+        {needsRecordingConsent ? (
+          <div className="rounded bg-amber-500/95 p-1.5 text-[11px] text-amber-950 shadow">
+            <p className="font-semibold leading-tight">{texts.recording_consent_title}</p>
+            <div className="mt-1 flex gap-1">
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                className="flex-1"
+                onClick={() => void actions.respondRecordingConsent("granted")}
+              >
+                {texts.recording_consent_allow}
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => void actions.respondRecordingConsent("declined")}
+              >
+                {texts.recording_consent_decline}
+              </Button>
+            </div>
+          </div>
+        ) : null}
         {snapshot.audioBlocked ? (
           <Button
             type="button"

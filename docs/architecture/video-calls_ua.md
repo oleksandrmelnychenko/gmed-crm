@@ -14,9 +14,11 @@
 ## Що це і хто кому може подзвонити
 
 Розмова по відео між людьми зі входом у GMED: двоє (з чату або з меню) або
-конференція до 6 людей. Гостей без входу немає. Сервер GMED лише видає короткі
-перепустки й веде облік; відео йде через власний сервер LiveKit на
-інфраструктурі GMED. Запису немає.
+конференція до 6 людей. Гостей без входу немає. Сервер GMED видає короткі
+перепустки (45 с) і 256-бітний E2EE-ключ розмови, веде облік, шифровані назву/нотатки
+та зашифровані записи за явною згодою всіх присутніх учасників (§ 201 StGB / DSGVO Art. 9);
+відео йде через власний сервер LiveKit на інфраструктурі GMED із наскрізним
+браузерним шифруванням (LiveKit SFU не може розшифрувати медіа).
 
 Дзвінок завжди створює співробітник: кнопкою «Видеозвонок» у своєму чаті або в
 меню «Видеозвонки» → «Новый звонок» (до п'яти людей одразу). Створити дзвінок
@@ -84,17 +86,24 @@
   `livekit.rs` (перепустки, підпис повідомлень, виклики API кімнат),
   `privacy.rs` (видалення й експорт). Бібліотеки LiveKit на Rust немає: власний
   код на наявних `jsonwebtoken`, `sha2`, `base64`, `reqwest`.
-- **Таблиці** (`migrations/20261213200000_video_calls.sql`): `video_calls` (випадкова
-  назва кімнати, вид `direct` або `group` — другий з
-  `migrations/20261214100000_video_calls_group_kind.sql`, пацієнт, хто створив, час створення, перший вхід
-  співробітника, кінець і причина), `video_call_participants` (хто запрошений,
-  відмова, час листа), `video_call_presence` (рядок на кожне з'єднання: вхід і
-  вихід). Тексту, теми й вмісту розмови немає.
+- **Таблиці** (`migrations/20261213200000_video_calls.sql`,
+  `migrations/20261214100000_video_calls_group_kind.sql`,
+  `migrations/20261214180000_video_calls_privacy_and_crud.sql`): `video_calls`
+  (випадкова назва кімнати, вид `direct` або `group`, пацієнт, хто створив, час
+  створення, перший вхід співробітника, кінець і причина, зашифровані
+  `e2ee_key_*`, `title_*`, `notes_*`, стан запиту запису),
+  `video_call_participants` (хто запрошений, відмова, час листа, прив'язана
+  `session_family_id`, `recording_consent`), `video_call_presence` (рядок на кожне
+  з'єднання: вхід і вихід), `video_call_recordings` (метадані зашифрованих
+  AES-256-GCM записів у `uploads/video-recordings/<uuid>.enc` зі знімком згод).
 - **LiveKit**: сервіс `livekit` у `docker-compose.dev-hetzner.yml` (образ
-  закріплений тегом і digest). Сигналізацію браузера Caddy проксіює з
-  `/livekit/rtc` (префікс `/livekit` зрізається); решта `/livekit/*` — 404, API
-  кімнат доступне лише backend через мережу compose. Медіа йде напряму в браузер:
-  UDP 7882, запасний TCP 7881.
+  закріплений тегом і digest, `read_only: true`, ізольована внутрішня мережа
+  `video-internal` без доступу до `postgres`/`frontend`, `room.auto_create: false`,
+  `room.max_participants: 6`, ліміти треків і смуги). Сигналізацію браузера Caddy
+  проксіює з `/livekit/rtc` (префікс `/livekit` зрізається); решта `/livekit/*`
+  та зовнішній `/api/v1/public/livekit/webhook` — 404. API кімнат доступне лише
+  backend через мережу compose. Медіа йде напряму в браузер: UDP 7882, запасний
+  TCP 7881.
 - **Браузер**: стан розмови — власне сховище без React
   (`frontend/src/lib/video-call/call-store.ts`), яке тестується без браузера;
   `livekit-room.ts` обгортає `livekit-client` (завантажується лише під час першого
@@ -291,12 +300,13 @@ LiveKit про розмови не питають, кімнати без роз�
 
 | Що | Значення | Де |
 | --- | --- | --- |
-| Перепустка | 120 с (уже підключеному LiveKit подовжує сам) | `video/token.rs` (`JOIN_TOKEN_SECONDS`) |
-| Людей у розмові | не більше 6 (сьомому присутньому перепустку не видають, 409 `video_call_full`); у LiveKit `max_participants: 8` | `video/access.rs` (`MAX_PEOPLE_PER_CALL`), compose |
+| Перепустка | 45 с (уже підключеному LiveKit подовжує сам) | `crates/ops-core/src/video/token.rs` (`JOIN_TOKEN_SECONDS`) |
+| Людей у розмові | не більше 6 (сьомому присутньому перепустку не видають, 409 `video_call_full`); у LiveKit `max_participants: 6`, `auto_create: false` | `video/access.rs` (`MAX_PEOPLE_PER_CALL`), compose |
+| Одночасних відкритих розмов на ініціатора | до 10 (`429 video_call_too_many_open_calls`) | `video/calls.rs` (`MAX_OPEN_CALLS_PER_USER`) |
 | Запрошених при створенні | до 5 (крім того, хто дзвонить), більше — 422 `video_call_too_many_people` | `video/access.rs` (`MAX_INVITEES`) |
 | Додавання | поки в розмові менше 6 людей, які не відхилили | `video/calls.rs` (`add_participant`) |
 | Пацієнтів у розмові | один акаунт порталу й один пацієнт | `video/calls.rs` |
-| «Последние звонки» | 30 моїх, новіші першими | `video/calls.rs` (`recent_calls`) |
+| «Последние звонки» | за замовчуванням 30 (до 100), фільтри `search`, `outcome`, `has_recording`, CEO `scope=all` | `video/calls.rs` (`recent_calls`) |
 | Вибір людей | до 50 за запитом, пошук до 100 символів | `video/calls.rs` (`CALLABLE_LIMIT`), `video-call-people-picker.tsx` |
 | Новий виклик після перезавантаження | лише перші 2 хвилини від мого `invited_at` або першого входу співробітника (що пізніше); кожне запрошення дзвонить у вкладці лише раз (пам'ять за людиною, розмовою й `invited_at`) | `call-store.ts` (`RING_START_LIMIT_MS`, `sessionStorage`) |
 | «Позвонить ещё раз» | не раніше ніж через 30 с після останнього запрошення людини | `video/calls.rs` (`RING_AGAIN_AFTER_SECONDS`), `view-model.ts` (`RING_AGAIN_AFTER_MS`) |
@@ -337,43 +347,77 @@ LiveKit про розмови не питають, кімнати без роз�
 
 ## Захист даних
 
-- Запису немає: компонента запису на сервері немає, перепустка не має права запису
-  й каналу даних (лише камера, мікрофон, екран і звук екрана), кнопки запису немає.
-  Завадити учаснику знімати власний екран технічно неможливо.
-- Медіа шифрується між кожним браузером і відеосервером GMED (DTLS-SRTP); це не
-  наскрізне шифрування.
+- **Наскрізне шифрування (Browser E2EE)**: для кожної розмови backend генерує
+  256-бітний ключ і зберігає його зашифрованим (`Domain::VideoCallMediaKeys` +
+  call-ID AAD). У браузері ключ передається в `ExternalE2EEKeyProvider` і
+  `livekit-client/e2ee-worker` до підключення (`room.setE2EEEnabled(true)`).
+  LiveKit SFU отримує лише зашифровані фрейми й не може їх розшифрувати.
+  Браузер без WebRTC E2EE fail-closed відмовляється підключатися
+  (`e2ee_unsupported`).
+- **Запис розмов лише за явною одноголосною згодою (§ 201 StGB / DSGVO Art. 9)**:
+  серверного LiveKit Egress немає. Співробітник у розмові надсилає запит на запис
+  (`POST /{id}/recording/request`); кожен присутній учасник (зокрема пацієнт)
+  підтверджує або відхиляє згоду (`POST /{id}/recording/consent`) і може
+  відкликати її одним кліком. Після одноголосної згоди клієнт записує розшифровані
+  треки локально (`call-recorder.ts`) і завантажує файл (`POST /{id}/recordings`,
+  до 150 МіБ, перевірка magic bytes WebM/MP4/OGG). Backend шифрує файл
+  AES-256-GCM (`Domain::VideoCallRecordings`, формат `GMEDENC2`) у
+  `uploads/video-recordings/<uuid>.enc`.
+- **Перегляд/прослуховування та CRUD (`/video-calls`)**: записи доступні лише
+  співробітникам-учасникам (із чинним доступом до пацієнта) та CEO через
+  вбудований плеєр (`GET /{id}/recordings/{recording_id}/stream`, підтримка HTTP
+  `Range` `206`, `Content-Disposition: inline`, `Cache-Control: no-store, private`,
+  без кнопки завантаження; кожне відтворення пише аудит
+  `video_call_recording_played`). Назва й нотатки (`PATCH /{id}`) шифруються на
+  сервері (`Domain::VideoCallNotes`); у `audit_log` потрапляють лише назви
+  змінених полів (`changed_fields`), без тексту. Завершені дзвінки та окремі
+  записи видаляються (`DELETE /{id}`, `DELETE /{id}/recordings/{recording_id}`) із
+  транзакційним аудитом і негайним видаленням `.enc`-файлів з диска; CEO має
+  доступ `scope=all` до всіх дзвінків компанії.
+- **Сесійний і мережевий периметр**: участь прив'язується до `session_family_id`;
+  logout, відкликання сесії чи примусове скидання пароля негайно відключають
+  учасника з LiveKit. Вебхук `/api/v1/public/livekit/webhook` заблоковано на
+  Caddy та Nginx (`404`), додатково перевіряє внутрішній IP та дедуплікує
+  `event.id` у 600 с replay-кеші на `VideoService`. Звірка (`reconcile.rs`) працює
+  fail-closed при невідомій ролі та виганяє non-UUID сторонніх учасників.
 - У LiveKit потрапляють лише випадкова назва кімнати (`gmed-` і 32 hex-символи) та
   id користувача; імені в перепустці немає. Імена й ролі показує GMED.
 - Перепустка й назва кімнати не потрапляють у логи: backend логує id розмови,
   `Debug` розмови не друкує назву кімнати, повідомлення LiveKit не логуються.
-  У Caddy фільтр логу приховує `access_token` (перепустка) і `join_request` у
-  журналі доступу й у журналі помилок (`Caddyfile`, `redacted_request_log`).
+  Caddy (`redacted_request_log`) і Promtail (`monitoring/promtail/promtail-config.yml`)
+  маскують `gmed-[0-9a-f]{32}`, `access_token` і `join_request`.
 - Жодних сторонніх хостів: LiveKit не питає зовнішніх STUN (`use_external_ip:
   false`, адреса — `GMED_LIVEKIT_NODE_IP`), вбудованого TURN немає, а браузер
   створює з'єднання з порожнім списком ICE-серверів (`rtcConfig.iceServers: []`,
   `livekit-room.ts`), тож IP-адреса людини не йде на публічні STUN.
-- Що зберігається: хто, коли, скільки (`video_calls`, учасники, рядки присутності).
-  Аудит: `video_call_created`, `video_call_joined`, `video_call_participant_added`,
-  `video_call_declined` (відмова в конференції, яка її не закриває),
-  `video_call_ended` (причина), `video_call_participant_removed`; лише id і причина, у тій самій транзакції, що й
-  зміна стану (через `audit::write_in_transaction`).
-- **Видалення разом із пацієнтом**: при видаленні даних пацієнта (`admin_compliance.rs`)
-  розмови з його `patient_id` видаляються разом із учасниками, присутністю й
-  записами в дзвіночку (`video::privacy::delete_patient_calls_in_tx`). Відкритий
-  дзвінок втрачає лише рядок; кімнату без розмови звірка видаляє на LiveKit.
-  Розмови двох колег без пацієнта цим шляхом не зачіпаються.
-- **Строк зберігання**: запис розмови (хто, коли, скільки) видаляється через
-  12 календарних місяців після її кінця разом з учасниками, присутністю й
-  записами в дзвіночку (`video::privacy::purge_expired_calls`, щоденний запуск
-  `spawn_retention`, перший — за 5 хвилин після старту; працює й при вимкнених
-  дзвінках). Відкрита розмова не має кінця й не зачіпається. Журнал аудиту
-  живе за власними правилами.
+- Що зберігається: хто, коли, скільки (`video_calls`, учасники, рядки присутності,
+  зашифровані назва/нотатки/записи). Аудит (транзакційний через
+  `audit::write_in_transaction`): `video_call_created`, `video_call_joined`,
+  `video_call_participant_added`, `video_call_participant_rung`,
+  `video_call_declined`, `video_call_ended`, `video_call_participant_removed`,
+  `video_call_updated`, `video_call_deleted`, `video_call_recording_requested`,
+  `video_call_recording_consent`, `video_call_recording_cancelled`,
+  `video_call_recording_uploaded`, `video_call_recording_played`,
+  `video_call_recording_deleted`.
+- **Видалення разом із пацієнтом (DSGVO Art. 17)**: при анонімізації/видаленні
+  даних пацієнта (`admin_compliance`) розмови з його `patient_id` видаляються
+  разом із учасниками, присутністю, сповіщеннями та записами
+  (`delete_patient_calls_detailed_in_tx`); після коміту негайно видаляються
+  `.enc`-файли з диска й відкриті кімнати на LiveKit (`DeleteRoom`).
+- **Строк зберігання**: запис розмови (хто, коли, скільки, зашифровані нотатки й
+  записи) видаляється через 12 календарних місяців після її кінця разом з
+  учасниками, присутністю, записами в дзвіночку та `.enc`-файлами на диску
+  (`video::privacy::purge_expired_calls`, щоденний запуск `spawn_retention`,
+  перший — за 5 хвилин після старту; працює й при вимкнених дзвінках). Відкрита
+  розмова не має кінця й не зачіпається. Журнал аудиту живе за власними правилами.
 - **Видача за Art. 15**: у переліку даних пацієнта (обидві копії, співробітника й
   порталу) є розділ `video_calls`: час створення, першого входу, кінця, причина,
-  учасники лише за роллю з часом входу й виходу (`export_patient_calls`). Без id,
-  імен і назви кімнати.
-- Нового обробника даних немає, хостинг той самий. Текст про відеодзвінки в
-  Datenschutzhinweis порталу — за власником, у код не додавався.
+  учасники лише за роллю з часом входу й виходу та псевдонімізовані метадані
+  `recordings` (`created_at`, `duration_seconds`, `mime_type`). Без id, імен,
+  назви кімнати чи вмісту записів.
+- Відкликання призначення пацієнта закриває доступ також до історії завершеного
+  дзвінка (`user_can_read_ended_call`), зберігаючи доступ лише для активних
+  уповноважених співробітників і CEO.
 
 ## Налаштування
 

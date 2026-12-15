@@ -284,20 +284,121 @@ pub async fn participant_may_stay_with_live_session(
     person_may_take_part_active(state, &parties, user_id, role, inviter).await
 }
 
+/// Whether `family_id` of `user_id` is still an active, unrevoked session with
+/// an unused, unexpired refresh token.
+pub async fn session_family_is_live(
+    state: &AppState,
+    user_id: Uuid,
+    family_id: Uuid,
+) -> Result<bool, Response> {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (
+               SELECT 1
+               FROM users u
+               JOIN token_families tf ON tf.user_id = u.id
+               WHERE u.id = $1
+                 AND u.is_active
+                 AND tf.id = $2
+                 AND NOT tf.is_revoked
+                 AND EXISTS (
+                     SELECT 1 FROM refresh_tokens rt
+                     WHERE rt.family_id = tf.id
+                       AND NOT rt.is_used
+                       AND rt.expires_at > now()
+                 )
+           )"#,
+    )
+    .bind(user_id)
+    .bind(family_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| failed(error, "check video call participant session family"))
+}
+
+/// Whether `user_id` may stay in `call`: verifies the bound `session_family_id`
+/// when present (so revoking a single device session kicks that connection even
+/// when the user has another device logged in), falling back to any live
+/// session before a join bound a family.
+pub async fn participant_session_is_live(
+    state: &AppState,
+    call_id: Uuid,
+    user_id: Uuid,
+) -> Result<bool, Response> {
+    let bound_family: Option<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT session_family_id FROM video_call_participants
+         WHERE call_id = $1 AND user_id = $2",
+    )
+    .bind(call_id)
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| failed(error, "load video call participant session family"))?;
+    match bound_family.flatten() {
+        Some(family_id) => session_family_is_live(state, user_id, family_id).await,
+        None => user_has_live_session(state, user_id).await,
+    }
+}
+
+/// Whether `auth` may read an ended call's history, notes, and recordings.
+/// CEO can read every call; staff participants must still hold `VideoCallsUse`
+/// and still have access to `call.patient_id` (no revocation or explicit DENY);
+/// portal logins must still hold an active, non-adult guardian link to the
+/// call's patient.
+pub async fn user_can_read_ended_call(
+    state: &AppState,
+    call: &CallRow,
+    auth: &AuthUser,
+) -> Result<bool, Response> {
+    if auth.role == Role::Ceo {
+        return Ok(true);
+    }
+    if counts_as_staff(auth.role) {
+        if !staff_role_may_take_part(auth.role, Role::can) {
+            return Ok(false);
+        }
+        let Some(patient_id) = call.patient_id else {
+            return Ok(true);
+        };
+        return crate::routes::patients::has_patient_access(state, auth, patient_id).await;
+    }
+    let Some(patient_id) = call.patient_id else {
+        return Ok(false);
+    };
+    let today = crate::app_time::today();
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (
+               SELECT 1
+               FROM patient_assignments pa
+               JOIN patients p ON p.id = pa.patient_id
+               WHERE pa.user_id = $1
+                 AND pa.patient_id = $2
+                 AND pa.revoked_at IS NULL
+                 AND p.is_active = true
+                 AND NOT (
+                     pa.source = 'lead_guardian'
+                     AND p.birth_date IS NOT NULL
+                     AND (p.birth_date + INTERVAL '18 years')::date <= $3
+                 )
+           )"#,
+    )
+    .bind(auth.user_id)
+    .bind(patient_id)
+    .bind(today)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| failed(error, "check ended video call portal access"))
+}
+
 /// Whether `user_id` may (still) take part in `call`: an active account with
-/// a live session (an unrevoked token family holding an unused, unexpired
-/// refresh token, as the `active_sessions` view of migration
-/// `20260407000002_auth_tokens` defines it; a family has no expiry of its
-/// own), then [`person_may_take_part`] with the person's own `invited_by`.
-/// Runs without a request (the reconciler calls it). A refusal is `false`;
-/// only a failure is an error.
+/// a live bound session, then [`person_may_take_part`] with the person's own
+/// `invited_by`. Runs without a request (the reconciler calls it).
 pub async fn participant_may_stay(
     state: &AppState,
     call: &CallRow,
     user_id: Uuid,
     role: Role,
 ) -> Result<bool, Response> {
-    let has_live_session = user_has_live_session(state, user_id).await?;
+    let has_live_session = participant_session_is_live(state, call.id, user_id).await?;
     participant_may_stay_with_live_session(state, call, user_id, role, has_live_session).await
 }
 

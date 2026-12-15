@@ -29,7 +29,8 @@ impl std::error::Error for LiveKitError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomParticipant {
-    pub user_id: Uuid,
+    pub identity: String,
+    pub user_id: Option<Uuid>,
     pub session_id: String,
 }
 
@@ -101,6 +102,56 @@ pub fn list_participants_request(
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CreateRoomSpec<'a> {
+    pub room: &'a str,
+    pub max_participants: u32,
+    pub empty_timeout_seconds: u32,
+    pub departure_timeout_seconds: u32,
+}
+
+pub fn create_room_request(
+    livekit_url: &str,
+    api_key: &str,
+    api_secret: &str,
+    spec: CreateRoomSpec<'_>,
+    now: DateTime<Utc>,
+) -> Result<TwirpRequest, LiveKitError> {
+    build_twirp_request(
+        livekit_url,
+        api_key,
+        api_secret,
+        "CreateRoom",
+        json!({
+            "name": spec.room,
+            "max_participants": spec.max_participants,
+            "empty_timeout": spec.empty_timeout_seconds,
+            "departure_timeout": spec.departure_timeout_seconds,
+        }),
+        json!({ "roomCreate": true }),
+        now,
+    )
+}
+
+pub fn remove_participant_identity_request(
+    livekit_url: &str,
+    api_key: &str,
+    api_secret: &str,
+    room: &str,
+    identity: &str,
+    now: DateTime<Utc>,
+) -> Result<TwirpRequest, LiveKitError> {
+    build_twirp_request(
+        livekit_url,
+        api_key,
+        api_secret,
+        "RemoveParticipant",
+        json!({ "room": room, "identity": identity }),
+        json!({ "roomAdmin": true, "room": room }),
+        now,
+    )
+}
+
 pub fn remove_participant_request(
     livekit_url: &str,
     api_key: &str,
@@ -109,15 +160,8 @@ pub fn remove_participant_request(
     user_id: Uuid,
     now: DateTime<Utc>,
 ) -> Result<TwirpRequest, LiveKitError> {
-    build_twirp_request(
-        livekit_url,
-        api_key,
-        api_secret,
-        "RemoveParticipant",
-        json!({ "room": room, "identity": user_id.to_string() }),
-        json!({ "roomAdmin": true, "room": room }),
-        now,
-    )
+    let identity = user_id.to_string();
+    remove_participant_identity_request(livekit_url, api_key, api_secret, room, &identity, now)
 }
 
 pub fn delete_room_request(
@@ -192,13 +236,14 @@ pub fn parse_list_participants_answer(
     Ok(participants
         .iter()
         .filter_map(|participant| {
-            let user_id = participant
+            let identity = participant
                 .get("identity")
                 .and_then(Value::as_str)
-                .and_then(|identity| Uuid::parse_str(identity).ok())?;
+                .filter(|value| !value.is_empty())?;
             let session_id = participant.get("sid").and_then(Value::as_str)?;
             Some(RoomParticipant {
-                user_id,
+                identity: identity.to_string(),
+                user_id: Uuid::parse_str(identity).ok(),
                 session_id: session_id.to_string(),
             })
         })
@@ -461,11 +506,18 @@ mod tests {
             participants,
             vec![
                 RoomParticipant {
-                    user_id: first,
+                    identity: first.to_string(),
+                    user_id: Some(first),
                     session_id: "PA_first00000001".into()
                 },
                 RoomParticipant {
-                    user_id: second,
+                    identity: "not-a-uuid".into(),
+                    user_id: None,
+                    session_id: "PA_notauser00001".into()
+                },
+                RoomParticipant {
+                    identity: second.to_string(),
+                    user_id: Some(second),
                     session_id: "PA_second0000001".into()
                 },
             ]

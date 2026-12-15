@@ -123,6 +123,21 @@ export function browserLocalStorage(): Storage | undefined {
   }
 }
 
+/** Removes all ring lease keys from storage (called on sign-out for privacy on shared workstations). */
+export function clearAllRingLeases(storage: Storage | undefined = browserLocalStorage()): void {
+  if (!storage) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key && key.startsWith(RING_LEASE_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) storage.removeItem(key);
+  } catch {
+    /* Storage unavailable. */
+  }
+}
+
 export function createCallSounds(deps: CallSoundsDeps): CallSounds {
   const tabId = deps.tabId ?? Math.random().toString(36).slice(2);
   const target: CallSoundsTarget | null =

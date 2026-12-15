@@ -565,31 +565,49 @@ async fn livekit_room_is_empty(
             return false;
         }
     };
-    let others: Vec<_> = listed
-        .into_iter()
-        .filter(|connection| connection.user_id != leaver)
-        .collect();
-    for connection in &others {
-        let recorded = match record_join(
-            state,
-            call_id,
-            connection.user_id,
-            &connection.session_id,
-            at,
-        )
-        .await
+    let participants: std::collections::HashSet<Uuid> =
+        match sqlx::query_scalar("SELECT user_id FROM video_call_participants WHERE call_id = $1")
+            .bind(call_id)
+            .fetch_all(&state.db)
+            .await
+        {
+            Ok(rows) => rows.into_iter().collect(),
+            Err(error) => {
+                tracing::warn!(%call_id, %error, "load participants before closing video call");
+                return false;
+            }
+        };
+    let mut other_participants = false;
+    for connection in listed {
+        let Some(user_id) = connection.user_id else {
+            tracing::warn!(%call_id, "disconnecting non-UUID stranger from LiveKit room during leave");
+            let _ = video
+                .remove_participant_identity(&call.room_name, &connection.identity)
+                .await;
+            continue;
+        };
+        if user_id == leaver {
+            continue;
+        }
+        if !participants.contains(&user_id) {
+            tracing::warn!(%call_id, %user_id, "disconnecting non-participant stranger from LiveKit room during leave");
+            let _ = video
+                .remove_participant_identity(&call.room_name, &connection.identity)
+                .await;
+            continue;
+        }
+        other_participants = true;
+        let recorded = match record_join(state, call_id, user_id, &connection.session_id, at).await
         {
             Ok(true) => Ok(true),
-            Ok(false) => {
-                reopen_presence(state, call_id, connection.user_id, &connection.session_id).await
-            }
+            Ok(false) => reopen_presence(state, call_id, user_id, &connection.session_id).await,
             Err(error) => Err(error),
         };
         if let Err(error) = recorded {
             tracing::warn!(%call_id, %error, "record a connection LiveKit lists before a close");
         }
     }
-    others.is_empty()
+    !other_participants
 }
 
 #[cfg(test)]

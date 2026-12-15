@@ -1,7 +1,10 @@
-import { livekitUrl, type VideoCall } from "./api";
+import { livekitUrl, type VideoCall, type VideoCallRecordingConsent } from "./api";
+import { startCallRecorder, type CallRecorderHandle } from "./call-recorder";
+import { clearAllRingLeases } from "./call-sounds";
 import {
   DISCONNECT_REMOVED,
   DISCONNECT_TAKEN_OVER,
+  E2EE_UNSUPPORTED_ERROR,
   type CallDevice,
   type CallRoom,
   type CallRoomEvent,
@@ -46,8 +49,12 @@ export const RING_START_LIMIT_MS = 120_000;
 
 export type VideoCallPhase = "idle" | "prejoin" | "connecting" | "connected" | "reconnecting";
 export type VideoCallView = "panel" | "expanded";
-export type VideoCallError = "device_denied" | "connect_failed" | "call_full";
-export type VideoCallNotice = { kind: "declined" | "ended" | "staff_left"; name?: string };
+export type VideoCallError = "device_denied" | "connect_failed" | "call_full" | "e2ee_unsupported";
+export type VideoCallNotice = {
+  kind: "declined" | "ended" | "staff_left" | "recording_saved" | "recording_failed";
+  name?: string;
+};
+export type VideoCallRecordingStatus = "idle" | "requesting" | "recording" | "uploading";
 
 export interface CallTile {
   key: string;
@@ -74,6 +81,8 @@ export interface VideoCallSnapshot {
   sharing: boolean;
   canShareScreen: boolean;
   audioBlocked: boolean;
+  e2eeActive: boolean;
+  recordingStatus: VideoCallRecordingStatus;
   devices: { cameras: CallDevice[]; microphones: CallDevice[] };
   tiles: CallTile[];
   connectedAt: number | null;
@@ -89,10 +98,14 @@ export interface VideoCallApi {
   createVideoCall(input: { userIds: string[]; patientId?: string | null }): Promise<VideoCall>;
   addVideoCallParticipant(callId: string, input: { userId: string; patientId?: string | null }): Promise<VideoCall>;
   ringVideoCallParticipant(callId: string, userId: string): Promise<VideoCall>;
-  joinVideoCall(id: string): Promise<{ token: string; call: VideoCall }>;
+  joinVideoCall(id: string): Promise<{ token: string; e2ee_key?: string; call: VideoCall }>;
   leaveVideoCall(id: string): Promise<void>;
   declineVideoCall(id: string): Promise<void>;
   endVideoCall(id: string): Promise<void>;
+  requestVideoCallRecording?(id: string): Promise<VideoCall>;
+  respondVideoCallRecordingConsent?(id: string, consent: VideoCallRecordingConsent): Promise<VideoCall>;
+  cancelVideoCallRecording?(id: string): Promise<VideoCall>;
+  uploadVideoCallRecording?(id: string, blob: Blob, durationSeconds?: number): Promise<unknown>;
 }
 
 export interface VideoCallStoreDeps {
@@ -140,6 +153,9 @@ export interface VideoCallStore {
   switchDevice(kind: "camera" | "microphone", deviceId: string): Promise<void>;
   enableAudio(): Promise<void>;
   setView(view: VideoCallView): void;
+  requestRecording(): Promise<void>;
+  respondRecordingConsent(consent: VideoCallRecordingConsent): Promise<void>;
+  stopRecording(): Promise<void>;
   leave(): Promise<void>;
   endForAll(): Promise<void>;
   reset(): void;
@@ -239,6 +255,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     sharing: false,
     canShareScreen: canShare,
     audioBlocked: false,
+    e2eeActive: false,
+    recordingStatus: "idle",
     devices: { cameras: [], microphones: [] },
     connectedAt: null,
     error: null,
@@ -255,6 +273,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     camOn: false,
     sharing: false,
     audioBlocked: false,
+    e2eeActive: false,
+    recordingStatus: "idle",
     connectedAt: null,
   };
 
@@ -286,6 +306,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   let room: CallRoom | null = null;
   let roomOff: (() => void) | null = null;
   let roomTiles: RoomTile[] = [];
+  let recorder: CallRecorderHandle | null = null;
+  let recorderCallId: string | null = null;
+  let finishingRecording: Promise<void> | null = null;
   /** Bumped by everything that makes earlier answers stale. */
   let epoch = 0;
   let refreshSeq = 0;
@@ -478,10 +501,106 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     const tick = () => {
       activityTimer = null;
       if (!inCall()) return;
-      deps.markActivity();
+      // Only extend idle logout while another participant is actually present
+      // in the call (an abandoned solo room must not bypass idle logout).
+      if (roomTiles.some((tile) => !tile.isLocal)) {
+        deps.markActivity();
+      }
       activityTimer = deps.setTimer(tick, ACTIVITY_INTERVAL_MS);
     };
     activityTimer = deps.setTimer(tick, ACTIVITY_INTERVAL_MS);
+  };
+
+  const stopAndUploadRecording = async (callId: string, cancelOnServer: boolean): Promise<void> => {
+    const activeRecorder = recorder;
+    recorder = null;
+    recorderCallId = null;
+    if (!activeRecorder) {
+      if (cancelOnServer && deps.api.cancelVideoCallRecording) {
+        try {
+          const updated = await deps.api.cancelVideoCallRecording(callId);
+          if (base.call?.id === callId) applyMutation(updated);
+        } catch {
+          /* Ignore cancel errors if call already closed. */
+        }
+      }
+      if (base.recordingStatus !== "idle") publish({ recordingStatus: "idle" });
+      return;
+    }
+
+    const run = (async () => {
+      publish({ recordingStatus: "uploading" });
+      let saved = false;
+      try {
+        const result = await activeRecorder.stop();
+        if (result && deps.api.uploadVideoCallRecording) {
+          await deps.api.uploadVideoCallRecording(callId, result.blob, result.durationSeconds);
+          saved = true;
+        }
+      } catch {
+        saved = false;
+      } finally {
+        if (cancelOnServer && deps.api.cancelVideoCallRecording) {
+          try {
+            const updated = await deps.api.cancelVideoCallRecording(callId);
+            if (base.call?.id === callId) applyMutation(updated);
+          } catch {
+            /* Call may have already ended. */
+          }
+        }
+        publish({
+          recordingStatus: "idle",
+          notice: { kind: saved ? "recording_saved" : "recording_failed" },
+        });
+      }
+    })();
+    finishingRecording = run;
+    try {
+      await run;
+    } finally {
+      if (finishingRecording === run) finishingRecording = null;
+    }
+  };
+
+  const syncRecorderWithCall = (call: VideoCall | null) => {
+    const meId = deps.me()?.id ?? null;
+    const rec = call?.recording;
+    const shouldRecord =
+      Boolean(call) &&
+      inCall() &&
+      Boolean(room) &&
+      meId !== null &&
+      rec?.requested_by === meId &&
+      rec?.all_present_consented === true;
+
+    if (shouldRecord && call && room) {
+      if (!recorder && !finishingRecording) {
+        const handle = startCallRecorder(room, (userId) => {
+          return base.call?.participants.find((p) => p.user_id === userId)?.name ?? "";
+        });
+        if (handle) {
+          recorder = handle;
+          recorderCallId = call.id;
+          publish({ recordingStatus: "recording" });
+        }
+      }
+      return;
+    }
+
+    if (recorder && recorderCallId) {
+      // Consent was withdrawn, a new unconsented participant joined, or the
+      // request was cancelled: immediately stop and save only the consented part.
+      void stopAndUploadRecording(recorderCallId, false);
+      return;
+    }
+
+    if (call && inCall() && meId !== null && rec?.requested_by === meId && !rec.all_present_consented) {
+      if (base.recordingStatus !== "requesting" && base.recordingStatus !== "uploading") {
+        publish({ recordingStatus: "requesting" });
+      }
+    } else if (base.recordingStatus === "requesting") {
+      publish({ recordingStatus: "idle" });
+    }
   };
 
   /** Detaches and disconnects the room (stopping every local track). */
@@ -507,6 +626,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       case "audio":
         publish({ audioBlocked: event.blocked });
         return;
+      case "e2ee":
+        publish({ e2eeActive: event.active });
+        return;
       case "connection":
         if (event.state === "reconnecting" && base.phase === "connected") publish({ phase: "reconnecting" });
         else if (event.state === "connected" && base.phase === "reconnecting") publish({ phase: "connected" });
@@ -520,6 +642,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
 
   /** The call ended on the server (or is no longer mine) while I had it open. */
   const endedOnServer = (call: VideoCall | null, callId: string) => {
+    if (recorder && recorderCallId) {
+      void stopAndUploadRecording(recorderCallId, false);
+    }
     epoch += 1;
     entering = false;
     joined = false;
@@ -671,7 +796,10 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         endedOnServer(fresh, current.id);
         return;
       }
-      if (fresh) base = { ...base, call: fresh };
+      if (fresh) {
+        base = { ...base, call: fresh };
+        syncRecorderWithCall(fresh);
+      }
       if (base.waitingForStaff && base.phase === "prejoin" && fresh?.staff_joined_at && pendingChoice && !entering) {
         publish();
         void runEnter(pendingChoice);
@@ -735,6 +863,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       publish({ phase: "connecting", micOn, camOn });
 
       let token: string;
+      let e2eeKey: string | undefined;
       // Set before the answer: a leave while the join is in flight must tell
       // the server, which may already have rung the other side.
       joined = true;
@@ -742,6 +871,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         const answer = await deps.api.joinVideoCall(call.id);
         if (at !== epoch) return;
         token = answer.token;
+        e2eeKey = answer.e2ee_key;
         base = { ...base, call: answer.call };
       } catch (error) {
         if (at !== epoch) return;
@@ -757,12 +887,20 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       }
 
       try {
-        // The token lives only in this call frame.
-        await created.connect(serverUrl(), token);
-      } catch {
+        // Token and E2EE key live only in this call frame (and E2EE worker memory).
+        await (e2eeKey ? created.connect(serverUrl(), token, e2eeKey) : created.connect(serverUrl(), token));
+      } catch (connectError) {
         if (at !== epoch) return;
         void releaseRoom();
-        publish({ phase: "prejoin", micOn: false, camOn: false, waitingForStaff: false, error: "connect_failed" });
+        const isE2eeUnsupported =
+          connectError instanceof Error && connectError.message === E2EE_UNSUPPORTED_ERROR;
+        publish({
+          phase: "prejoin",
+          micOn: false,
+          camOn: false,
+          waitingForStaff: false,
+          error: isE2eeUnsupported ? "e2ee_unsupported" : "connect_failed",
+        });
         return;
       }
       if (at !== epoch || room !== created) {
@@ -804,6 +942,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       meId !== null &&
       call.initiator_user_id === meId &&
       call.staff_joined_at === null;
+    if (recorder && recorderCallId === call.id) {
+      await stopAndUploadRecording(call.id, true);
+    }
     epoch += 1;
     entering = false;
     joined = false;
@@ -1027,11 +1168,39 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       publish({ view });
     },
 
+    async requestRecording() {
+      const call = base.call;
+      if (!call || !inCall() || !deps.api.requestVideoCallRecording) return;
+      const answer = await deps.api.requestVideoCallRecording(call.id);
+      if (base.call?.id !== call.id) return;
+      applyMutation(answer);
+      syncRecorderWithCall(answer);
+    },
+
+    async respondRecordingConsent(consent) {
+      const call = base.call;
+      if (!call || !inCall() || !deps.api.respondVideoCallRecordingConsent) return;
+      const answer = await deps.api.respondVideoCallRecordingConsent(call.id, consent);
+      if (base.call?.id !== call.id) return;
+      applyMutation(answer);
+      syncRecorderWithCall(answer);
+    },
+
+    async stopRecording() {
+      const call = base.call;
+      if (!call) return;
+      await stopAndUploadRecording(call.id, true);
+    },
+
     leave: () => finish("leave"),
 
     endForAll: () => finish("end"),
 
     reset() {
+      recorder?.abort();
+      recorder = null;
+      recorderCallId = null;
+      clearAllRingLeases();
       epoch += 1;
       refreshSeq += 1;
       mutatedAtSeq.clear();

@@ -26,6 +26,7 @@ use super::lifecycle::{
     lock_call,
 };
 use super::notify;
+use super::recordings;
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::mail::coded;
@@ -69,6 +70,17 @@ pub struct ParticipantView {
     /// участника» or by «Позвонить ещё раз». The browser's ring window and
     /// «Вызов…» count from it (or from the first staff join, if later).
     pub invited_at: DateTime<Utc>,
+    /// Explicit § 201 StGB recording consent for the current recording request:
+    /// `granted` | `declined` | `null`.
+    pub recording_consent: Option<&'static str>,
+}
+
+/// Active recording consent request state on an open call.
+#[derive(Debug, Clone, Serialize)]
+pub struct RecordingStateView {
+    pub requested_by: Option<Uuid>,
+    pub requested_at: Option<DateTime<Utc>>,
+    pub all_present_consented: bool,
 }
 
 /// A call as the browser reads it.
@@ -87,6 +99,7 @@ pub struct CallView {
     pub participants: Vec<ParticipantView>,
     /// Whether the viewer may end the call for everyone.
     pub can_end: bool,
+    pub recording: RecordingStateView,
 }
 
 /// `POST /video-calls` body: `user_ids` (new) or `peer_user_id` (the chat
@@ -216,12 +229,16 @@ where
     let rows = sqlx::query(
         r#"SELECT p.user_id, p.invited_by, p.invited_at, u.name, u.role,
                   p.declined_at IS NOT NULL AS declined,
+                  p.recording_consent,
+                  c.recording_requested_by,
+                  c.recording_requested_at,
                   EXISTS (SELECT 1 FROM video_call_presence pr
                           WHERE pr.call_id = p.call_id AND pr.user_id = p.user_id
                             AND pr.left_at IS NULL) AS present,
                   EXISTS (SELECT 1 FROM video_call_presence pr
                           WHERE pr.call_id = p.call_id AND pr.user_id = p.user_id) AS entered
            FROM video_call_participants p
+           JOIN video_calls c ON c.id = p.call_id
            JOIN users u ON u.id = p.user_id
            WHERE p.call_id = $1
            ORDER BY p.invited_at, p.user_id"#,
@@ -232,6 +249,10 @@ where
 
     let mut entered_count = 0;
     let mut viewer_takes_part = false;
+    let mut recording_requested_by: Option<Uuid> = None;
+    let mut recording_requested_at: Option<DateTime<Utc>> = None;
+    let mut present_count = 0usize;
+    let mut present_consented = 0usize;
     let participants = rows
         .iter()
         .map(|row| {
@@ -240,6 +261,22 @@ where
             let present: bool = row.get("present");
             let entered: bool = row.get("entered");
             let declined: bool = row.get("declined");
+            if recording_requested_by.is_none() {
+                recording_requested_by = row.get("recording_requested_by");
+                recording_requested_at = row.get("recording_requested_at");
+            }
+            let raw_consent: Option<String> = row.get("recording_consent");
+            let recording_consent = match raw_consent.as_deref() {
+                Some("granted") => Some("granted"),
+                Some("declined") => Some("declined"),
+                _ => None,
+            };
+            if present {
+                present_count += 1;
+                if recording_consent == Some("granted") {
+                    present_consented += 1;
+                }
+            }
             if entered {
                 entered_count += 1;
             }
@@ -260,6 +297,7 @@ where
                 },
                 invited_by: row.get("invited_by"),
                 invited_at: row.get("invited_at"),
+                recording_consent,
             }
         })
         .collect();
@@ -272,6 +310,10 @@ where
     } else {
         "ringing"
     };
+    let all_present_consented = call.is_open()
+        && recording_requested_by.is_some()
+        && present_count > 0
+        && present_count == present_consented;
     Ok(CallView {
         id: call.id,
         kind: call.kind.clone(),
@@ -284,6 +326,11 @@ where
         initiator_user_id: call.created_by,
         participants,
         can_end: call.is_open() && viewer_takes_part && counts_as_staff(viewer_role),
+        recording: RecordingStateView {
+            requested_by: recording_requested_by,
+            requested_at: recording_requested_at,
+            all_present_consented,
+        },
     })
 }
 
@@ -506,6 +553,23 @@ async fn create_call(
         return Ok((StatusCode::OK, Json(view)).into_response());
     }
 
+    const MAX_OPEN_CALLS_PER_USER: i64 = 10;
+    let open_by_caller: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM video_calls
+         WHERE created_by = $1 AND ended_at IS NULL",
+    )
+    .bind(auth.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "count open video calls for creator"))?;
+    if open_by_caller >= MAX_OPEN_CALLS_PER_USER {
+        return Err(coded(
+            StatusCode::TOO_MANY_REQUESTS,
+            "video_call_too_many_open_calls",
+            "Too many open video calls at once",
+        ));
+    }
+
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO video_calls (room_name, kind, patient_id, created_by)
          VALUES ($1, $2, $3, $4)
@@ -678,8 +742,24 @@ pub fn recent_outcome(facts: &RecentFacts) -> &'static str {
     }
 }
 
-/// How many recent calls `GET /video-calls/recent` lists.
+/// Default and maximum rows `GET /video-calls/recent` returns.
 const RECENT_CALLS: i64 = 30;
+const RECENT_CALLS_MAX: i64 = 100;
+
+#[derive(Debug, Default, Deserialize)]
+struct RecentCallsQuery {
+    #[serde(default)]
+    search: Option<String>,
+    /// `mine` (default) or `all` (CEO only).
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    outcome: Option<String>,
+    #[serde(default)]
+    has_recording: Option<bool>,
+    #[serde(default)]
+    limit: Option<i64>,
+}
 
 /// [`CALL_COLUMNS`] qualified with the table alias `alias` (for a join).
 fn qualified_call_columns(alias: &str) -> String {
@@ -710,58 +790,158 @@ struct RecentCall {
     outcome: &'static str,
     duration_seconds: Option<i64>,
     people: Vec<RecentPerson>,
+    title: Option<String>,
+    has_notes: bool,
+    recording_count: i64,
+    patient_id: Option<Uuid>,
+    can_edit: bool,
+    can_delete: bool,
 }
 
-/// `GET /video-calls/recent`: my 30 most recent calls, newest first. Only
-/// calls I take part in, and of those only the ones that rang (a staff
-/// join), that I was in, or that I created and are still open: a call closed
-/// before it rang (a start cancelled at the camera check) is nobody's. An open
-/// call I no longer read ([`reads_open_call`]) is left out, as in `/active`.
+/// `GET /video-calls/recent`: my recent calls (or all calls when CEO passes
+/// `scope=all`), newest first, with optional filtering by search/outcome/
+/// recording presence. Open calls the caller no longer reads and ended calls
+/// whose patient access was revoked are excluded.
 async fn recent_calls(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
+    Query(query): Query<RecentCallsQuery>,
 ) -> Result<Response, Response> {
     configured(&state)?;
     auth.require_capability(Capability::VideoCallsUse)?;
+
+    let scope_all = match query.scope.as_deref().map(str::trim) {
+        None | Some("") | Some("mine") => false,
+        Some("all") => {
+            if auth.role != Role::Ceo {
+                return Err(coded(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Only CEO can list all company video calls",
+                ));
+            }
+            true
+        }
+        Some(_) => {
+            return Err(coded(
+                StatusCode::BAD_REQUEST,
+                "invalid_scope",
+                "Scope must be 'mine' or 'all'",
+            ));
+        }
+    };
+    let limit = query
+        .limit
+        .unwrap_or(RECENT_CALLS)
+        .clamp(1, RECENT_CALLS_MAX);
+    let search_filter = callable_search(query.search.as_deref()).to_lowercase();
+    let outcome_filter = query
+        .outcome
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let has_recording_filter = query.has_recording.unwrap_or(false);
+    let fetch_limit = if !search_filter.is_empty() || outcome_filter.is_some() {
+        (limit * 4).min(200)
+    } else {
+        limit
+    };
+
     let columns = qualified_call_columns("c");
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {columns},
-                me.declined_at IS NOT NULL AS i_declined,
-                EXISTS (SELECT 1 FROM video_call_presence pr
-                        WHERE pr.call_id = c.id AND pr.user_id = $1) AS i_entered,
-                (SELECT count(DISTINCT pr.user_id) FROM video_call_presence pr
-                 WHERE pr.call_id = c.id) AS people_ever,
-                (SELECT floor(EXTRACT(EPOCH FROM (
-                            (SELECT max(pr.left_at) FROM video_call_presence pr
-                             WHERE pr.call_id = c.id)
-                          - (SELECT firsts.first_join FROM (
-                                 SELECT min(pr.joined_at) AS first_join
-                                 FROM video_call_presence pr
-                                 WHERE pr.call_id = c.id
-                                 GROUP BY pr.user_id
-                                 ORDER BY first_join
-                                 OFFSET 1 LIMIT 1) firsts))))::bigint) AS talk_seconds
-         FROM video_calls c
-         JOIN video_call_participants me ON me.call_id = c.id AND me.user_id = $1
-         WHERE c.staff_joined_at IS NOT NULL
-            OR (c.created_by = $1 AND c.ended_at IS NULL)
-            OR EXISTS (SELECT 1 FROM video_call_presence pr
-                       WHERE pr.call_id = c.id AND pr.user_id = $1)
-         ORDER BY c.created_at DESC, c.id
-         LIMIT $2"
-    )))
-    .bind(auth.user_id)
-    .bind(RECENT_CALLS)
-    .fetch_all(&state.db)
-    .await
-    .map_err(|error| failed(error, "load recent video calls"))?;
+    let rows = if scope_all {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {columns},
+                    COALESCE(me.declined_at IS NOT NULL, false) AS i_declined,
+                    EXISTS (SELECT 1 FROM video_call_presence pr
+                            WHERE pr.call_id = c.id AND pr.user_id = $1) AS i_entered,
+                    (SELECT count(DISTINCT pr.user_id) FROM video_call_presence pr
+                     WHERE pr.call_id = c.id) AS people_ever,
+                    (SELECT floor(EXTRACT(EPOCH FROM (
+                                (SELECT max(pr.left_at) FROM video_call_presence pr
+                                 WHERE pr.call_id = c.id)
+                              - (SELECT firsts.first_join FROM (
+                                     SELECT min(pr.joined_at) AS first_join
+                                     FROM video_call_presence pr
+                                     WHERE pr.call_id = c.id
+                                     GROUP BY pr.user_id
+                                     ORDER BY first_join
+                                     OFFSET 1 LIMIT 1) firsts))))::bigint) AS talk_seconds,
+                    c.title_ciphertext,
+                    c.title_nonce,
+                    c.title_key_id,
+                    (c.notes_ciphertext IS NOT NULL) AS has_notes,
+                    (SELECT count(*) FROM video_call_recordings r
+                     WHERE r.call_id = c.id) AS recording_count
+             FROM video_calls c
+             LEFT JOIN video_call_participants me ON me.call_id = c.id AND me.user_id = $1
+             WHERE (c.staff_joined_at IS NOT NULL
+                    OR c.ended_at IS NULL
+                    OR EXISTS (SELECT 1 FROM video_call_presence pr WHERE pr.call_id = c.id))
+               AND (NOT $3 OR EXISTS (SELECT 1 FROM video_call_recordings r WHERE r.call_id = c.id))
+             ORDER BY c.created_at DESC, c.id
+             LIMIT $2"
+        )))
+        .bind(auth.user_id)
+        .bind(fetch_limit)
+        .bind(has_recording_filter)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|error| failed(error, "load all recent video calls"))?
+    } else {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {columns},
+                    me.declined_at IS NOT NULL AS i_declined,
+                    EXISTS (SELECT 1 FROM video_call_presence pr
+                            WHERE pr.call_id = c.id AND pr.user_id = $1) AS i_entered,
+                    (SELECT count(DISTINCT pr.user_id) FROM video_call_presence pr
+                     WHERE pr.call_id = c.id) AS people_ever,
+                    (SELECT floor(EXTRACT(EPOCH FROM (
+                                (SELECT max(pr.left_at) FROM video_call_presence pr
+                                 WHERE pr.call_id = c.id)
+                              - (SELECT firsts.first_join FROM (
+                                     SELECT min(pr.joined_at) AS first_join
+                                     FROM video_call_presence pr
+                                     WHERE pr.call_id = c.id
+                                     GROUP BY pr.user_id
+                                     ORDER BY first_join
+                                     OFFSET 1 LIMIT 1) firsts))))::bigint) AS talk_seconds,
+                    c.title_ciphertext,
+                    c.title_nonce,
+                    c.title_key_id,
+                    (c.notes_ciphertext IS NOT NULL) AS has_notes,
+                    (SELECT count(*) FROM video_call_recordings r
+                     WHERE r.call_id = c.id) AS recording_count
+             FROM video_calls c
+             JOIN video_call_participants me ON me.call_id = c.id AND me.user_id = $1
+             WHERE (c.staff_joined_at IS NOT NULL
+                    OR (c.created_by = $1 AND c.ended_at IS NULL)
+                    OR EXISTS (SELECT 1 FROM video_call_presence pr
+                               WHERE pr.call_id = c.id AND pr.user_id = $1))
+               AND (NOT $3 OR EXISTS (SELECT 1 FROM video_call_recordings r WHERE r.call_id = c.id))
+             ORDER BY c.created_at DESC, c.id
+             LIMIT $2"
+        )))
+        .bind(auth.user_id)
+        .bind(fetch_limit)
+        .bind(has_recording_filter)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|error| failed(error, "load recent video calls"))?
+    };
 
     let mut live_session: Option<bool> = None;
     let mut listed = Vec::with_capacity(rows.len());
     for row in &rows {
         let call = call_from_row(row);
-        if !call.is_open() {
+        if scope_all {
             listed.push((call, row));
+            continue;
+        }
+        if !call.is_open() {
+            if access::user_can_read_ended_call(&state, &call, &auth).await? {
+                listed.push((call, row));
+            }
             continue;
         }
         let has_live_session = match live_session {
@@ -785,18 +965,32 @@ async fn recent_calls(
         }
     }
     let call_ids: Vec<Uuid> = listed.iter().map(|(call, _)| call.id).collect();
-    let people_rows = sqlx::query(
-        r#"SELECT p.call_id, p.user_id, u.name, u.role
-           FROM video_call_participants p
-           JOIN users u ON u.id = p.user_id
-           WHERE p.call_id = ANY($1) AND p.user_id <> $2
-           ORDER BY p.call_id, p.invited_at, p.user_id"#,
-    )
-    .bind(&call_ids)
-    .bind(auth.user_id)
-    .fetch_all(&state.db)
-    .await
-    .map_err(|error| failed(error, "load recent video call people"))?;
+    let people_rows = if scope_all {
+        sqlx::query(
+            r#"SELECT p.call_id, p.user_id, u.name, u.role
+               FROM video_call_participants p
+               JOIN users u ON u.id = p.user_id
+               WHERE p.call_id = ANY($1)
+               ORDER BY p.call_id, p.invited_at, p.user_id"#,
+        )
+        .bind(&call_ids)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|error| failed(error, "load all recent video call people"))?
+    } else {
+        sqlx::query(
+            r#"SELECT p.call_id, p.user_id, u.name, u.role
+               FROM video_call_participants p
+               JOIN users u ON u.id = p.user_id
+               WHERE p.call_id = ANY($1) AND p.user_id <> $2
+               ORDER BY p.call_id, p.invited_at, p.user_id"#,
+        )
+        .bind(&call_ids)
+        .bind(auth.user_id)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|error| failed(error, "load recent video call people"))?
+    };
     let mut people: HashMap<Uuid, Vec<RecentPerson>> = HashMap::new();
     for row in &people_rows {
         let role: String = row.get("role");
@@ -811,9 +1005,9 @@ async fn recent_calls(
             });
     }
 
-    let calls: Vec<RecentCall> = listed
+    let mut calls: Vec<RecentCall> = listed
         .into_iter()
-        .map(|(call, row)| {
+        .filter_map(|(call, row)| {
             let facts = RecentFacts {
                 open: call.is_open(),
                 i_created: call.created_by == Some(auth.user_id),
@@ -823,8 +1017,42 @@ async fn recent_calls(
                 end_reason: call.end_reason,
                 people_ever: row.get("people_ever"),
             };
-            let outcome = recent_outcome(&facts);
-            RecentCall {
+            let outcome = if scope_all && !facts.open && !facts.i_created && !facts.i_entered {
+                if call.end_reason == Some(EndReason::Declined) {
+                    "declined"
+                } else if facts.people_ever >= 2 {
+                    "answered"
+                } else {
+                    "missed"
+                }
+            } else {
+                recent_outcome(&facts)
+            };
+            if let Some(expected) = &outcome_filter
+                && outcome != expected
+            {
+                return None;
+            }
+            let title = recordings::decrypt_call_title(
+                &state.message_keys,
+                call.id,
+                row.get("title_ciphertext"),
+                row.get("title_nonce"),
+                row.get("title_key_id"),
+            );
+            let call_people = people.remove(&call.id).unwrap_or_default();
+            if !search_filter.is_empty() {
+                let title_matches = title
+                    .as_deref()
+                    .is_some_and(|t| t.to_lowercase().contains(&search_filter));
+                let person_matches = call_people
+                    .iter()
+                    .any(|p| p.name.to_lowercase().contains(&search_filter));
+                if !title_matches && !person_matches {
+                    return None;
+                }
+            }
+            Some(RecentCall {
                 id: call.id,
                 kind: call.kind,
                 created_at: call.created_at,
@@ -832,16 +1060,22 @@ async fn recent_calls(
                 outgoing: facts.i_created,
                 outcome,
                 duration_seconds: if outcome == "answered" {
-                    // NULL without a second person or a leave time.
                     row.get::<Option<i64>, _>("talk_seconds")
                         .map(|seconds| seconds.max(0))
                 } else {
                     None
                 },
-                people: people.remove(&call.id).unwrap_or_default(),
-            }
+                people: call_people,
+                title,
+                has_notes: row.get("has_notes"),
+                recording_count: row.get("recording_count"),
+                patient_id: call.patient_id,
+                can_edit: true,
+                can_delete: !facts.open,
+            })
         })
         .collect();
+    calls.truncate(usize::try_from(limit).unwrap_or(RECENT_CALLS as usize));
     Ok(Json(json!({ "calls": calls })).into_response())
 }
 
@@ -1001,17 +1235,16 @@ async fn callable_people(
     Ok(Json(json!({ "people": people })).into_response())
 }
 
-/// Whether `auth` still reads `call`: an ended call is history every
-/// participant reads; an open one only while the access rule holds
-/// ([`access::participant_may_stay`]), so a person who lost the right does
-/// not learn who was added after them.
+/// Whether `auth` still reads `call`: an open call requires the live access
+/// rule (`participant_may_stay`); an ended call requires `user_can_read_ended_call`
+/// so revoked patient access / explicit DENY cannot still leak patient metadata.
 async fn reads_open_call(
     state: &AppState,
     call: &CallRow,
     auth: &AuthUser,
 ) -> Result<bool, Response> {
     if !call.is_open() {
-        return Ok(true);
+        return access::user_can_read_ended_call(state, call, auth).await;
     }
     access::participant_may_stay(state, call, auth.user_id, auth.role).await
 }
@@ -1023,24 +1256,26 @@ async fn get_call(
     Path(call_id): Path<Uuid>,
 ) -> Result<Response, Response> {
     configured(&state)?;
-    let call = participant_call(&state, &auth, call_id).await?;
     ensure_role_may_take_part(&auth)?;
+    let call = participant_call(&state, &auth, call_id).await?;
     if !reads_open_call(&state, &call, &auth).await? {
         return Err(not_found());
     }
     Ok(Json(view_for(&state, &call, &auth).await?).into_response())
 }
 
-/// `POST /video-calls/{id}/join`: the 2-minute token of this person for this
-/// call, issued only after the access rule passed again.
+/// `POST /video-calls/{id}/join`: creates the LiveKit room explicitly (for
+/// `room.auto_create: false`), binds the participant's `session_family_id`,
+/// ensures the per-call E2EE media key, and returns a short-lived 45s join
+/// token + E2EE key only after re-checking access and capacity.
 async fn join_call(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(call_id): Path<Uuid>,
 ) -> Result<Response, Response> {
     let video = configured(&state)?;
-    let call = participant_call(&state, &auth, call_id).await?;
     ensure_role_may_take_part(&auth)?;
+    let call = participant_call(&state, &auth, call_id).await?;
     if !call.is_open() {
         return Err(call_ended());
     }
@@ -1072,6 +1307,20 @@ async fn join_call(
         ));
     }
 
+    // Explicitly create (or confirm) the room on LiveKit before opening the DB
+    // lock so LiveKit can run with `room.auto_create: false`.
+    if let Err(error) = video
+        .create_room(&call.room_name, access::MAX_PEOPLE_PER_CALL as u32, 300, 60)
+        .await
+    {
+        tracing::warn!(call_id = %call.id, %error, "create LiveKit room before join");
+        return Err(coded(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "video_unavailable",
+            "Video server is temporarily unavailable",
+        ));
+    }
+
     let mut tx = state
         .db
         .begin()
@@ -1083,6 +1332,30 @@ async fn join_call(
     let Some(call) = locked.filter(CallRow::is_open) else {
         return Err(call_ended());
     };
+    let (present_others_locked, was_declined, active_slots): (i64, bool, i64) = sqlx::query_as(
+        r#"SELECT
+               (SELECT count(DISTINCT user_id) FROM video_call_presence
+                WHERE call_id = $1 AND user_id <> $2 AND left_at IS NULL),
+               COALESCE((SELECT declined_at IS NOT NULL FROM video_call_participants
+                         WHERE call_id = $1 AND user_id = $2), false),
+               (SELECT count(*) FROM video_call_participants
+                WHERE call_id = $1 AND declined_at IS NULL)"#,
+    )
+    .bind(call.id)
+    .bind(auth.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "recheck video call capacity under lock"))?;
+    if !access::room_has_space(usize::try_from(present_others_locked).unwrap_or(usize::MAX))
+        || (was_declined
+            && usize::try_from(active_slots).unwrap_or(usize::MAX) >= access::MAX_PEOPLE_PER_CALL)
+    {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_full",
+            "The video call is full",
+        ));
+    }
     // The first staff join is what rings the others.
     let rings = is_staff
         && sqlx::query(
@@ -1096,14 +1369,17 @@ async fn join_call(
         .rows_affected()
             > 0;
     sqlx::query(
-        "UPDATE video_call_participants SET declined_at = NULL
+        "UPDATE video_call_participants
+         SET declined_at = NULL, session_family_id = $3
          WHERE call_id = $1 AND user_id = $2",
     )
     .bind(call.id)
     .bind(auth.user_id)
+    .bind(auth.family_id)
     .execute(&mut *tx)
     .await
-    .map_err(|error| failed(error, "clear video call decline"))?;
+    .map_err(|error| failed(error, "bind session family on video call join"))?;
+    let e2ee_key = recordings::ensure_call_e2ee_key(&state.message_keys, &mut tx, call.id).await?;
     audit::write_in_transaction(
         &mut tx,
         &audit::domain_event(
@@ -1136,7 +1412,7 @@ async fn join_call(
 
     let token = video.join_token(&call.room_name, auth.user_id, Utc::now());
     let view = view_for(&state, &call, &auth).await?;
-    Ok(Json(json!({ "token": token, "call": view })).into_response())
+    Ok(Json(json!({ "token": token, "e2ee_key": e2ee_key, "call": view })).into_response())
 }
 
 /// `POST /video-calls/{id}/participants` body.
@@ -1312,6 +1588,7 @@ async fn add_participant(
     body: Result<Json<AddParticipant>, JsonRejection>,
 ) -> Result<Response, Response> {
     configured(&state)?;
+    ensure_role_may_take_part(&auth)?;
     let mut call = participant_call(&state, &auth, call_id).await?;
     if !counts_as_staff(auth.role) {
         return Err(coded(
@@ -1529,6 +1806,7 @@ async fn ring_again(
     Path((call_id, user_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, Response> {
     configured(&state)?;
+    ensure_role_may_take_part(&auth)?;
     let mut call = participant_call(&state, &auth, call_id).await?;
     if !counts_as_staff(auth.role) {
         return Err(coded(
@@ -1652,8 +1930,8 @@ async fn leave_call(
     Path(call_id): Path<Uuid>,
 ) -> Result<Response, Response> {
     configured(&state)?;
-    let call = participant_call(&state, &auth, call_id).await?;
     ensure_role_may_take_part(&auth)?;
+    let call = participant_call(&state, &auth, call_id).await?;
     if call.is_open() {
         let outcome = lifecycle::record_leave(&state, call.id, auth.user_id, None, Utc::now())
             .await
@@ -1677,8 +1955,8 @@ async fn decline_call(
     Path(call_id): Path<Uuid>,
 ) -> Result<Response, Response> {
     configured(&state)?;
-    let call = participant_call(&state, &auth, call_id).await?;
     ensure_role_may_take_part(&auth)?;
+    let call = participant_call(&state, &auth, call_id).await?;
     if !call.is_open() {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
@@ -1789,6 +2067,7 @@ async fn end_call(
     Path(call_id): Path<Uuid>,
 ) -> Result<Response, Response> {
     configured(&state)?;
+    ensure_role_may_take_part(&auth)?;
     let call = participant_call(&state, &auth, call_id).await?;
     if !counts_as_staff(auth.role) {
         return Err(coded(
@@ -1797,7 +2076,6 @@ async fn end_call(
             "Only GMED staff can end a video call",
         ));
     }
-    ensure_role_may_take_part(&auth)?;
     // Whoever lost the right to the call no longer reads it, nor ends it.
     if !reads_open_call(&state, &call, &auth).await? {
         return Err(not_found());

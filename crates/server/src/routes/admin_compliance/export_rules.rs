@@ -376,6 +376,7 @@ pub(super) const PORTAL_EXPORT_FIELDS: [(&str, &[&str]); 15] = [
             "ended_at",
             "end_reason",
             "participants",
+            "recordings",
         ],
     ),
 ];

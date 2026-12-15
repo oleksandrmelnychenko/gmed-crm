@@ -122,6 +122,12 @@
 		respond 404
 	}
 
+	# LiveKit delivers webhooks directly over the internal Docker network
+	# (livekit -> backend:3000); never expose the webhook endpoint on the public edge.
+	handle /api/v1/public/livekit/webhook {
+		respond 404
+	}
+
 	handle {
 		reverse_proxy frontend:8080 {
 			# Pin client IP from the TLS-terminating edge and drop any client-supplied

@@ -1,0 +1,1613 @@
+//! Encrypted call media keys (E2EE), explicit per-participant recording consent
+//! (§ 201 StGB / DSGVO Art. 9), AES-256-GCM encrypted recording storage +
+//! playback-only HTTP Range streaming, and full call CRUD (details, encrypted
+//! title/notes, delete).
+
+use std::path::Path as FsPath;
+
+use axum::{
+    Extension, Json, Router,
+    body::Body,
+    extract::{DefaultBodyLimit, Multipart, Path, State, rejection::JsonRejection},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+};
+use base64::Engine as _;
+use chrono::{DateTime, Utc};
+use gmed_domain::access::capabilities::Capability;
+use gmed_domain::role::Role;
+use gmed_shared::crypto::{Domain, KeyRegistry};
+use rand::RngExt;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::access::{self, counts_as_staff};
+use super::calls::{call_view, spawn_changed};
+use super::lifecycle::{self, CALL_COLUMNS, CallRow, call_from_row, lock_call};
+use super::privacy::{RECORDINGS_UPLOAD_DIR, remove_recording_blob};
+use crate::audit::{self, AuditContext};
+use crate::auth::middleware::AuthUser;
+use crate::mail::coded;
+use crate::state::AppState;
+
+const MAX_RECORDING_BYTES: usize = 150 * 1024 * 1024;
+const MAX_TITLE_CHARS: usize = 200;
+const MAX_NOTES_CHARS: usize = 10_000;
+const RECORDING_POST_END_GRACE_SECONDS: i64 = 300;
+
+pub fn router() -> Router<AppState> {
+    let upload_router = Router::new()
+        .route("/video-calls/{call_id}/recordings", post(upload_recording))
+        .layer(DefaultBodyLimit::max(MAX_RECORDING_BYTES + 256 * 1024));
+
+    Router::new()
+        .route(
+            "/video-calls/{call_id}/details",
+            get(get_call_details)
+                .patch(update_call_metadata)
+                .delete(delete_call),
+        )
+        .route(
+            "/video-calls/{call_id}",
+            axum::routing::patch(update_call_metadata).delete(delete_call),
+        )
+        .route(
+            "/video-calls/{call_id}/recording/request",
+            post(request_recording),
+        )
+        .route(
+            "/video-calls/{call_id}/recording/consent",
+            post(respond_recording_consent),
+        )
+        .route(
+            "/video-calls/{call_id}/recording/cancel",
+            post(cancel_recording),
+        )
+        .route(
+            "/video-calls/{call_id}/recordings/{recording_id}/stream",
+            get(stream_recording),
+        )
+        .route(
+            "/video-calls/{call_id}/recordings/{recording_id}",
+            delete(delete_recording),
+        )
+        .merge(upload_router)
+}
+
+fn failed(error: impl std::fmt::Display, step: &'static str) -> Response {
+    tracing::error!(%error, step, "video call recording/crud");
+    coded(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Failed")
+}
+
+fn not_found() -> Response {
+    coded(StatusCode::NOT_FOUND, "not_found", "Video call not found")
+}
+
+fn recording_not_found() -> Response {
+    coded(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        "Video call recording not found",
+    )
+}
+
+fn call_ended() -> Response {
+    coded(
+        StatusCode::CONFLICT,
+        "video_call_ended",
+        "The video call has ended",
+    )
+}
+
+fn e2ee_aad(call_id: Uuid) -> String {
+    format!("video_call_e2ee:{call_id}")
+}
+
+fn title_aad(call_id: Uuid) -> String {
+    format!("video_call_title:{call_id}")
+}
+
+fn notes_aad(call_id: Uuid) -> String {
+    format!("video_call_notes:{call_id}")
+}
+
+/// Ensures `call_id` has a 256-bit CSPRNG E2EE media key sealed in `video_calls`
+/// (with `Domain::VideoCallMediaKeys`) and returns the base64 key material for
+/// authenticated participants. Never sent to LiveKit or logged.
+pub(super) async fn ensure_call_e2ee_key(
+    keys: &KeyRegistry,
+    conn: &mut PgConnection,
+    call_id: Uuid,
+) -> Result<String, Response> {
+    let row = sqlx::query(
+        "SELECT e2ee_key_ciphertext, e2ee_key_nonce, e2ee_key_id
+         FROM video_calls WHERE id = $1",
+    )
+    .bind(call_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|error| failed(error, "load call e2ee key"))?
+    .ok_or_else(not_found)?;
+
+    let aad = e2ee_aad(call_id);
+    let existing_ct: Option<Vec<u8>> = row.get("e2ee_key_ciphertext");
+    let existing_nonce: Option<Vec<u8>> = row.get("e2ee_key_nonce");
+    let existing_key_id: Option<String> = row.get("e2ee_key_id");
+
+    if let (Some(ct), Some(nonce), Some(key_id)) = (existing_ct, existing_nonce, existing_key_id) {
+        let raw = keys
+            .decrypt_aad_zeroizing(
+                &key_id,
+                Domain::VideoCallMediaKeys,
+                aad.as_bytes(),
+                &ct,
+                &nonce,
+            )
+            .map_err(|error| failed(error, "decrypt call e2ee key"))?;
+        return Ok(base64::engine::general_purpose::STANDARD.encode(&*raw));
+    }
+
+    let mut raw = zeroize::Zeroizing::new([0u8; 32]);
+    rand::rng().fill(&mut *raw);
+    let (ct, nonce, key_id) = keys
+        .encrypt_aad(Domain::VideoCallMediaKeys, aad.as_bytes(), &*raw)
+        .map_err(|error| failed(error, "encrypt call e2ee key"))?;
+    sqlx::query(
+        "UPDATE video_calls
+         SET e2ee_key_ciphertext = $2, e2ee_key_nonce = $3, e2ee_key_id = $4
+         WHERE id = $1",
+    )
+    .bind(call_id)
+    .bind(&ct)
+    .bind(&nonce)
+    .bind(&key_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(|error| failed(error, "store call e2ee key"))?;
+
+    Ok(base64::engine::general_purpose::STANDARD.encode(*raw))
+}
+
+pub(super) fn decrypt_optional_field(
+    keys: &KeyRegistry,
+    aad: &str,
+    ct: Option<Vec<u8>>,
+    nonce: Option<Vec<u8>>,
+    key_id: Option<String>,
+) -> Option<String> {
+    let (Some(ct), Some(nonce), Some(key_id)) = (ct, nonce, key_id) else {
+        return None;
+    };
+    match keys.decrypt_to_string_aad(&key_id, Domain::VideoCallNotes, aad.as_bytes(), &ct, &nonce) {
+        Ok(text) => (!text.trim().is_empty()).then_some(text),
+        Err(error) => {
+            tracing::warn!(%error, "decrypt video call encrypted field");
+            None
+        }
+    }
+}
+
+pub(super) fn decrypt_call_title(
+    keys: &KeyRegistry,
+    call_id: Uuid,
+    ct: Option<Vec<u8>>,
+    nonce: Option<Vec<u8>>,
+    key_id: Option<String>,
+) -> Option<String> {
+    decrypt_optional_field(keys, &title_aad(call_id), ct, nonce, key_id)
+}
+
+/// Loads `call_id` if `auth` is CEO (can manage any call) or a staff participant
+/// who still passes the call access rule (`reads_call`).
+async fn load_manageable_staff_call(
+    state: &AppState,
+    auth: &AuthUser,
+    call_id: Uuid,
+) -> Result<CallRow, Response> {
+    if !counts_as_staff(auth.role) {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only GMED staff can manage video call history and recordings",
+        ));
+    }
+    auth.require_capability(Capability::VideoCallsUse)?;
+
+    let row = if auth.role == Role::Ceo {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {CALL_COLUMNS} FROM video_calls WHERE id = $1"
+        )))
+        .bind(call_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|error| failed(error, "load video call for ceo"))?
+    } else {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {CALL_COLUMNS} FROM video_calls c
+             WHERE c.id = $1
+               AND EXISTS (
+                   SELECT 1 FROM video_call_participants p
+                   WHERE p.call_id = c.id AND p.user_id = $2
+               )"
+        )))
+        .bind(call_id)
+        .bind(auth.user_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|error| failed(error, "load video call for participant"))?
+    };
+
+    let Some(call) = row.as_ref().map(call_from_row) else {
+        return Err(not_found());
+    };
+    if auth.role == Role::Ceo {
+        return Ok(call);
+    }
+    let allowed = if call.is_open() {
+        access::participant_may_stay(state, &call, auth.user_id, auth.role).await?
+    } else {
+        access::user_can_read_ended_call(state, &call, auth).await?
+    };
+    if !allowed {
+        return Err(not_found());
+    }
+    Ok(call)
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PresenceSessionView {
+    joined_at: DateTime<Utc>,
+    left_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DetailedParticipantView {
+    user_id: Uuid,
+    name: String,
+    role: String,
+    is_staff: bool,
+    state: &'static str,
+    invited_by: Option<Uuid>,
+    invited_at: DateTime<Utc>,
+    recording_consent: Option<&'static str>,
+    sessions: Vec<PresenceSessionView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RecordingView {
+    pub id: Uuid,
+    pub call_id: Uuid,
+    pub recorded_by: Option<Uuid>,
+    pub recorded_by_name: Option<String>,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub duration_seconds: Option<i32>,
+    pub consent_count: usize,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CallDetailsView {
+    id: Uuid,
+    kind: String,
+    state: &'static str,
+    end_reason: Option<&'static str>,
+    created_at: DateTime<Utc>,
+    staff_joined_at: Option<DateTime<Utc>>,
+    ended_at: Option<DateTime<Utc>>,
+    duration_seconds: Option<i64>,
+    patient_id: Option<Uuid>,
+    initiator_user_id: Option<Uuid>,
+    title: Option<String>,
+    notes: Option<String>,
+    notes_updated_at: Option<DateTime<Utc>>,
+    notes_updated_by_name: Option<String>,
+    participants: Vec<DetailedParticipantView>,
+    recordings: Vec<RecordingView>,
+    can_edit: bool,
+    can_delete: bool,
+    can_end: bool,
+}
+
+async fn load_recordings_for_call(
+    state: &AppState,
+    call_id: Uuid,
+) -> Result<Vec<RecordingView>, Response> {
+    let rows = sqlx::query(
+        r#"SELECT r.id, r.call_id, r.recorded_by, u.name AS recorded_by_name,
+                  r.mime_type, r.size_bytes, r.duration_seconds,
+                  r.consent_snapshot, r.created_at
+           FROM video_call_recordings r
+           LEFT JOIN users u ON u.id = r.recorded_by
+           WHERE r.call_id = $1
+           ORDER BY r.created_at DESC, r.id"#,
+    )
+    .bind(call_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load video call recordings"))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let snapshot: serde_json::Value = row.get("consent_snapshot");
+            let consent_count = snapshot.as_array().map_or(0, Vec::len);
+            RecordingView {
+                id: row.get("id"),
+                call_id: row.get("call_id"),
+                recorded_by: row.get("recorded_by"),
+                recorded_by_name: row.get("recorded_by_name"),
+                mime_type: row.get("mime_type"),
+                size_bytes: row.get("size_bytes"),
+                duration_seconds: row.get("duration_seconds"),
+                consent_count,
+                created_at: row.get("created_at"),
+            }
+        })
+        .collect())
+}
+
+async fn build_call_details(
+    state: &AppState,
+    call: &CallRow,
+    auth: &AuthUser,
+) -> Result<CallDetailsView, Response> {
+    let base = call_view(&state.db, call, auth.user_id, auth.role)
+        .await
+        .map_err(|error| failed(error, "load call view for details"))?;
+
+    let meta_row = sqlx::query(
+        r#"SELECT c.title_ciphertext, c.title_nonce, c.title_key_id,
+                  c.notes_ciphertext, c.notes_nonce, c.notes_key_id,
+                  c.notes_updated_at, u.name AS notes_updated_by_name,
+                  (SELECT floor(EXTRACT(EPOCH FROM (
+                              (SELECT max(pr.left_at) FROM video_call_presence pr
+                               WHERE pr.call_id = c.id)
+                            - (SELECT firsts.first_join FROM (
+                                   SELECT min(pr.joined_at) AS first_join
+                                   FROM video_call_presence pr
+                                   WHERE pr.call_id = c.id
+                                   GROUP BY pr.user_id
+                                   ORDER BY first_join
+                                   OFFSET 1 LIMIT 1) firsts))))::bigint) AS talk_seconds
+           FROM video_calls c
+           LEFT JOIN users u ON u.id = c.notes_updated_by
+           WHERE c.id = $1"#,
+    )
+    .bind(call.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| failed(error, "load video call encrypted metadata"))?
+    .ok_or_else(not_found)?;
+
+    let title = decrypt_call_title(
+        &state.message_keys,
+        call.id,
+        meta_row.get("title_ciphertext"),
+        meta_row.get("title_nonce"),
+        meta_row.get("title_key_id"),
+    );
+    let notes = decrypt_optional_field(
+        &state.message_keys,
+        &notes_aad(call.id),
+        meta_row.get("notes_ciphertext"),
+        meta_row.get("notes_nonce"),
+        meta_row.get("notes_key_id"),
+    );
+    let notes_updated_at: Option<DateTime<Utc>> = meta_row.get("notes_updated_at");
+    let notes_updated_by_name: Option<String> = meta_row.get("notes_updated_by_name");
+    let duration_seconds: Option<i64> = meta_row
+        .get::<Option<i64>, _>("talk_seconds")
+        .map(|seconds| seconds.max(0));
+
+    let presence_rows = sqlx::query(
+        r#"SELECT user_id, joined_at, left_at
+           FROM video_call_presence
+           WHERE call_id = $1
+           ORDER BY joined_at, id"#,
+    )
+    .bind(call.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load video call presence sessions"))?;
+    let mut sessions_by_user: std::collections::HashMap<Uuid, Vec<PresenceSessionView>> =
+        std::collections::HashMap::new();
+    for row in presence_rows {
+        sessions_by_user
+            .entry(row.get("user_id"))
+            .or_default()
+            .push(PresenceSessionView {
+                joined_at: row.get("joined_at"),
+                left_at: row.get("left_at"),
+            });
+    }
+
+    let participants = base
+        .participants
+        .into_iter()
+        .map(|p| DetailedParticipantView {
+            sessions: sessions_by_user.remove(&p.user_id).unwrap_or_default(),
+            user_id: p.user_id,
+            name: p.name,
+            role: p.role,
+            is_staff: p.is_staff,
+            state: p.state,
+            invited_by: p.invited_by,
+            invited_at: p.invited_at,
+            recording_consent: p.recording_consent,
+        })
+        .collect();
+
+    let recordings = load_recordings_for_call(state, call.id).await?;
+
+    Ok(CallDetailsView {
+        id: base.id,
+        kind: base.kind,
+        state: base.state,
+        end_reason: base.end_reason,
+        created_at: base.created_at,
+        staff_joined_at: base.staff_joined_at,
+        ended_at: base.ended_at,
+        duration_seconds,
+        patient_id: base.patient_id,
+        initiator_user_id: base.initiator_user_id,
+        title,
+        notes,
+        notes_updated_at,
+        notes_updated_by_name,
+        participants,
+        recordings,
+        can_edit: true,
+        can_delete: !call.is_open(),
+        can_end: base.can_end,
+    })
+}
+
+/// `GET /video-calls/{call_id}/details`: full call details, presence timeline,
+/// decrypted title/notes, and encrypted recording list.
+async fn get_call_details(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Extension(audit_ctx): Extension<AuditContext>,
+    Path(call_id): Path<Uuid>,
+) -> Result<Response, Response> {
+    let call = load_manageable_staff_call(&state, &auth, call_id).await?;
+    audit_ctx.set_action("video_call_details_viewed");
+    audit_ctx.set_entity("video_call", call.id);
+    let details = build_call_details(&state, &call, &auth).await?;
+    Ok(Json(details).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateCallMetadata {
+    #[serde(default)]
+    title: Option<Option<String>>,
+    #[serde(default)]
+    notes: Option<Option<String>>,
+}
+
+/// `PATCH /video-calls/{call_id}` (and `PATCH /video-calls/{call_id}/details`):
+/// updates encrypted call title and/or notes. Only field names are written to
+/// `audit_log` (never plaintext content).
+async fn update_call_metadata(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(call_id): Path<Uuid>,
+    body: Result<Json<UpdateCallMetadata>, JsonRejection>,
+) -> Result<Response, Response> {
+    let call = load_manageable_staff_call(&state, &auth, call_id).await?;
+    let Ok(Json(body)) = body else {
+        return Err(coded(
+            StatusCode::BAD_REQUEST,
+            "invalid_body",
+            "Invalid call update payload",
+        ));
+    };
+
+    let mut changed_fields: Vec<&'static str> = Vec::new();
+    let title_update: Option<Option<String>> = match body.title {
+        None => None,
+        Some(None) => {
+            changed_fields.push("title");
+            Some(None)
+        }
+        Some(Some(raw)) => {
+            let trimmed = raw.trim().to_string();
+            if trimmed.chars().count() > MAX_TITLE_CHARS {
+                return Err(coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "video_call_title_too_long",
+                    "Call title must be at most 200 characters",
+                ));
+            }
+            changed_fields.push("title");
+            Some((!trimmed.is_empty()).then_some(trimmed))
+        }
+    };
+    let notes_update: Option<Option<String>> = match body.notes {
+        None => None,
+        Some(None) => {
+            changed_fields.push("notes");
+            Some(None)
+        }
+        Some(Some(raw)) => {
+            let trimmed = raw.trim().to_string();
+            if trimmed.chars().count() > MAX_NOTES_CHARS {
+                return Err(coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "video_call_notes_too_long",
+                    "Call notes must be at most 10000 characters",
+                ));
+            }
+            changed_fields.push("notes");
+            Some((!trimmed.is_empty()).then_some(trimmed))
+        }
+    };
+
+    if changed_fields.is_empty() {
+        let details = build_call_details(&state, &call, &auth).await?;
+        return Ok(Json(details).into_response());
+    }
+
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| failed(error, "begin video call metadata update"))?;
+    let Some(locked) = lock_call(&mut tx, call.id)
+        .await
+        .map_err(|error| failed(error, "lock video call for metadata update"))?
+    else {
+        return Err(not_found());
+    };
+
+    if let Some(next_title) = title_update {
+        match next_title {
+            Some(plain) => {
+                let (ct, nonce, key_id) = state
+                    .message_keys
+                    .encrypt_str_aad(
+                        Domain::VideoCallNotes,
+                        title_aad(locked.id).as_bytes(),
+                        &plain,
+                    )
+                    .map_err(|error| failed(error, "encrypt video call title"))?;
+                sqlx::query(
+                    "UPDATE video_calls
+                     SET title_ciphertext = $2, title_nonce = $3, title_key_id = $4,
+                         notes_updated_at = now(), notes_updated_by = $5
+                     WHERE id = $1",
+                )
+                .bind(locked.id)
+                .bind(&ct)
+                .bind(&nonce)
+                .bind(&key_id)
+                .bind(auth.user_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|error| failed(error, "save encrypted video call title"))?;
+            }
+            None => {
+                sqlx::query(
+                    "UPDATE video_calls
+                     SET title_ciphertext = NULL, title_nonce = NULL, title_key_id = NULL,
+                         notes_updated_at = now(), notes_updated_by = $2
+                     WHERE id = $1",
+                )
+                .bind(locked.id)
+                .bind(auth.user_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|error| failed(error, "clear video call title"))?;
+            }
+        }
+    }
+
+    if let Some(next_notes) = notes_update {
+        match next_notes {
+            Some(plain) => {
+                let (ct, nonce, key_id) = state
+                    .message_keys
+                    .encrypt_str_aad(
+                        Domain::VideoCallNotes,
+                        notes_aad(locked.id).as_bytes(),
+                        &plain,
+                    )
+                    .map_err(|error| failed(error, "encrypt video call notes"))?;
+                sqlx::query(
+                    "UPDATE video_calls
+                     SET notes_ciphertext = $2, notes_nonce = $3, notes_key_id = $4,
+                         notes_updated_at = now(), notes_updated_by = $5
+                     WHERE id = $1",
+                )
+                .bind(locked.id)
+                .bind(&ct)
+                .bind(&nonce)
+                .bind(&key_id)
+                .bind(auth.user_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|error| failed(error, "save encrypted video call notes"))?;
+            }
+            None => {
+                sqlx::query(
+                    "UPDATE video_calls
+                     SET notes_ciphertext = NULL, notes_nonce = NULL, notes_key_id = NULL,
+                         notes_updated_at = now(), notes_updated_by = $2
+                     WHERE id = $1",
+                )
+                .bind(locked.id)
+                .bind(auth.user_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|error| failed(error, "clear video call notes"))?;
+            }
+        }
+    }
+
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_updated",
+            Some(auth.user_id),
+            "video_call",
+            Some(locked.id),
+            json!({
+                "call_id": locked.id,
+                "changed_fields": changed_fields,
+            }),
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit video call updated"))?;
+    tx.commit()
+        .await
+        .map_err(|error| failed(error, "commit video call metadata update"))?;
+
+    let details = build_call_details(&state, &locked, &auth).await?;
+    Ok(Json(details).into_response())
+}
+
+/// `DELETE /video-calls/{call_id}`: permanently deletes an ended call, its
+/// notifications, and all associated encrypted recording blobs on disk.
+/// `audit_log` keeps an immutable `video_call_deleted` record.
+async fn delete_call(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(call_id): Path<Uuid>,
+) -> Result<Response, Response> {
+    let call = load_manageable_staff_call(&state, &auth, call_id).await?;
+    if call.is_open() {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_still_open",
+            "End the video call before deleting it",
+        ));
+    }
+
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| failed(error, "begin delete video call"))?;
+    let Some(locked) = lock_call(&mut tx, call.id)
+        .await
+        .map_err(|error| failed(error, "lock video call for delete"))?
+    else {
+        return Err(not_found());
+    };
+    if locked.is_open() {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_still_open",
+            "End the video call before deleting it",
+        ));
+    }
+
+    let storage_keys: Vec<String> =
+        sqlx::query_scalar("SELECT storage_key FROM video_call_recordings WHERE call_id = $1")
+            .bind(locked.id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|error| failed(error, "load recording keys for call delete"))?;
+
+    sqlx::query(
+        "DELETE FROM user_notifications
+         WHERE entity_type = 'video_call' AND entity_id = $1",
+    )
+    .bind(locked.id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "delete notifications for deleted video call"))?;
+
+    sqlx::query("DELETE FROM video_calls WHERE id = $1")
+        .bind(locked.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| failed(error, "delete video call row"))?;
+
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_deleted",
+            Some(auth.user_id),
+            "video_call",
+            Some(locked.id),
+            json!({
+                "call_id": locked.id,
+                "recordings_deleted": storage_keys.len(),
+                "had_patient": locked.patient_id.is_some(),
+            }),
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit video call deleted"))?;
+
+    tx.commit()
+        .await
+        .map_err(|error| failed(error, "commit delete video call"))?;
+
+    for key in &storage_keys {
+        remove_recording_blob(key).await;
+    }
+
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Helper: loads an open call for a participant (staff OR patient) who is
+/// currently allowed to stay in it.
+async fn load_open_participant_call(
+    state: &AppState,
+    auth: &AuthUser,
+    call_id: Uuid,
+) -> Result<CallRow, Response> {
+    if counts_as_staff(auth.role) {
+        auth.require_capability(Capability::VideoCallsUse)?;
+    }
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {CALL_COLUMNS} FROM video_calls c
+         WHERE c.id = $1
+           AND EXISTS (
+               SELECT 1 FROM video_call_participants p
+               WHERE p.call_id = c.id AND p.user_id = $2
+           )"
+    )))
+    .bind(call_id)
+    .bind(auth.user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| failed(error, "load open video call"))?;
+    let Some(call) = row.as_ref().map(call_from_row) else {
+        return Err(not_found());
+    };
+    if !call.is_open() {
+        return Err(call_ended());
+    }
+    if !access::participant_may_stay(state, &call, auth.user_id, auth.role).await? {
+        return Err(not_found());
+    }
+    Ok(call)
+}
+
+async fn is_present_in_call<'e, E>(
+    executor: E,
+    call_id: Uuid,
+    user_id: Uuid,
+) -> Result<bool, Response>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM video_call_presence
+                        WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL)",
+    )
+    .bind(call_id)
+    .bind(user_id)
+    .fetch_one(executor)
+    .await
+    .map_err(|error| failed(error, "check video call presence"))
+}
+
+/// `POST /video-calls/{call_id}/recording/request`: a present staff member
+/// initiates a recording consent request (§ 201 StGB / DSGVO Art. 9).
+async fn request_recording(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(call_id): Path<Uuid>,
+) -> Result<Response, Response> {
+    if !counts_as_staff(auth.role) {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only GMED staff can request call recording",
+        ));
+    }
+    let call = load_open_participant_call(&state, &auth, call_id).await?;
+
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| failed(error, "begin recording request"))?;
+    let Some(locked) = lock_call(&mut tx, call.id)
+        .await
+        .map_err(|error| failed(error, "lock call for recording request"))?
+        .filter(CallRow::is_open)
+    else {
+        return Err(call_ended());
+    };
+    if !is_present_in_call(&mut *tx, locked.id, auth.user_id).await? {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "video_call_not_present",
+            "Only a participant currently in the call can request recording",
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE video_calls
+         SET recording_requested_by = $2, recording_requested_at = now()
+         WHERE id = $1",
+    )
+    .bind(locked.id)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "set recording request"))?;
+
+    // Reset others' consent so every participant explicitly consents to this
+    // recording request; requester consents implicitly by requesting.
+    sqlx::query(
+        r#"UPDATE video_call_participants
+           SET recording_consent = CASE WHEN user_id = $2 THEN 'granted' ELSE NULL END,
+               recording_consent_at = CASE WHEN user_id = $2 THEN now() ELSE NULL END
+           WHERE call_id = $1"#,
+    )
+    .bind(locked.id)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "reset participant recording consents"))?;
+
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_recording_requested",
+            Some(auth.user_id),
+            "video_call",
+            Some(locked.id),
+            json!({ "call_id": locked.id }),
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit recording request"))?;
+    let reloaded = lifecycle::load_call(&mut tx, locked.id)
+        .await
+        .map_err(|error| failed(error, "reload call after recording request"))?
+        .ok_or_else(not_found)?;
+    tx.commit()
+        .await
+        .map_err(|error| failed(error, "commit recording request"))?;
+
+    spawn_changed(&state, reloaded.id);
+    let view = call_view(&state.db, &reloaded, auth.user_id, auth.role)
+        .await
+        .map_err(|error| failed(error, "build view after recording request"))?;
+    Ok(Json(view).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+struct RecordingConsentBody {
+    consent: String,
+}
+
+/// `POST /video-calls/{call_id}/recording/consent`: any present participant
+/// (staff or patient) explicitly grants or declines/withdraws recording consent.
+async fn respond_recording_consent(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(call_id): Path<Uuid>,
+    body: Result<Json<RecordingConsentBody>, JsonRejection>,
+) -> Result<Response, Response> {
+    let call = load_open_participant_call(&state, &auth, call_id).await?;
+    let Ok(Json(body)) = body else {
+        return Err(coded(
+            StatusCode::BAD_REQUEST,
+            "invalid_consent",
+            "Consent must be 'granted' or 'declined'",
+        ));
+    };
+    let decision = match body.consent.as_str() {
+        "granted" => "granted",
+        "declined" => "declined",
+        _ => {
+            return Err(coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_consent",
+                "Consent must be 'granted' or 'declined'",
+            ));
+        }
+    };
+
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| failed(error, "begin recording consent"))?;
+    let Some(locked) = lock_call(&mut tx, call.id)
+        .await
+        .map_err(|error| failed(error, "lock call for recording consent"))?
+        .filter(CallRow::is_open)
+    else {
+        return Err(call_ended());
+    };
+    let requested_by: Option<Uuid> =
+        sqlx::query_scalar("SELECT recording_requested_by FROM video_calls WHERE id = $1")
+            .bind(locked.id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|error| failed(error, "check recording request state"))?;
+    if requested_by.is_none() {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_recording_not_requested",
+            "No active recording request for this call",
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE video_call_participants
+         SET recording_consent = $3, recording_consent_at = now()
+         WHERE call_id = $1 AND user_id = $2",
+    )
+    .bind(locked.id)
+    .bind(auth.user_id)
+    .bind(decision)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "save recording consent"))?;
+
+    // § 201 StGB: any participant declining or withdrawing consent immediately
+    // cancels the active recording request across the entire call.
+    if decision == "declined" {
+        sqlx::query(
+            "UPDATE video_calls
+             SET recording_requested_by = NULL, recording_requested_at = NULL
+             WHERE id = $1",
+        )
+        .bind(locked.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| failed(error, "clear recording request on decline"))?;
+    }
+
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_recording_consent",
+            Some(auth.user_id),
+            "video_call",
+            Some(locked.id),
+            json!({
+                "call_id": locked.id,
+                "consent": decision,
+            }),
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit recording consent"))?;
+    let reloaded = lifecycle::load_call(&mut tx, locked.id)
+        .await
+        .map_err(|error| failed(error, "reload call after recording consent"))?
+        .ok_or_else(not_found)?;
+    tx.commit()
+        .await
+        .map_err(|error| failed(error, "commit recording consent"))?;
+
+    spawn_changed(&state, reloaded.id);
+    let view = call_view(&state.db, &reloaded, auth.user_id, auth.role)
+        .await
+        .map_err(|error| failed(error, "build view after recording consent"))?;
+    Ok(Json(view).into_response())
+}
+
+/// `POST /video-calls/{call_id}/recording/cancel`: a present staff member stops
+/// or cancels the active recording consent request.
+async fn cancel_recording(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(call_id): Path<Uuid>,
+) -> Result<Response, Response> {
+    if !counts_as_staff(auth.role) {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only GMED staff can stop call recording",
+        ));
+    }
+    let call = load_open_participant_call(&state, &auth, call_id).await?;
+
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| failed(error, "begin cancel recording"))?;
+    let Some(locked) = lock_call(&mut tx, call.id)
+        .await
+        .map_err(|error| failed(error, "lock call for cancel recording"))?
+        .filter(CallRow::is_open)
+    else {
+        return Err(call_ended());
+    };
+    sqlx::query(
+        "UPDATE video_calls
+         SET recording_requested_by = NULL, recording_requested_at = NULL
+         WHERE id = $1",
+    )
+    .bind(locked.id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "clear recording request"))?;
+    sqlx::query(
+        "UPDATE video_call_participants
+         SET recording_consent = NULL, recording_consent_at = NULL
+         WHERE call_id = $1",
+    )
+    .bind(locked.id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "clear participant recording consents"))?;
+
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_recording_stopped",
+            Some(auth.user_id),
+            "video_call",
+            Some(locked.id),
+            json!({ "call_id": locked.id }),
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit cancel recording"))?;
+    let reloaded = lifecycle::load_call(&mut tx, locked.id)
+        .await
+        .map_err(|error| failed(error, "reload call after cancel recording"))?
+        .ok_or_else(not_found)?;
+    tx.commit()
+        .await
+        .map_err(|error| failed(error, "commit cancel recording"))?;
+
+    spawn_changed(&state, reloaded.id);
+    let view = call_view(&state.db, &reloaded, auth.user_id, auth.role)
+        .await
+        .map_err(|error| failed(error, "build view after cancel recording"))?;
+    Ok(Json(view).into_response())
+}
+
+/// Validates container magic bytes and returns a normalized safe MIME type.
+fn sniff_recording_mime(bytes: &[u8], declared_mime: Option<&str>) -> Option<&'static str> {
+    // WebM / Matroska EBML header: 0x1A 0x45 0xDF 0xA3
+    if bytes.len() >= 4 && bytes[0..4] == [0x1A, 0x45, 0xDF, 0xA3] {
+        let is_audio_only = declared_mime
+            .map(|m| m.trim().to_ascii_lowercase().starts_with("audio/"))
+            .unwrap_or(false);
+        return Some(if is_audio_only {
+            "audio/webm"
+        } else {
+            "video/webm"
+        });
+    }
+    // ISO BMFF / MP4: bytes 4..8 == "ftyp"
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let is_audio_only = declared_mime
+            .map(|m| m.trim().to_ascii_lowercase().starts_with("audio/"))
+            .unwrap_or(false);
+        return Some(if is_audio_only {
+            "audio/mp4"
+        } else {
+            "video/mp4"
+        });
+    }
+    // OGG: "OggS"
+    if bytes.len() >= 4 && &bytes[0..4] == b"OggS" {
+        return Some("audio/ogg");
+    }
+    None
+}
+
+/// `POST /video-calls/{call_id}/recordings`: uploads an E2EE-compatible
+/// browser recording for `call_id`, verifying § 201 StGB recording consent,
+/// sniffing container magic bytes, and encrypting with AES-256-GCM at rest.
+async fn upload_recording(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(call_id): Path<Uuid>,
+    mut multipart: Multipart,
+) -> Result<Response, Response> {
+    let call = load_manageable_staff_call(&state, &auth, call_id).await?;
+    if let Some(ended_at) = call.ended_at
+        && (Utc::now() - ended_at).num_seconds() > RECORDING_POST_END_GRACE_SECONDS
+    {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_recording_window_closed",
+            "Recording uploads are only accepted during or right after a call",
+        ));
+    }
+
+    // Verify that recording consent was requested and granted by every
+    // participant who entered (or is currently in) the call.
+    let req_row = sqlx::query("SELECT recording_requested_by FROM video_calls WHERE id = $1")
+        .bind(call.id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|error| failed(error, "check recording consent request"))?;
+    let requested_by: Option<Uuid> = req_row.get("recording_requested_by");
+
+    let consent_rows = sqlx::query(
+        r#"SELECT p.user_id, u.role, p.recording_consent, p.recording_consent_at,
+                  EXISTS (SELECT 1 FROM video_call_presence pr
+                          WHERE pr.call_id = p.call_id AND pr.user_id = p.user_id
+                            AND pr.left_at IS NULL) AS present_now,
+                  EXISTS (SELECT 1 FROM video_call_presence pr
+                          WHERE pr.call_id = p.call_id AND pr.user_id = p.user_id) AS entered_ever
+           FROM video_call_participants p
+           JOIN users u ON u.id = p.user_id
+           WHERE p.call_id = $1"#,
+    )
+    .bind(call.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load recording consent rows"))?;
+
+    let mut consented = Vec::new();
+    let mut missing_or_declined = false;
+    for row in &consent_rows {
+        let user_id: Uuid = row.get("user_id");
+        let role: String = row.get("role");
+        let consent: Option<String> = row.get("recording_consent");
+        let consent_at: Option<DateTime<Utc>> = row.get("recording_consent_at");
+        let present_now: bool = row.get("present_now");
+        let entered_ever: bool = row.get("entered_ever");
+        if consent.as_deref() == Some("granted") {
+            consented.push(json!({
+                "user_id": user_id,
+                "role": role,
+                "consented_at": consent_at.map(|ts| ts.to_rfc3339()),
+            }));
+        } else if (call.is_open() && present_now) || (!call.is_open() && entered_ever) {
+            missing_or_declined = true;
+        }
+    }
+    if requested_by.is_none() || consented.is_empty() || missing_or_declined {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "video_call_recording_consent_required",
+            "All participants must explicitly consent before recording can be saved",
+        ));
+    }
+
+    let mut file_bytes: Option<Vec<u8>> = None;
+    let mut declared_mime: Option<String> = None;
+    let mut duration_seconds: Option<i32> = None;
+
+    while let Some(field) = multipart.next_field().await.map_err(|_| {
+        coded(
+            StatusCode::BAD_REQUEST,
+            "invalid_multipart",
+            "Invalid recording upload payload",
+        )
+    })? {
+        match field.name() {
+            Some("file") => {
+                declared_mime = field.content_type().map(str::to_string);
+                let data = field.bytes().await.map_err(|_| {
+                    coded(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "recording_too_large",
+                        "Recording exceeds maximum allowed size",
+                    )
+                })?;
+                if data.is_empty() || data.len() > MAX_RECORDING_BYTES {
+                    return Err(coded(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "invalid_recording_size",
+                        "Recording file is empty or exceeds size limit",
+                    ));
+                }
+                file_bytes = Some(data.to_vec());
+            }
+            Some("duration_seconds") => {
+                if let Ok(text) = field.text().await
+                    && let Ok(parsed) = text.trim().parse::<i32>()
+                    && parsed >= 0
+                {
+                    duration_seconds = Some(parsed);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let Some(plaintext) = file_bytes else {
+        return Err(coded(
+            StatusCode::BAD_REQUEST,
+            "missing_recording_file",
+            "Missing recording file",
+        ));
+    };
+    let Some(mime_type) = sniff_recording_mime(&plaintext, declared_mime.as_deref()) else {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported_recording_format",
+            "Only WebM, MP4 or OGG media recordings are accepted",
+        ));
+    };
+
+    let size_bytes = i64::try_from(plaintext.len()).map_err(|_| {
+        coded(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "recording_too_large",
+            "Recording exceeds maximum size",
+        )
+    })?;
+    let sha256_hex = hex::encode(Sha256::digest(&plaintext));
+    let encryption_key_id = state.message_keys.active_id().to_string();
+    let sealed = state
+        .message_keys
+        .seal_blob_for_domain(Domain::VideoCallRecordings, &plaintext)
+        .map_err(|error| failed(error, "encrypt video call recording"))?;
+
+    let recording_id = Uuid::new_v4();
+    let storage_key = format!("{recording_id}.enc");
+    tokio::fs::create_dir_all(FsPath::new(RECORDINGS_UPLOAD_DIR))
+        .await
+        .map_err(|error| failed(error, "create recordings upload dir"))?;
+    let temp_path = FsPath::new(RECORDINGS_UPLOAD_DIR).join(format!("{recording_id}.tmp"));
+    let final_path = FsPath::new(RECORDINGS_UPLOAD_DIR).join(&storage_key);
+    tokio::fs::write(&temp_path, &sealed)
+        .await
+        .map_err(|error| failed(error, "write temporary encrypted recording"))?;
+    if let Err(error) = tokio::fs::rename(&temp_path, &final_path).await {
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        return Err(failed(error, "finalize encrypted recording file"));
+    }
+
+    let consent_snapshot = serde_json::Value::Array(consented);
+    let consent_count = consent_snapshot.as_array().map_or(0, Vec::len);
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            remove_recording_blob(&storage_key).await;
+            return Err(failed(error, "begin insert recording"));
+        }
+    };
+    let inserted = sqlx::query(
+        r#"INSERT INTO video_call_recordings
+               (id, call_id, recorded_by, storage_key, mime_type, size_bytes,
+                duration_seconds, sha256_hex, encryption_key_id, consent_snapshot)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           RETURNING created_at"#,
+    )
+    .bind(recording_id)
+    .bind(call.id)
+    .bind(auth.user_id)
+    .bind(&storage_key)
+    .bind(mime_type)
+    .bind(size_bytes)
+    .bind(duration_seconds)
+    .bind(&sha256_hex)
+    .bind(&encryption_key_id)
+    .bind(&consent_snapshot)
+    .fetch_one(&mut *tx)
+    .await;
+
+    let row = match inserted {
+        Ok(row) => row,
+        Err(error) => {
+            let _ = tx.rollback().await;
+            remove_recording_blob(&storage_key).await;
+            return Err(failed(error, "insert video call recording row"));
+        }
+    };
+    let created_at: DateTime<Utc> = row.get("created_at");
+
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_recording_created",
+            Some(auth.user_id),
+            "video_call_recording",
+            Some(recording_id),
+            json!({
+                "call_id": call.id,
+                "recording_id": recording_id,
+                "mime_type": mime_type,
+                "size_bytes": size_bytes,
+                "duration_seconds": duration_seconds,
+                "consent_count": consent_count,
+            }),
+        ),
+    )
+    .await
+    {
+        let _ = tx.rollback().await;
+        remove_recording_blob(&storage_key).await;
+        return Err(failed(error, "audit video call recording created"));
+    }
+
+    if let Err(error) = tx.commit().await {
+        remove_recording_blob(&storage_key).await;
+        return Err(failed(error, "commit video call recording"));
+    }
+
+    let recorder_name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = $1")
+        .bind(auth.user_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten();
+
+    Ok((
+        StatusCode::CREATED,
+        Json(RecordingView {
+            id: recording_id,
+            call_id: call.id,
+            recorded_by: Some(auth.user_id),
+            recorded_by_name: recorder_name,
+            mime_type: mime_type.to_string(),
+            size_bytes,
+            duration_seconds,
+            consent_count,
+            created_at,
+        }),
+    )
+        .into_response())
+}
+
+fn parse_byte_range(header_val: &str, total: usize) -> Option<(usize, usize)> {
+    let spec = header_val.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') || total == 0 {
+        return None;
+    }
+    let (start_str, end_str) = spec.split_once('-')?;
+    if start_str.is_empty() {
+        let suffix: usize = end_str.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(suffix);
+        Some((start, total - 1))
+    } else {
+        let start: usize = start_str.parse().ok()?;
+        if start >= total {
+            return None;
+        }
+        let end = if end_str.is_empty() {
+            total - 1
+        } else {
+            end_str.parse::<usize>().ok()?.min(total - 1)
+        };
+        (start <= end).then_some((start, end))
+    }
+}
+
+/// `GET /video-calls/{call_id}/recordings/{recording_id}/stream`: decrypts and
+/// streams a recording for inline playback inside GMED (no download
+/// disposition, `Cache-Control: no-store, private`, synchronously audited).
+async fn stream_recording(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((call_id, recording_id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let call = load_manageable_staff_call(&state, &auth, call_id).await?;
+    let row = sqlx::query(
+        "SELECT storage_key, mime_type
+         FROM video_call_recordings
+         WHERE id = $1 AND call_id = $2",
+    )
+    .bind(recording_id)
+    .bind(call.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| failed(error, "load recording metadata for stream"))?
+    .ok_or_else(recording_not_found)?;
+
+    let storage_key: String = row.get("storage_key");
+    let mime_type: String = row.get("mime_type");
+    let mut components = FsPath::new(storage_key.trim()).components();
+    let path = match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(_)), None) => {
+            FsPath::new(RECORDINGS_UPLOAD_DIR).join(storage_key.trim())
+        }
+        _ => return Err(recording_not_found()),
+    };
+
+    let sealed = tokio::fs::read(&path).await.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            recording_not_found()
+        } else {
+            failed(error, "read encrypted recording blob")
+        }
+    })?;
+    let plaintext = state
+        .message_keys
+        .open_blob_for_domain(Domain::VideoCallRecordings, &sealed, true)
+        .map_err(|error| failed(error, "decrypt recording blob"))?;
+
+    let mut audit_tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| failed(error, "begin playback audit tx"))?;
+    audit::write_in_transaction(
+        &mut audit_tx,
+        &audit::domain_event(
+            "video_call_recording_played",
+            Some(auth.user_id),
+            "video_call_recording",
+            Some(recording_id),
+            json!({
+                "call_id": call.id,
+                "recording_id": recording_id,
+                "has_range": headers.contains_key(header::RANGE),
+            }),
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit video call recording played"))?;
+    audit_tx
+        .commit()
+        .await
+        .map_err(|error| failed(error, "commit playback audit tx"))?;
+
+    let total = plaintext.len();
+    let content_type = mime_type
+        .parse::<header::HeaderValue>()
+        .unwrap_or_else(|_| header::HeaderValue::from_static("video/webm"));
+
+    if let Some(range_header) = headers
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+    {
+        let Some((start, end)) = parse_byte_range(range_header, total) else {
+            return Ok((
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(header::CONTENT_RANGE, format!("bytes */{total}"))],
+            )
+                .into_response());
+        };
+        let slice = plaintext[start..=end].to_vec();
+        let len = slice.len();
+        return Ok(Response::builder()
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::CONTENT_LENGTH, len.to_string())
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(
+                header::CONTENT_RANGE,
+                format!("bytes {start}-{end}/{total}"),
+            )
+            .header(header::CONTENT_DISPOSITION, "inline")
+            .header(header::CACHE_CONTROL, "no-store, private")
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .body(Body::from(slice))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()));
+    }
+
+    Ok(Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CONTENT_LENGTH, total.to_string())
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_DISPOSITION, "inline")
+        .header(header::CACHE_CONTROL, "no-store, private")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .body(Body::from(plaintext))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()))
+}
+
+/// `DELETE /video-calls/{call_id}/recordings/{recording_id}`: permanently
+/// deletes a recording row and its encrypted blob on disk.
+async fn delete_recording(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((call_id, recording_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, Response> {
+    let call = load_manageable_staff_call(&state, &auth, call_id).await?;
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| failed(error, "begin delete recording"))?;
+    let storage_key: Option<String> = sqlx::query_scalar(
+        "DELETE FROM video_call_recordings
+         WHERE id = $1 AND call_id = $2
+         RETURNING storage_key",
+    )
+    .bind(recording_id)
+    .bind(call.id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "delete recording row"))?;
+
+    let Some(storage_key) = storage_key else {
+        return Err(recording_not_found());
+    };
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_recording_deleted",
+            Some(auth.user_id),
+            "video_call_recording",
+            Some(recording_id),
+            json!({
+                "call_id": call.id,
+                "recording_id": recording_id,
+            }),
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit delete recording"))?;
+    tx.commit()
+        .await
+        .map_err(|error| failed(error, "commit delete recording"))?;
+
+    remove_recording_blob(&storage_key).await;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sniffs_only_supported_media_magic_bytes() {
+        assert_eq!(
+            sniff_recording_mime(&[0x1A, 0x45, 0xDF, 0xA3, 0x01], Some("video/webm")),
+            Some("video/webm")
+        );
+        assert_eq!(
+            sniff_recording_mime(
+                &[0x1A, 0x45, 0xDF, 0xA3, 0x01],
+                Some("audio/webm;codecs=opus")
+            ),
+            Some("audio/webm")
+        );
+        assert_eq!(
+            sniff_recording_mime(b"\x00\x00\x00\x18ftypisom\x00\x00", Some("video/mp4")),
+            Some("video/mp4")
+        );
+        assert_eq!(
+            sniff_recording_mime(b"OggS\x00\x02", None),
+            Some("audio/ogg")
+        );
+        assert_eq!(
+            sniff_recording_mime(b"<svg onload=alert(1)>", Some("video/webm")),
+            None
+        );
+        assert_eq!(
+            sniff_recording_mime(b"<!DOCTYPE html>", Some("video/webm")),
+            None
+        );
+        assert_eq!(sniff_recording_mime(b"MZ\x90\x00", Some("video/mp4")), None);
+    }
+
+    #[test]
+    fn parses_single_http_byte_ranges() {
+        assert_eq!(parse_byte_range("bytes=0-99", 1000), Some((0, 99)));
+        assert_eq!(parse_byte_range("bytes=500-", 1000), Some((500, 999)));
+        assert_eq!(parse_byte_range("bytes=-200", 1000), Some((800, 999)));
+        assert_eq!(parse_byte_range("bytes=0-5000", 1000), Some((0, 999)));
+        assert_eq!(parse_byte_range("bytes=1000-1001", 1000), None);
+        assert_eq!(parse_byte_range("bytes=0-10, 20-30", 1000), None);
+        assert_eq!(parse_byte_range("bytes=50-10", 1000), None);
+    }
+}

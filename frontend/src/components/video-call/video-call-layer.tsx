@@ -67,6 +67,8 @@ function noticeText(
   if (notice.kind === "declined") {
     return notice.name ? fill(texts.declined, { name: notice.name }) : texts.ended;
   }
+  if (notice.kind === "recording_saved") return texts.recording_saved;
+  if (notice.kind === "recording_failed") return texts.recording_failed;
   return notice.kind === "staff_left" ? texts.staff_left : texts.ended;
 }
 

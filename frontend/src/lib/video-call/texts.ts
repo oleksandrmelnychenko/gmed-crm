@@ -46,6 +46,23 @@ export interface VideoCallTexts {
   participant_declined: string;
   /** A participant rung for more than two minutes without an answer. */
   participant_no_answer: string;
+  /** End-to-end encryption badge label. */
+  e2ee_active: string;
+  /** Shown when a browser does not support mandatory E2EE WebRTC transforms. */
+  e2ee_unsupported: string;
+  /** Recording controls & § 201 StGB / DSGVO Art. 9 consent prompt. */
+  record: string;
+  stop_recording: string;
+  recording_active: string;
+  recording_waiting_consent: string;
+  recording_uploading: string;
+  recording_saved: string;
+  recording_failed: string;
+  recording_consent_title: string;
+  recording_consent_body: string;
+  recording_consent_allow: string;
+  recording_consent_decline: string;
+  recording_withdraw_consent: string;
 }
 
 const RU: VideoCallTexts = {
@@ -84,6 +101,20 @@ const RU: VideoCallTexts = {
   notif_missed: "Пропущенный видеозвонок от {caller}",
   participant_declined: "Отклонено",
   participant_no_answer: "Без ответа",
+  e2ee_active: "E2EE",
+  e2ee_unsupported: "Ваш браузер не поддерживает сквозное шифрование (E2EE) для видеозвонков",
+  record: "Запись",
+  stop_recording: "Остановить запись",
+  recording_active: "Идёт запись",
+  recording_waiting_consent: "Ожидаем согласие участников на запись…",
+  recording_uploading: "Сохранение зашифрованной записи…",
+  recording_saved: "Запись сохранена",
+  recording_failed: "Не удалось сохранить запись",
+  recording_consent_title: "Запрос на запись звонка",
+  recording_consent_body: "Сотрудник GMED запрашивает запись этого звонка (видео и звук). Запись начнётся только при согласии всех участников.",
+  recording_consent_allow: "Согласен на запись",
+  recording_consent_decline: "Отклонить",
+  recording_withdraw_consent: "Отозвать согласие",
 };
 
 const DE: VideoCallTexts = {
@@ -122,6 +153,20 @@ const DE: VideoCallTexts = {
   notif_missed: "Verpasster Videoanruf von {caller}",
   participant_declined: "Abgelehnt",
   participant_no_answer: "Nicht angenommen",
+  e2ee_active: "E2EE",
+  e2ee_unsupported: "Ihr Browser unterstützt keine Ende-zu-Ende-Verschlüsselung (E2EE) für Videoanrufe",
+  record: "Aufnahme",
+  stop_recording: "Aufnahme beenden",
+  recording_active: "Aufnahme läuft",
+  recording_waiting_consent: "Warte auf Einwilligung aller Teilnehmer …",
+  recording_uploading: "Verschlüsselte Aufnahme wird gespeichert …",
+  recording_saved: "Aufnahme gespeichert",
+  recording_failed: "Aufnahme konnte nicht gespeichert werden",
+  recording_consent_title: "Anfrage zur Anrufaufnahme",
+  recording_consent_body: "GMED bittet um Einwilligung zur Aufnahme dieses Anrufs (Video und Ton). Die Aufnahme startet erst nach Zustimmung aller Teilnehmer.",
+  recording_consent_allow: "Einwilligen",
+  recording_consent_decline: "Ablehnen",
+  recording_withdraw_consent: "Einwilligung widerrufen",
 };
 
 const EN: VideoCallTexts = {
@@ -160,6 +205,20 @@ const EN: VideoCallTexts = {
   notif_missed: "Missed video call from {caller}",
   participant_declined: "Declined",
   participant_no_answer: "No answer",
+  e2ee_active: "E2EE",
+  e2ee_unsupported: "Your browser does not support end-to-end encryption (E2EE) for video calls",
+  record: "Record",
+  stop_recording: "Stop recording",
+  recording_active: "Recording",
+  recording_waiting_consent: "Waiting for all participants to consent…",
+  recording_uploading: "Saving encrypted recording…",
+  recording_saved: "Recording saved",
+  recording_failed: "Could not save recording",
+  recording_consent_title: "Call recording request",
+  recording_consent_body: "GMED is requesting to record this call (video and audio). Recording starts only after all participants agree.",
+  recording_consent_allow: "Consent to recording",
+  recording_consent_decline: "Decline",
+  recording_withdraw_consent: "Withdraw consent",
 };
 
 const ES: VideoCallTexts = {
@@ -198,6 +257,20 @@ const ES: VideoCallTexts = {
   notif_missed: "Videollamada perdida de {caller}",
   participant_declined: "Rechazado",
   participant_no_answer: "Sin respuesta",
+  e2ee_active: "E2EE",
+  e2ee_unsupported: "Su navegador no admite el cifrado de extremo a extremo (E2EE) para videollamadas",
+  record: "Grabar",
+  stop_recording: "Detener grabación",
+  recording_active: "Grabando",
+  recording_waiting_consent: "Esperando el consentimiento de todos los participantes…",
+  recording_uploading: "Guardando grabación cifrada…",
+  recording_saved: "Grabación guardada",
+  recording_failed: "No se pudo guardar la grabación",
+  recording_consent_title: "Solicitud de grabación",
+  recording_consent_body: "GMED solicita grabar esta llamada (vídeo y audio). La grabación solo comienza si todos los participantes aceptan.",
+  recording_consent_allow: "Aceptar grabación",
+  recording_consent_decline: "Rechazar",
+  recording_withdraw_consent: "Retirar consentimiento",
 };
 
 const TEXTS: Record<VideoCallLang, VideoCallTexts> = { ru: RU, de: DE, en: EN, es: ES };
@@ -236,6 +309,38 @@ export interface VideoCallStaffTexts {
   cannot_add: string;
   /** «Позвонить ещё раз» next to a person who declined or did not answer. */
   ring_again: string;
+  /** Video calls CRUD page (filters, details, notes, recordings, delete). */
+  my_calls: string;
+  all_calls: string;
+  filter_all: string;
+  filter_with_recording: string;
+  search_calls_placeholder: string;
+  open_details: string;
+  call_again: string;
+  delete_call: string;
+  delete_call_confirm: string;
+  call_deleted: string;
+  call_details: string;
+  call_title: string;
+  call_title_placeholder: string;
+  call_notes: string;
+  call_notes_placeholder: string;
+  save: string;
+  saved: string;
+  cancel: string;
+  recordings: string;
+  no_recordings: string;
+  play_recording: string;
+  playback_loading: string;
+  playback_failed: string;
+  delete_recording: string;
+  delete_recording_confirm: string;
+  recording_deleted: string;
+  consent_confirmed: string;
+  participants_timeline: string;
+  has_recording: string;
+  has_notes: string;
+  no_download_notice: string;
 }
 
 const STAFF_RU: VideoCallStaffTexts = {
@@ -264,6 +369,37 @@ const STAFF_RU: VideoCallStaffTexts = {
   not_present: "Сначала войдите в звонок",
   cannot_add: "Нельзя добавить, пока в звонке: {names}",
   ring_again: "Позвонить ещё раз",
+  my_calls: "Мои звонки",
+  all_calls: "Все звонки",
+  filter_all: "Все статусы",
+  filter_with_recording: "С записью",
+  search_calls_placeholder: "Поиск по участнику или теме…",
+  open_details: "Открыть",
+  call_again: "Перезвонить",
+  delete_call: "Удалить звонок",
+  delete_call_confirm: "Удалить этот звонок и все его зашифрованные записи навсегда?",
+  call_deleted: "Звонок удалён",
+  call_details: "Карточка звонка",
+  call_title: "Тема звонка",
+  call_title_placeholder: "Например: Консультация по документам",
+  call_notes: "Заметки по звонку",
+  call_notes_placeholder: "Краткие итоги, договорённости…",
+  save: "Сохранить",
+  saved: "Сохранено",
+  cancel: "Отмена",
+  recordings: "Записи звонка",
+  no_recordings: "Записей нет",
+  play_recording: "Воспроизвести",
+  playback_loading: "Расшифровка и загрузка записи…",
+  playback_failed: "Не удалось воспроизвести запись",
+  delete_recording: "Удалить запись",
+  delete_recording_confirm: "Удалить эту зашифрованную запись навсегда?",
+  recording_deleted: "Запись удалена",
+  consent_confirmed: "Согласие подтверждено ({count})",
+  participants_timeline: "Участники и подключения",
+  has_recording: "Запись",
+  has_notes: "Заметка",
+  no_download_notice: "Запись зашифрована (AES-256-GCM) и доступна только для просмотра внутри GMED",
 };
 
 const STAFF_DE: VideoCallStaffTexts = {
@@ -292,6 +428,37 @@ const STAFF_DE: VideoCallStaffTexts = {
   not_present: "Treten Sie zuerst dem Anruf bei",
   cannot_add: "Nicht möglich, solange im Anruf: {names}",
   ring_again: "Erneut anrufen",
+  my_calls: "Meine Anrufe",
+  all_calls: "Alle Anrufe",
+  filter_all: "Alle Status",
+  filter_with_recording: "Mit Aufnahme",
+  search_calls_placeholder: "Nach Teilnehmer oder Thema suchen …",
+  open_details: "Öffnen",
+  call_again: "Erneut anrufen",
+  delete_call: "Anruf löschen",
+  delete_call_confirm: "Diesen Anruf und alle verschlüsselten Aufnahmen dauerhaft löschen?",
+  call_deleted: "Anruf gelöscht",
+  call_details: "Anrufdetails",
+  call_title: "Thema des Anrufs",
+  call_title_placeholder: "z. B. Besprechung der Unterlagen",
+  call_notes: "Notizen zum Anruf",
+  call_notes_placeholder: "Zusammenfassung, Vereinbarungen …",
+  save: "Speichern",
+  saved: "Gespeichert",
+  cancel: "Abbrechen",
+  recordings: "Aufnahmen",
+  no_recordings: "Keine Aufnahmen vorhanden",
+  play_recording: "Abspielen",
+  playback_loading: "Aufnahme wird entschlüsselt und geladen …",
+  playback_failed: "Aufnahme konnte nicht abgespielt werden",
+  delete_recording: "Aufnahme löschen",
+  delete_recording_confirm: "Diese verschlüsselte Aufnahme dauerhaft löschen?",
+  recording_deleted: "Aufnahme gelöscht",
+  consent_confirmed: "Einwilligung bestätigt ({count})",
+  participants_timeline: "Teilnehmer und Verbindungen",
+  has_recording: "Aufnahme",
+  has_notes: "Notiz",
+  no_download_notice: "Aufnahme ist verschlüsselt (AES-256-GCM) und nur zur Wiedergabe innerhalb von GMED verfügbar",
 };
 
 export function videoCallStaffTexts(lang: "ru" | "de"): VideoCallStaffTexts {

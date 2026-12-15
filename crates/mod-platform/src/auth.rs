@@ -872,6 +872,15 @@ async fn logout(
         tracing::error!(error = %e, jti = %auth.access_token_jti, "Failed to blacklist current access token on logout");
     }
     tokens::revoke_family(&state.db, auth.family_id, "user_logout").await;
+    if let Some(video) = state.video.clone() {
+        let db = state.db.clone();
+        let family_id = auth.family_id;
+        tokio::spawn(async move {
+            video
+                .disconnect_family_from_open_calls(&db, family_id)
+                .await;
+        });
+    }
     tracing::info!(user_id = %auth.user_id, family_id = %auth.family_id, "User logged out");
     let mut response = StatusCode::NO_CONTENT.into_response();
     attach_clear_refresh_cookie(&mut response, &headers, &state);
@@ -899,6 +908,14 @@ async fn logout_by_refresh_cookie(
         match family {
             Ok(Some(family_id)) => {
                 tokens::revoke_family(&state.db, family_id, "user_logout").await;
+                if let Some(video) = state.video.clone() {
+                    let db = state.db.clone();
+                    tokio::spawn(async move {
+                        video
+                            .disconnect_family_from_open_calls(&db, family_id)
+                            .await;
+                    });
+                }
                 tracing::info!(family_id = %family_id, "Session ended by refresh cookie");
             }
             Ok(None) => {}
@@ -930,6 +947,13 @@ async fn logout_all(
         tracing::error!(error = %e, jti = %auth.access_token_jti, "Failed to blacklist current access token on logout-all");
     }
     tokens::revoke_all_families(&state.db, auth.user_id, "user_logout_all").await;
+    if let Some(video) = state.video.clone() {
+        let db = state.db.clone();
+        let user_id = auth.user_id;
+        tokio::spawn(async move {
+            video.disconnect_user_from_open_calls(&db, user_id).await;
+        });
+    }
     tracing::info!(user_id = %auth.user_id, "User logged out from all devices");
     let mut response = StatusCode::NO_CONTENT.into_response();
     attach_clear_refresh_cookie(&mut response, &headers, &state);
@@ -1011,6 +1035,14 @@ async fn revoke_session(
         tracing::error!(error = %e, jti = %auth.access_token_jti, "Failed to blacklist current access token on session revoke");
     }
     tokens::revoke_family(&state.db, family_id, "user_revoked_session").await;
+    if let Some(video) = state.video.clone() {
+        let db = state.db.clone();
+        tokio::spawn(async move {
+            video
+                .disconnect_family_from_open_calls(&db, family_id)
+                .await;
+        });
+    }
     tracing::info!(user_id = %auth.user_id, family_id = %family_id, "Session revoked");
     let mut response = StatusCode::NO_CONTENT.into_response();
     if family_id == auth.family_id {

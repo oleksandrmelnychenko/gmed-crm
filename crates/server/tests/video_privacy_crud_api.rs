@@ -1,0 +1,775 @@
+//! Integration tests for video call maximum-privacy hardening (E2EE keys,
+//! explicit LiveKit room creation, per-session-family revocation, webhook IP &
+//! replay defense, open-call cap) and consented AES-256-GCM recordings + full
+//! `/video-calls` CRUD & GDPR Art. 17 cleanup.
+
+use std::path::PathBuf;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use chrono::Utc;
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use gmed_server::auth::jwt;
+use gmed_server::video::reconcile;
+
+use crate::video_calls_api::{
+    VideoTest, audit_count, call_api, call_id_of, connected_call, join, patient_case,
+    removed_identities, room_name, seed_user, sign_in, unique_tag, video_test,
+};
+
+const TEST_SECRET: &str = "test-secret-at-least-32-characters-long!!";
+const LIVEKIT_KEY: &str = "test-key";
+const LIVEKIT_SECRET: &str = "fake-livekit-secret-for-integration-tests-0000";
+
+async fn sign_in_with_family(pool: &sqlx::PgPool, user_id: Uuid, role: &str) -> (Uuid, String) {
+    let family: Uuid =
+        sqlx::query_scalar("INSERT INTO token_families (user_id) VALUES ($1) RETURNING id")
+            .bind(user_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    sqlx::query(
+        "INSERT INTO refresh_tokens (family_id, token_hash, expires_at)
+         VALUES ($1, $2, now() + interval '1 hour')",
+    )
+    .bind(family)
+    .bind(format!("video-privacy-test-{}", Uuid::new_v4().simple()))
+    .execute(pool)
+    .await
+    .unwrap();
+    let token = jwt::issue_access_token(TEST_SECRET, user_id, role, family).unwrap();
+    (family, format!("Bearer {token}"))
+}
+
+fn sign_webhook_header(body: &[u8]) -> String {
+    let sha = STANDARD.encode(Sha256::digest(body));
+    let now = Utc::now().timestamp();
+    let claims = json!({
+        "iss": LIVEKIT_KEY,
+        "nbf": now - 5,
+        "exp": now + 60,
+        "sha256": sha,
+    });
+    let key = EncodingKey::from_secret(LIVEKIT_SECRET.as_bytes()).unwrap();
+    let jwt = jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &key).unwrap();
+    format!("Bearer {jwt}")
+}
+
+fn synthetic_webm_bytes() -> Vec<u8> {
+    // EBML header magic (0x1A 0x45 0xDF 0xA3) + synthetic payload
+    let mut data = vec![0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81, 0x01];
+    data.extend_from_slice(b"gmed-synthetic-encrypted-recording-payload-0123456789abcdef");
+    data
+}
+
+fn build_recording_multipart(
+    boundary: &str,
+    filename: &str,
+    content_type: &str,
+    payload: &[u8],
+    duration_seconds: u32,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"duration_seconds\"\r\n\r\n{duration_seconds}\r\n"
+        )
+        .as_bytes(),
+    );
+    out.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    out.extend_from_slice(payload);
+    out.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    out
+}
+
+async fn upload_recording(
+    test: &VideoTest,
+    call_id: Uuid,
+    bearer: &str,
+    filename: &str,
+    content_type: &str,
+    payload: &[u8],
+    duration_seconds: u32,
+) -> (StatusCode, Value) {
+    let boundary = "----GmedRecTestBoundary987654";
+    let body =
+        build_recording_multipart(boundary, filename, content_type, payload, duration_seconds);
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/video-calls/{call_id}/recordings"))
+        .header(header::AUTHORIZATION, bearer)
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap();
+    let response = test.app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, json)
+}
+
+#[tokio::test]
+async fn join_creates_room_issues_e2ee_key_and_revokes_only_bound_session_family() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "e2ee-family").await;
+    let (family_a, bearer_a) =
+        sign_in_with_family(&test.pool, case.manager, "patient_manager").await;
+    let (_family_b, _bearer_b) =
+        sign_in_with_family(&test.pool, case.manager, "patient_manager").await;
+
+    let (status, created) = call_api(
+        &test.app,
+        "POST",
+        "",
+        &bearer_a,
+        Some(json!({ "user_ids": [case.portal], "patient_id": case.patient })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+
+    // Manager joins using session family A
+    let (status, joined_mgr) = join(&test.app, &bearer_a, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined_mgr}");
+    let key_mgr = joined_mgr["e2ee_key"]
+        .as_str()
+        .expect("e2ee_key must be returned on join");
+    let raw_key = STANDARD.decode(key_mgr).expect("base64 e2ee key");
+    assert_eq!(raw_key.len(), 32, "E2EE key must be 256-bit");
+
+    // LiveKit received explicit CreateRoom with max_participants = 6
+    let room = room_name(&test.pool, call_id).await;
+    let create_calls = test.livekit.calls("CreateRoom");
+    assert!(
+        create_calls
+            .iter()
+            .any(|c| c["name"] == room && c["max_participants"] == 6),
+        "expected CreateRoom({room}, max=6), got {create_calls:?}"
+    );
+
+    // Patient joins and receives the exact same E2EE key
+    let (status, joined_pt) = join(&test.app, &case.portal_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined_pt}");
+    assert_eq!(joined_pt["e2ee_key"].as_str(), Some(key_mgr));
+
+    // Verify encrypted E2EE key in DB and bound session_family_id on manager participant
+    let (ct, bound_family): (Option<Vec<u8>>, Option<Uuid>) = sqlx::query_as(
+        "SELECT c.e2ee_key_ciphertext, p.session_family_id
+         FROM video_calls c
+         JOIN video_call_participants p ON p.call_id = c.id AND p.user_id = $2
+         WHERE c.id = $1",
+    )
+    .bind(call_id)
+    .bind(case.manager)
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    let ct = ct.expect("encrypted e2ee key stored");
+    assert_ne!(ct, raw_key, "e2ee key must be encrypted at rest");
+    assert_eq!(bound_family, Some(family_a));
+
+    // Simulate both users live in LiveKit, then revoke ONLY session family A while family B stays active
+    test.livekit
+        .set_room(&room, &[(case.manager, "PA_mgr"), (case.portal, "PA_pt")]);
+    sqlx::query(
+        "INSERT INTO video_call_presence (call_id, user_id, session_id, joined_at)
+         VALUES ($1, $2, 'PA_mgr', now()), ($1, $3, 'PA_pt', now())",
+    )
+    .bind(call_id)
+    .bind(case.manager)
+    .bind(case.portal)
+    .execute(&test.pool)
+    .await
+    .unwrap();
+
+    sqlx::query("UPDATE token_families SET is_revoked = true WHERE id = $1")
+        .bind(family_a)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+
+    let outcome = reconcile::reconcile_open_calls(&test.state, Utc::now()).await;
+    assert_eq!(outcome.participants_removed, 1, "{outcome:?}");
+    assert!(
+        removed_identities(&test.livekit).contains(&case.manager),
+        "revoking bound family A must kick manager even while family B is active"
+    );
+}
+
+#[tokio::test]
+async fn webhook_rejects_external_forwarded_ip_and_deduplicates_replayed_events() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "webhook-defense").await;
+    let (status, created) = call_api(
+        &test.app,
+        "POST",
+        "",
+        &case.manager_bearer,
+        Some(json!({ "user_ids": [case.portal], "patient_id": case.patient })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    let room = room_name(&test.pool, call_id).await;
+
+    let payload = serde_json::to_vec(&json!({
+        "id": "EV_replay_defense_001",
+        "event": "participant_joined",
+        "createdAt": Utc::now().timestamp(),
+        "room": { "name": room },
+        "participant": { "sid": "PA_replay_1", "identity": case.manager.to_string() }
+    }))
+    .unwrap();
+    let auth = sign_webhook_header(&payload);
+
+    // External client IP via X-Forwarded-For must be refused with 404
+    let ext_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/public/livekit/webhook")
+        .header(header::AUTHORIZATION, &auth)
+        .header("x-forwarded-for", "203.0.113.42")
+        .body(Body::from(payload.clone()))
+        .unwrap();
+    let ext_resp = test.app.clone().oneshot(ext_req).await.unwrap();
+    assert_eq!(ext_resp.status(), StatusCode::NOT_FOUND);
+
+    // Internal request succeeds and creates presence
+    let ok_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/public/livekit/webhook")
+        .header(header::AUTHORIZATION, &auth)
+        .body(Body::from(payload.clone()))
+        .unwrap();
+    let ok_resp = test.app.clone().oneshot(ok_req).await.unwrap();
+    assert_eq!(ok_resp.status(), StatusCode::OK);
+
+    // Delete the presence row manually and replay the exact same event ID:
+    // the replay cache must drop it cleanly without re-inserting presence.
+    sqlx::query("DELETE FROM video_call_presence WHERE call_id = $1")
+        .bind(call_id)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+
+    let replay_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/public/livekit/webhook")
+        .header(header::AUTHORIZATION, &auth)
+        .body(Body::from(payload))
+        .unwrap();
+    let replay_resp = test.app.clone().oneshot(replay_req).await.unwrap();
+    assert_eq!(replay_resp.status(), StatusCode::OK);
+
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM video_call_presence WHERE call_id = $1")
+            .bind(call_id)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 0, "replayed webhook event.id must be ignored");
+}
+
+#[tokio::test]
+async fn open_call_cap_rejects_eleventh_concurrent_call() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let tag = unique_tag("call-cap");
+    let caller = seed_user(&test.pool, &format!("{tag}-caller"), "patient_manager").await;
+    let caller_bearer = sign_in(&test.pool, caller, "patient_manager").await;
+
+    for i in 0..10 {
+        let peer = seed_user(&test.pool, &format!("{tag}-p{i}"), "interpreter").await;
+        let (status, body) = call_api(
+            &test.app,
+            "POST",
+            "",
+            &caller_bearer,
+            Some(json!({ "user_ids": [peer] })),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "call {i}: {body}");
+    }
+
+    let extra_peer = seed_user(&test.pool, &format!("{tag}-extra"), "interpreter").await;
+    let (status, body) = call_api(
+        &test.app,
+        "POST",
+        "",
+        &caller_bearer,
+        Some(json!({ "user_ids": [extra_peer] })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(body["code"], "video_call_too_many_open_calls", "{body}");
+}
+
+#[tokio::test]
+async fn consented_encrypted_recording_upload_playback_range_and_delete() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "rec-flow").await;
+    let (call_id, _room) = connected_call(&test, &case).await;
+    let webm = synthetic_webm_bytes();
+
+    // 1. Upload without unanimous consent must be refused (403)
+    let (status, body) = upload_recording(
+        &test,
+        call_id,
+        &case.manager_bearer,
+        "call.webm",
+        "video/webm",
+        &webm,
+        12,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        body["code"], "video_call_recording_consent_required",
+        "{body}"
+    );
+
+    // 2. Staff requests recording; patient declines -> request cleared
+    let (status, req_view) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/recording/request"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{req_view}");
+    assert_eq!(req_view["recording"]["requested_by"], json!(case.manager));
+    assert_eq!(req_view["recording"]["all_present_consented"], json!(false));
+
+    let (status, dec_view) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/recording/consent"),
+        &case.portal_bearer,
+        Some(json!({ "consent": "declined" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{dec_view}");
+    assert!(dec_view["recording"]["requested_by"].is_null());
+
+    // 3. Request again -> patient grants consent -> all_present_consented = true
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/recording/request"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, ok_view) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/recording/consent"),
+        &case.portal_bearer,
+        Some(json!({ "consent": "granted" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ok_view}");
+    assert_eq!(ok_view["recording"]["all_present_consented"], json!(true));
+
+    // 4. Invalid magic bytes rejected (422)
+    let (status, bad_body) = upload_recording(
+        &test,
+        call_id,
+        &case.manager_bearer,
+        "fake.webm",
+        "video/webm",
+        b"not a real video container payload!!",
+        5,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad_body}");
+
+    // 5. Valid WebM upload succeeds and is stored encrypted with GMEDENC2 on disk
+    let (status, created_rec) = upload_recording(
+        &test,
+        call_id,
+        &case.manager_bearer,
+        "call.webm",
+        "video/webm",
+        &webm,
+        42,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created_rec}");
+    let rec_id = Uuid::parse_str(created_rec["id"].as_str().unwrap()).unwrap();
+    assert_eq!(created_rec["duration_seconds"], 42);
+    assert_eq!(created_rec["consent_count"], 2);
+
+    let storage_key: String =
+        sqlx::query_scalar("SELECT storage_key FROM video_call_recordings WHERE id = $1")
+            .bind(rec_id)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    let blob_path = PathBuf::from("uploads/video-recordings").join(&storage_key);
+    let on_disk = std::fs::read(&blob_path).expect("encrypted blob on disk");
+    assert!(
+        on_disk.starts_with(b"GMEDENC2"),
+        "recording must be AES-256-GCM sealed with GMEDENC2 header"
+    );
+    assert!(
+        !on_disk.windows(4).any(|w| w == [0x1A, 0x45, 0xDF, 0xA3]),
+        "plaintext media bytes must never appear on disk"
+    );
+
+    // 6. Patient cannot stream staff recording (403)
+    let pt_stream = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/v1/video-calls/{call_id}/recordings/{rec_id}/stream"
+        ))
+        .header(header::AUTHORIZATION, &case.portal_bearer)
+        .body(Body::empty())
+        .unwrap();
+    let pt_resp = test.app.clone().oneshot(pt_stream).await.unwrap();
+    assert_eq!(pt_resp.status(), StatusCode::FORBIDDEN);
+
+    // 7. Staff streams full recording (200) with inline & no-store headers
+    let full_req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/v1/video-calls/{call_id}/recordings/{rec_id}/stream"
+        ))
+        .header(header::AUTHORIZATION, &case.manager_bearer)
+        .body(Body::empty())
+        .unwrap();
+    let full_resp = test.app.clone().oneshot(full_req).await.unwrap();
+    assert_eq!(full_resp.status(), StatusCode::OK);
+    assert_eq!(
+        full_resp
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap(),
+        "inline"
+    );
+    assert_eq!(
+        full_resp.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store, private"
+    );
+    let streamed = axum::body::to_bytes(full_resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(streamed.as_ref(), webm.as_slice());
+
+    // 8. HTTP Range request returns 206 Partial Content with exact slice
+    let range_req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/v1/video-calls/{call_id}/recordings/{rec_id}/stream"
+        ))
+        .header(header::AUTHORIZATION, &case.manager_bearer)
+        .header(header::RANGE, "bytes=0-15")
+        .body(Body::empty())
+        .unwrap();
+    let range_resp = test.app.clone().oneshot(range_req).await.unwrap();
+    assert_eq!(range_resp.status(), StatusCode::PARTIAL_CONTENT);
+    let partial = axum::body::to_bytes(range_resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(partial.as_ref(), &webm[0..=15]);
+
+    let played_audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log
+         WHERE entity_type = 'video_call_recording' AND entity_id = $1 AND action = 'video_call_recording_played'",
+    )
+    .bind(rec_id)
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        played_audits, 2,
+        "both full playback and range playback must be durably audited"
+    );
+
+    // 9. Delete recording removes DB row, audits deletion, and wipes .enc file
+    let (status, _) = call_api(
+        &test.app,
+        "DELETE",
+        &format!("/{call_id}/recordings/{rec_id}"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(
+        !blob_path.exists(),
+        "encrypted blob must be deleted from disk"
+    );
+    let deleted_audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log
+         WHERE entity_type = 'video_call_recording' AND entity_id = $1 AND action = 'video_call_recording_deleted'",
+    )
+    .bind(rec_id)
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(deleted_audits, 1);
+}
+
+#[tokio::test]
+async fn video_call_crud_encrypted_notes_ceo_scope_delete_and_gdpr_erasure() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "crud-flow").await;
+    let (call_id, _room) = connected_call(&test, &case).await;
+    let ceo_id = seed_user(&test.pool, &unique_tag("crud-ceo"), "ceo").await;
+    let ceo_bearer = sign_in(&test.pool, ceo_id, "ceo").await;
+
+    // 1. PATCH title + notes encrypts them and audits only changed_fields (never plaintext!)
+    let secret_title = "Критическая диагностика сердца";
+    let secret_notes = "Пациент подтвердил приём препарата X, назначен контроль.";
+    let (status, updated) = call_api(
+        &test.app,
+        "PATCH",
+        &format!("/{call_id}"),
+        &case.manager_bearer,
+        Some(json!({ "title": secret_title, "notes": secret_notes })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["title"], secret_title);
+    assert_eq!(updated["notes"], secret_notes);
+
+    // Audit entry must not contain plaintext title or notes
+    let audit_rows: Vec<String> = sqlx::query_scalar(
+        "SELECT COALESCE(new_value::text, '') || COALESCE(context::text, '')
+         FROM audit_log WHERE entity_id = $1 AND action = 'video_call_updated'",
+    )
+    .bind(call_id)
+    .fetch_all(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(audit_rows.len(), 1);
+    assert!(!audit_rows[0].contains(secret_title));
+    assert!(!audit_rows[0].contains(secret_notes));
+
+    // 2. GET /recent?scope=all: forbidden for non-CEO, allowed for CEO
+    let (status, _) = call_api(
+        &test.app,
+        "GET",
+        "/recent?scope=all",
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, ceo_recent) = call_api(
+        &test.app,
+        "GET",
+        "/recent?scope=all&search=%D0%B4%D0%B8%D0%B0%D0%B3%D0%BD%D0%BE%D1%81%D1%82%D0%B8%D0%BA%D0%B0",
+        &ceo_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ceo_recent}");
+    let listed = ceo_recent["calls"].as_array().unwrap();
+    assert!(
+        listed
+            .iter()
+            .any(|c| c["id"] == json!(call_id) && c["has_notes"] == true),
+        "CEO scope=all search should find the call by encrypted title: {listed:?}"
+    );
+
+    // 3. DELETE on open call is refused (409)
+    let (status, body) = call_api(
+        &test.app,
+        "DELETE",
+        &format!("/{call_id}"),
+        &ceo_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // End the call, then CEO deletes it (204)
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/end"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _) = call_api(
+        &test.app,
+        "DELETE",
+        &format!("/{call_id}"),
+        &ceo_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_deleted").await,
+        1
+    );
+
+    let (status, _) = call_api(
+        &test.app,
+        "GET",
+        &format!("/{call_id}/details"),
+        &ceo_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 4. GDPR Art. 17 erasure deletes open patient call, wipes .enc blob, and calls DeleteRoom
+    let (gdpr_call_id, gdpr_room) = connected_call(&test, &case).await;
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{gdpr_call_id}/recording/request"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{gdpr_call_id}/recording/consent"),
+        &case.portal_bearer,
+        Some(json!({ "consent": "granted" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, rec) = upload_recording(
+        &test,
+        gdpr_call_id,
+        &case.manager_bearer,
+        "gdpr.webm",
+        "video/webm",
+        &synthetic_webm_bytes(),
+        9,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{rec}");
+    let gdpr_rec_id = Uuid::parse_str(rec["id"].as_str().unwrap()).unwrap();
+    let gdpr_storage_key: String =
+        sqlx::query_scalar("SELECT storage_key FROM video_call_recordings WHERE id = $1")
+            .bind(gdpr_rec_id)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    let gdpr_blob = PathBuf::from("uploads/video-recordings").join(&gdpr_storage_key);
+    assert!(gdpr_blob.exists());
+
+    // Close the synthetic active portal order seeded by patient_case so GDPR Art. 17
+    // erasure is not blocked by open business rules, then run the compliance register flow.
+    sqlx::query("UPDATE orders SET status = 'completed' WHERE patient_id = $1")
+        .bind(case.patient)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+
+    // Invoke GDPR Art. 17 erasure through the real compliance privacy-request register
+    let create_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/admin/compliance/patient/{}/privacy-requests",
+            case.patient
+        ))
+        .header(header::AUTHORIZATION, &ceo_bearer)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({
+                "request_type": "erasure",
+                "source": "admin_intake",
+                "reason": "Synthetic GDPR Art. 17 erasure test",
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let create_resp = test.app.clone().oneshot(create_req).await.unwrap();
+    assert_eq!(create_resp.status(), StatusCode::CREATED);
+    let create_bytes = axum::body::to_bytes(create_resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let create_body: Value = serde_json::from_slice(&create_bytes).unwrap();
+    let request_id = create_body["id"].as_str().unwrap();
+
+    let review_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/admin/compliance/privacy-requests/{request_id}/review"
+        ))
+        .header(header::AUTHORIZATION, &ceo_bearer)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "action": "approve" }).to_string()))
+        .unwrap();
+    let review_resp = test.app.clone().oneshot(review_req).await.unwrap();
+    assert_eq!(review_resp.status(), StatusCode::OK);
+
+    let erase_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/admin/compliance/privacy-requests/{request_id}/execute"
+        ))
+        .header(header::AUTHORIZATION, &ceo_bearer)
+        .body(Body::empty())
+        .unwrap();
+    let erase_resp = test.app.clone().oneshot(erase_req).await.unwrap();
+    assert_eq!(erase_resp.status(), StatusCode::OK);
+
+    assert!(
+        !gdpr_blob.exists(),
+        "GDPR erasure must delete encrypted recording blob"
+    );
+    let deleted_rooms = test.livekit.calls("DeleteRoom");
+    assert!(
+        deleted_rooms.iter().any(|c| c["room"] == gdpr_room),
+        "GDPR erasure must tear down live LiveKit room {gdpr_room}: {deleted_rooms:?}"
+    );
+}

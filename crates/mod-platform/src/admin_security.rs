@@ -302,6 +302,12 @@ async fn force_password_reset(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
 
+    if let Some(video) = state.video.clone() {
+        let db = state.db.clone();
+        tokio::spawn(async move {
+            video.disconnect_user_from_open_calls(&db, user_id).await;
+        });
+    }
     tracing::info!(admin = %auth.user_id, target = %user_id, "Forced password reset");
     realtime::publish_admin_event(
         &state,

@@ -476,6 +476,11 @@ async fn send_invite_email(
            SET invite_email_sent_at = now()
            WHERE p.call_id = $1 AND p.user_id = $2
              AND p.invite_email_sent_at IS NULL
+             AND (
+                 SELECT count(*) FROM video_call_participants recent
+                 WHERE recent.user_id = $2
+                   AND recent.invite_email_sent_at > now() - interval '15 minutes'
+             ) < 5
              AND EXISTS (SELECT 1 FROM video_calls c
                          WHERE c.id = p.call_id AND c.ended_at IS NULL
                          FOR SHARE)"#,

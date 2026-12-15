@@ -10,6 +10,10 @@ const KEYS = [
   "calling", "waiting_staff", "enter", "retry", "you", "return", "declined", "ended", "staff_left",
   "reconnecting", "device_denied", "camera_missing", "connect_failed", "call_full", "notif_invite",
   "notif_missed", "participant_declined", "participant_no_answer",
+  "e2ee_active", "e2ee_unsupported", "record", "stop_recording", "recording_waiting_consent",
+  "recording_active", "recording_uploading", "recording_consent_title", "recording_consent_body",
+  "recording_consent_allow", "recording_consent_decline", "recording_withdraw_consent",
+  "recording_saved", "recording_failed",
 ];
 
 const STAFF_KEYS = [
@@ -17,6 +21,13 @@ const STAFF_KEYS = [
   "in_call", "join", "recent", "no_calls", "outgoing", "incoming", "outcome_open", "outcome_missed",
   "outcome_unanswered", "outcome_declined", "outcome_answered", "add_participant", "add",
   "too_many_people", "already_invited", "not_present", "cannot_add", "ring_again",
+  "my_calls", "all_calls", "search_calls_placeholder", "filter_all", "filter_with_recording",
+  "call_details", "call_title", "call_title_placeholder", "call_notes", "call_notes_placeholder",
+  "save", "saved", "cancel", "delete_call", "delete_call_confirm", "call_deleted",
+  "recordings", "no_recordings", "play_recording", "playback_loading", "playback_failed",
+  "delete_recording", "delete_recording_confirm", "recording_deleted", "consent_confirmed",
+  "no_download_notice", "participants_timeline", "call_again", "open_details",
+  "has_recording", "has_notes",
 ];
 
 describe("videoCallStaffTexts", () => {

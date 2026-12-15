@@ -5,6 +5,7 @@ pub use gmed_ops_core::video::livekit;
 pub mod notify;
 pub mod privacy;
 pub mod reconcile;
+pub mod recordings;
 pub mod token;
 pub mod webhook;
 
@@ -13,7 +14,7 @@ pub use livekit::{LiveKitError, RoomParticipant};
 pub use token::WebhookAuthError;
 
 pub fn router() -> axum::Router<crate::state::AppState> {
-    calls::router()
+    calls::router().merge(recordings::router())
 }
 
 pub fn public_webhook_router() -> axum::Router<crate::state::AppState> {
