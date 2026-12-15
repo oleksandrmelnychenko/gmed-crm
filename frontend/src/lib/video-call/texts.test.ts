@@ -14,7 +14,7 @@ const KEYS = [
   "e2ee_active", "e2ee_unsupported", "record", "stop_recording", "recording_waiting_consent",
   "recording_active", "recording_uploading", "recording_consent_title", "recording_consent_body",
   "recording_consent_allow", "recording_consent_decline", "recording_withdraw_consent",
-  "recording_saved", "recording_failed",
+  "recording_saved", "recording_limit", "recording_consent_failed", "recording_failed",
 ];
 
 const STAFF_KEYS = [

@@ -581,7 +581,7 @@ pub(super) async fn list_my_followup_milestones<D: OrdersDeps>(
              AND status <> 'cancelled'
              AND phase IN ('closure', 'followup')
              AND portal_item_visible(patient_id, 'order', id::text)
-           ORDER BY updated_at DESC
+           ORDER BY updated_at DESC, id
            LIMIT 50"#,
     )
     .bind(patient_id)
@@ -598,77 +598,30 @@ pub(super) async fn list_my_followup_milestones<D: OrdersDeps>(
         }
     };
 
-    const FOLLOWUP_MILESTONES_CONCURRENCY: usize = 6;
-
-    let mut ordered_items: Vec<Option<serde_json::Value>> = vec![None; rows.len()];
-    let mut pending = rows.into_iter().enumerate();
-    let mut tasks: tokio::task::JoinSet<(
-        usize,
-        Result<serde_json::Value, axum::response::Response>,
-    )> = tokio::task::JoinSet::new();
-
-    let spawn_next = |tasks: &mut tokio::task::JoinSet<(
-        usize,
-        Result<serde_json::Value, axum::response::Response>,
-    )>,
-                      idx: usize,
-                      row: sqlx::postgres::PgRow,
-                      state: AppState| {
-        let order_id: Uuid = row.try_get("id").unwrap_or_default();
-        let order_number = row.try_get::<String, _>("order_number").unwrap_or_default();
-        let phase = row.try_get::<String, _>("phase").unwrap_or_default();
-        let status = row.try_get::<String, _>("status").unwrap_or_default();
-        tasks.spawn(async move {
-            let result = load_order_followup_readiness_scoped(
-                &state,
-                order_id,
-                FollowupVisitScope::ReleasedToPortal,
-            )
-            .await
-            .map(|value| {
-                let mut item = value.payload.as_object().cloned().unwrap_or_default();
-                item.insert("order_id".to_string(), serde_json::json!(order_id));
-                item.insert("order_number".to_string(), serde_json::json!(order_number));
-                item.insert("phase".to_string(), serde_json::json!(phase));
-                item.insert("status".to_string(), serde_json::json!(status));
-                serde_json::Value::Object(item)
-            });
-            (idx, result)
-        });
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.get("id")).collect();
+    let mut readiness = match load_order_followup_readiness_batch(
+        &state,
+        &ids,
+        FollowupVisitScope::ReleasedToPortal,
+    )
+    .await
+    {
+        Ok(values) => values,
+        Err(response) => return response,
     };
-
-    for _ in 0..FOLLOWUP_MILESTONES_CONCURRENCY {
-        if let Some((idx, row)) = pending.next() {
-            spawn_next(&mut tasks, idx, row, state.clone());
-        } else {
-            break;
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows {
+        let order_id: Uuid = row.get("id");
+        let Some(value) = readiness.remove(&order_id) else {
+            return err(StatusCode::NOT_FOUND, "Order not found");
+        };
+        let mut item = value.payload;
+        item["order_id"] = serde_json::json!(order_id);
+        for field in ["order_number", "phase", "status"] {
+            item[field] = serde_json::json!(row.try_get::<String, _>(field).unwrap_or_default());
         }
+        items.push(item);
     }
-
-    while let Some(joined) = tasks.join_next().await {
-        match joined {
-            Ok((idx, Ok(value))) => {
-                ordered_items[idx] = Some(value);
-                if let Some((next_idx, next_row)) = pending.next() {
-                    spawn_next(&mut tasks, next_idx, next_row, state.clone());
-                }
-            }
-            Ok((_, Err(resp))) => {
-                tasks.abort_all();
-                return resp;
-            }
-            Err(error) => {
-                tasks.abort_all();
-                tracing::error!(%error, patient_id = %patient_id, "follow-up milestones task failed");
-                return err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to load follow-up milestones",
-                );
-            }
-        }
-    }
-
-    let items: Vec<serde_json::Value> = ordered_items.into_iter().flatten().collect();
 
     Json(items).into_response()
 }

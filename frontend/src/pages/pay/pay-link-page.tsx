@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CircleCheck, CreditCard, Globe, LoaderCircle, ReceiptText, RefreshCw } from "lucide-react";
 import { useParams, useSearchParams } from "react-router-dom";
 
@@ -57,8 +57,13 @@ const LOADING_TEXT = {
 } as const;
 
 export function PayLinkPage() {
-  usePublicCabinetTheme();
   const { token = "" } = useParams();
+  return <PayLinkInvoice key={token} token={token} />;
+}
+
+function PayLinkInvoice({ token }: { token: string }) {
+  usePublicCabinetTheme();
+  const lifetime = useRef<AbortSignal | null>(null);
   const [params] = useSearchParams();
   const returned = params.get("done") === "1";
   const [lang, setLang] = useState(() =>
@@ -82,10 +87,14 @@ export function PayLinkPage() {
   const [busy, setBusy] = useState(false);
   const [polling, setPolling] = useState(true);
   const [checkingStatus, setCheckingStatus] = useState(false);
+  const [needsStatusCheck, setNeedsStatusCheck] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
     const controller = new AbortController();
+    lifetime.current = controller.signal;
+    setBusy(false);
+    setCheckingStatus(false);
+    setNeedsStatusCheck(false);
     setPolling(true);
     setInfo(null);
     setProblem(null);
@@ -95,7 +104,7 @@ export function PayLinkPage() {
       try {
         latest = await fetchPayLink(token, returned);
       } catch (error) {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (error instanceof PayLinkError && error.status === 404) {
           setInfo(null);
           setProblem("notFound");
@@ -105,12 +114,11 @@ export function PayLinkPage() {
         setPolling(false);
         return;
       }
-      if (cancelled) return;
+      if (controller.signal.aborted) return;
       setInfo(latest);
       if (latest.state === "processing" && attempt + 1 < attempts) {
         const shouldContinue = await waitForRetry(2000, controller.signal);
-        if (cancelled) return;
-        if (!shouldContinue) return;
+        if (!shouldContinue || controller.signal.aborted) return;
         await loadAttempt(attempt + 1, attempts);
         return;
       }
@@ -128,57 +136,56 @@ export function PayLinkPage() {
     };
 
     void loadAttempt(0, returned ? 4 : 1);
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
+    return () => controller.abort();
   }, [token, returned]);
 
   async function pay() {
-    if (busy) return;
+    const signal = lifetime.current;
+    if (busy || needsStatusCheck || !signal || signal.aborted) return;
     setBusy(true);
     setProblem(null);
     try {
       const started = await startPayLinkPayment(token);
-      window.location.assign(started.checkout_url);
+      if (!signal.aborted) window.location.assign(started.checkout_url);
     } catch (error) {
+      if (signal.aborted) return;
       setBusy(false);
       if (error instanceof PayLinkError && error.status === 404) {
         setInfo(null);
         setProblem("notFound");
         return;
       }
-      setProblem({ error });
       if (error instanceof PayLinkError && error.status === 409) {
-        try {
-          const refreshed = await fetchPayLink(token, false);
-          setInfo(refreshed);
-        } catch (refreshError) {
-          if (refreshError instanceof PayLinkError && refreshError.status === 404) {
-            setInfo(null);
-            setProblem("notFound");
-          }
-        }
+        // The previous payable snapshot is stale, even if refreshing it fails.
+        setNeedsStatusCheck(true);
+        await checkStatus(error);
+        return;
       }
+      setProblem({ error });
     }
   }
 
-  async function checkStatus() {
-    if (checkingStatus) return;
+  async function checkStatus(conflict?: PayLinkError) {
+    const signal = lifetime.current;
+    if (checkingStatus || !signal || signal.aborted) return;
     setCheckingStatus(true);
     setProblem(null);
     try {
-      const latest = await fetchPayLink(token, true);
+      const latest = await fetchPayLink(token, !conflict);
+      if (signal.aborted) return;
       setInfo(latest);
+      setNeedsStatusCheck(false);
     } catch (error) {
+      if (signal.aborted) return;
       if (error instanceof PayLinkError && error.status === 404) {
         setInfo(null);
+        setNeedsStatusCheck(false);
         setProblem("notFound");
       } else {
-        setProblem("failed");
+        setProblem(conflict ? { error: conflict } : "failed");
       }
     } finally {
-      setCheckingStatus(false);
+      if (!signal.aborted) setCheckingStatus(false);
     }
   }
 
@@ -239,7 +246,7 @@ export function PayLinkPage() {
             )
           ) : null}
           {problemText ? <p role="alert" className="text-sm leading-6 text-destructive">{problemText}</p> : null}
-          {info?.state === "processing" && !polling ? (
+          {(info?.state === "processing" || needsStatusCheck) && !polling ? (
             <Button
               type="button"
               variant="outline"
@@ -256,7 +263,7 @@ export function PayLinkPage() {
               {text.checkStatus}
             </Button>
           ) : null}
-          {info?.state === "payable" ? (
+          {info?.state === "payable" && !needsStatusCheck ? (
             <Button type="button" className="min-h-11 w-full gap-2 sm:w-auto lg:h-10 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={busy} onClick={() => void pay()} data-testid="pay-link-pay">
               {busy ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <CreditCard aria-hidden="true" className="size-4" />}
               {text.pay}

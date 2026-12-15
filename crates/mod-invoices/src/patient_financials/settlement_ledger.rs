@@ -16,31 +16,32 @@ pub(super) struct SettlementMovement {
 
 pub(super) async fn load_open_termination_uninvoiced_movements(
     state: &AppState,
-    patient_id: Uuid,
+    patients: &[Uuid],
     order_id: Option<Uuid>,
-    currency: &str,
-) -> Result<Vec<SettlementMovement>, sqlx::Error> {
+    currencies: &[String],
+) -> Result<std::collections::HashMap<Uuid, Vec<SettlementMovement>>, sqlx::Error> {
+    let mut by_patient = std::collections::HashMap::<Uuid, Vec<SettlementMovement>>::new();
     let settlements = sqlx::query(
-        r#"SELECT settlement.order_id, settlement.terminated_at, orders.order_number
+        r#"SELECT settlement.patient_id, settlement.order_id, settlement.terminated_at, orders.order_number
            FROM order_termination_settlements settlement
            JOIN orders ON orders.id = settlement.order_id
-           WHERE settlement.patient_id = $1
-             AND settlement.status = 'open'
-             AND UPPER(settlement.currency) = $2
+           JOIN unnest($1::uuid[], $2::text[]) scope(patient_id, currency)
+             ON settlement.patient_id = scope.patient_id AND UPPER(settlement.currency) = scope.currency
+           WHERE settlement.status = 'open'
              AND ($3::uuid IS NULL OR settlement.order_id = $3)
            ORDER BY settlement.terminated_at, settlement.order_id"#,
     )
-    .bind(patient_id)
-    .bind(currency)
+    .bind(patients)
+    .bind(currencies)
     .bind(order_id)
     .fetch_all(&state.db)
     .await?;
     if settlements.is_empty() {
-        return Ok(Vec::new());
+        return Ok(by_patient);
     }
     let mut connection = state.db.acquire().await?;
-    let mut movements = Vec::new();
     for row in settlements {
+        let movements = by_patient.entry(row.try_get("patient_id")?).or_default();
         let order_id = row.try_get::<Uuid, _>("order_id")?;
         let Some(settlement) = crate::invoices::termination_settlements::compute_order_settlement(
             &mut connection,
@@ -85,7 +86,7 @@ pub(super) async fn load_open_termination_uninvoiced_movements(
             });
         }
     }
-    Ok(movements)
+    Ok(by_patient)
 }
 
 pub(super) struct SettlementLedger {
@@ -100,25 +101,15 @@ pub(super) struct SettlementLedger {
     pub(super) movements: Vec<Value>,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn load_patient_settlement_ledger(
-    state: &AppState,
-    patient_id: Uuid,
-    query: &PatientFinancialQuery,
-    portal_scope: bool,
-    currency: &str,
-    from: Option<NaiveDate>,
-    to: Option<NaiveDate>,
-    viewer: Option<Uuid>,
-) -> Result<SettlementLedger, sqlx::Error> {
-    let sql = recipient_sql(
+pub(super) fn settlement_sql(patient: &'static str, currency: &'static str) -> String {
+    recipient_sql(
         r#"WITH scoped_invoices AS (
                SELECT invoice.*, orders.order_number,
                       {THIRD_PARTY_PAYER} AS third_party_payer
                FROM invoices invoice
                LEFT JOIN orders ON orders.id = invoice.order_id
                CROSS JOIN LATERAL (SELECT {INVOICE_RECIPIENT_VALUE} AS value) rcpt
-               WHERE invoice.patient_id = $1
+               WHERE invoice.patient_id = {PATIENT}
                  -- In the portal a third party's invoice (and the other
                  -- parent's) is not the patient's own debt (owner 2026-11-12
                  -- #7, QA D-05): out of the portal balance like its totals.
@@ -142,7 +133,7 @@ pub(super) async fn load_patient_settlement_ledger(
                                 )
                           )
                  ))
-                 AND invoice.currency = $6
+                 AND invoice.currency = {CURRENCY}
                  AND (
                         $5::boolean = false
                         OR (
@@ -173,7 +164,7 @@ pub(super) async fn load_patient_settlement_ledger(
                 AND expense_review.action = 'posted'
                LEFT JOIN concierge_expense_submissions expense
                  ON expense.id = expense_review.expense_id
-               WHERE external.patient_id = $1
+               WHERE external.patient_id = {PATIENT}
                  AND $5::boolean = false
                  AND external.status <> 'cancelled'
                  AND receivable.patient_receivable_gross
@@ -186,13 +177,13 @@ pub(super) async fn load_patient_settlement_ledger(
                           AND package.package_id = $4
                           AND package.order_id = external.order_id
                  ))
-                 AND external.currency = $6
+                 AND external.currency = {CURRENCY}
            ), scoped_adjustments AS (
                SELECT adjustment.*, orders.order_number
                FROM patient_balance_adjustments adjustment
                LEFT JOIN orders ON orders.id = adjustment.order_id
-               WHERE adjustment.patient_id = $1
-                 AND adjustment.currency = $6
+               WHERE adjustment.patient_id = {PATIENT}
+                 AND adjustment.currency = {CURRENCY}
                  AND ($3::uuid IS NULL OR adjustment.order_id = $3)
                  AND ($4::uuid IS NULL OR EXISTS (
                         SELECT 1
@@ -590,7 +581,21 @@ pub(super) async fn load_patient_settlement_ledger(
     .replace(
         "{OTHER_REPRESENTATIVE}",
         &crate::invoices::payer::other_representative_payer_sql("invoice", "$7"),
-    );
+    ).replace("{PATIENT}", patient).replace("{CURRENCY}", currency)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn load_patient_settlement_ledger(
+    state: &AppState,
+    patient_id: Uuid,
+    query: &PatientFinancialQuery,
+    portal_scope: bool,
+    currency: &str,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    viewer: Option<Uuid>,
+) -> Result<SettlementLedger, sqlx::Error> {
+    let sql = settlement_sql("$1", "$6");
     let rows = sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
         .bind(patient_id)
         .bind(to)
@@ -604,38 +609,58 @@ pub(super) async fn load_patient_settlement_ledger(
 
     let mut source_movements = rows
         .into_iter()
-        .map(|row| SettlementMovement {
-            id: row.try_get::<String, _>("movement_id").unwrap_or_default(),
-            kind: row
-                .try_get::<String, _>("movement_kind")
-                .unwrap_or_default(),
-            entry_date: row
-                .try_get::<NaiveDate, _>("entry_date")
-                .unwrap_or_else(|_| gmed_doc_engine::app_time::today()),
-            occurred_at: row
-                .try_get::<DateTime<Utc>, _>("occurred_at")
-                .unwrap_or_else(|_| Utc::now()),
-            order_id: row
-                .try_get::<Option<Uuid>, _>("order_id")
-                .unwrap_or_default(),
-            order_number: row
-                .try_get::<Option<String>, _>("order_number")
-                .unwrap_or_default(),
-            document_number: row
-                .try_get::<Option<String>, _>("document_number")
-                .unwrap_or_default(),
-            description: row.try_get::<String, _>("description").unwrap_or_default(),
-            debit: row.try_get::<Decimal, _>("debit").unwrap_or(Decimal::ZERO),
-            credit: row.try_get::<Decimal, _>("credit").unwrap_or(Decimal::ZERO),
-            third_party_payer: row.try_get::<bool, _>("third_party_payer").unwrap_or(false),
-        })
+        .map(settlement_movement)
         .collect::<Vec<_>>();
     if !portal_scope && to.is_none() && query.package_id.is_none() {
         source_movements.extend(
-            load_open_termination_uninvoiced_movements(state, patient_id, query.order_id, currency)
-                .await?,
+            load_open_termination_uninvoiced_movements(
+                state,
+                &[patient_id],
+                query.order_id,
+                &[currency.to_owned()],
+            )
+            .await?
+            .remove(&patient_id)
+            .unwrap_or_default(),
         );
     }
+    Ok(calculate_ledger(source_movements, from, currency, true))
+}
+
+pub(super) fn settlement_movement(row: sqlx::postgres::PgRow) -> SettlementMovement {
+    SettlementMovement {
+        id: row.try_get::<String, _>("movement_id").unwrap_or_default(),
+        kind: row
+            .try_get::<String, _>("movement_kind")
+            .unwrap_or_default(),
+        entry_date: row
+            .try_get::<NaiveDate, _>("entry_date")
+            .unwrap_or_else(|_| gmed_doc_engine::app_time::today()),
+        occurred_at: row
+            .try_get::<DateTime<Utc>, _>("occurred_at")
+            .unwrap_or_else(|_| Utc::now()),
+        order_id: row
+            .try_get::<Option<Uuid>, _>("order_id")
+            .unwrap_or_default(),
+        order_number: row
+            .try_get::<Option<String>, _>("order_number")
+            .unwrap_or_default(),
+        document_number: row
+            .try_get::<Option<String>, _>("document_number")
+            .unwrap_or_default(),
+        description: row.try_get::<String, _>("description").unwrap_or_default(),
+        debit: row.try_get::<Decimal, _>("debit").unwrap_or(Decimal::ZERO),
+        credit: row.try_get::<Decimal, _>("credit").unwrap_or(Decimal::ZERO),
+        third_party_payer: row.try_get::<bool, _>("third_party_payer").unwrap_or(false),
+    }
+}
+
+pub(super) fn calculate_ledger(
+    mut source_movements: Vec<SettlementMovement>,
+    from: Option<NaiveDate>,
+    currency: &str,
+    include_movements: bool,
+) -> SettlementLedger {
     source_movements.sort_by(|left, right| {
         left.entry_date
             .cmp(&right.entry_date)
@@ -689,6 +714,9 @@ pub(super) async fn load_patient_settlement_ledger(
         debit_total = (debit_total + movement.debit).round_cents();
         credit_total = (credit_total + movement.credit).round_cents();
         running_balance = (running_balance + movement.debit - movement.credit).round_cents();
+        if !include_movements {
+            continue;
+        }
         movements.push(serde_json::json!({
             "id": movement.id,
             "kind": movement.kind,
@@ -708,7 +736,7 @@ pub(super) async fn load_patient_settlement_ledger(
 
     let patient_own_balance = (running_balance - third_party_net_balance).round_cents();
 
-    Ok(SettlementLedger {
+    SettlementLedger {
         opening_balance,
         debit_total,
         credit_total,
@@ -718,5 +746,5 @@ pub(super) async fn load_patient_settlement_ledger(
         settlement_invoice_debit,
         external_balance,
         movements,
-    })
+    }
 }

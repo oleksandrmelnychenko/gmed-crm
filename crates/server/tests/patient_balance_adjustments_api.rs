@@ -286,3 +286,86 @@ async fn balance_adjustments_are_append_only_idempotent_and_portal_safe() {
         "adjustment journal must be append-only"
     );
 }
+
+#[tokio::test]
+async fn patient_page_keeps_balances_and_currencies_separate_for_a_hundred_patients() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = format!("Batch{}", &Uuid::new_v4().simple().to_string()[..8]);
+    sqlx::query(
+        r#"WITH patients_added AS (
+              INSERT INTO patients(patient_id, first_name, last_name, birth_date, gender, created_by)
+              SELECT $1::text || i::text, 'Test', $1, '1990-01-01', 'diverse', $2
+              FROM generate_series(1,100) i
+              RETURNING id, patient_id
+           )
+           INSERT INTO patient_balance_adjustments(
+               patient_id, transaction_type, request_id, direction, category,
+               amount, currency, effective_on, reason, created_by)
+           SELECT id, 'adjustment', gen_random_uuid(),
+                  CASE WHEN i % 2 = 0 THEN 'debit' ELSE 'credit' END,
+                  'correction', i, CASE WHEN i % 3 = 0 THEN 'GBP' ELSE 'EUR' END,
+                  CURRENT_DATE, 'Batch account test', $2
+           FROM patients_added JOIN generate_series(1,100) i ON patient_id = $1 || i::text"#,
+    ).bind(&tag).bind(admin_id).execute(&pool).await.unwrap();
+    let bearer = auth_header_for(admin_id, "ceo");
+    let (status, body) = request_json(
+        &app,
+        Method::GET,
+        &format!("/api/v1/patients?search={tag}"),
+        &bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 100);
+    for row in rows {
+        let n: i32 = row["patient_id"]
+            .as_str()
+            .unwrap()
+            .strip_prefix(&tag)
+            .unwrap()
+            .parse()
+            .unwrap();
+        let expected = if n % 2 == 0 { n } else { -n };
+        assert_eq!(row["account_balance"], expected.to_string(), "{row}");
+        assert_eq!(
+            row["account_balance_currency"],
+            if n % 3 == 0 { "GBP" } else { "EUR" },
+            "{row}"
+        );
+        assert_eq!(
+            row["account_balance_side"],
+            if n % 2 == 0 { "debit" } else { "credit" },
+            "{row}"
+        );
+        if n <= 3 {
+            let (status, statement) = request_json(
+                &app,
+                Method::GET,
+                &format!(
+                    "/api/v1/patients/{}/account-statement",
+                    row["id"].as_str().unwrap()
+                ),
+                &bearer,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            for key in [
+                "patient_own_balance",
+                "patient_own_provisional_balance",
+                "third_party_open_due",
+                "third_party_net_balance",
+                "balance_side",
+            ] {
+                assert_eq!(
+                    row["account_balance_summary"][key], statement["summary"][key],
+                    "{key}"
+                );
+            }
+        }
+    }
+}

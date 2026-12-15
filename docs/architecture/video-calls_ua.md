@@ -451,6 +451,15 @@ LiveKit про розмови не питають, кімнати без роз�
   до 150 МіБ, перевірка magic bytes WebM/MP4/OGG). Backend шифрує файл
   AES-256-GCM (`Domain::VideoCallRecordings`, формат `GMEDENC2`) у
   `uploads/video-recordings/<uuid>.enc`.
+  Клієнт передає час запиту `requested_at` у параметрах URL для згоди,
+  скасування та завантаження. Сервер звіряє запит і згоду учасників у
+  транзакції збереження. Після відкликання згоди клієнт відкидає незбережений
+  запис. Якщо в кімнату входить нова людина, запис призупиняється до
+  підтвердження згоди. Її аудіо та відео не потрапляють до мікшера до
+  підтвердження. Вихід одразу відключає пристрої, завантаження завершується
+  у відкритій вкладці. Коли обсяг отриманих фрагментів досягає 140 МіБ,
+  клієнт завершує запис і повідомляє про його збереження. Решта 10 МіБ
+  до серверного ліміту призначена для останнього фрагмента.
 - **Перегляд/прослуховування та CRUD (`/video-calls`)**: записи доступні лише
   співробітникам-учасникам (із чинним доступом до пацієнта) та CEO через
   вбудований плеєр (`GET /{id}/recordings/{recording_id}/stream`, підтримка HTTP
@@ -485,7 +494,7 @@ LiveKit про розмови не питають, кімнати без роз�
   `video_call_declined`, `video_call_ended`, `video_call_participant_removed`,
   `video_call_updated`, `video_call_deleted`, `video_call_recording_requested`,
   `video_call_recording_consent`, `video_call_recording_stopped`,
-  `video_call_recording_uploaded`, `video_call_recording_played`,
+  `video_call_recording_created`, `video_call_recording_played`,
   `video_call_recording_deleted`.
 - **Видалення разом із пацієнтом (DSGVO Art. 17) і лідом**: при
   анонімізації/видаленні даних пацієнта (`admin_compliance`) розмови з його

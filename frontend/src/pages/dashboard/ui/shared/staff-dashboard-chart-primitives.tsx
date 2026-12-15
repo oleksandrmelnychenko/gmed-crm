@@ -30,7 +30,7 @@ const HorizontalBarsChart = lazy(async () => {
     Tooltip: ChartTooltip,
     XAxis,
     YAxis,
-  } = await import("recharts");
+  } = await import("@/lib/chart-components");
 
   return {
     default: function HorizontalBarsChart({
@@ -91,7 +91,7 @@ const MiniDonutChart = lazy(async () => {
     PieChart,
     ResponsiveContainer,
     Tooltip: ChartTooltip,
-  } = await import("recharts");
+  } = await import("@/lib/chart-components");
 
   return {
     default: function MiniDonutChart({

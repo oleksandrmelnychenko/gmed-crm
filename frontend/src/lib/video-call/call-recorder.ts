@@ -50,15 +50,15 @@ export function startCallRecorder(
   room: CallRoom,
   labelForUser: (userId: string) => string,
   allowed: (userId: string) => boolean,
-  onSizeLimit: () => void,
+  onFinish: (reason: "limit" | "error") => void,
 ): CallRecorderHandle | null {
   if (!isRecordingSupported() || !room.getMediaStreams) return null;
 
   const AudioCtx =
     window.AudioContext ??
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  const audioCtx = AudioCtx ? new AudioCtx() : null;
-  const audioDest = audioCtx ? audioCtx.createMediaStreamDestination() : null;
+  let audioCtx: AudioContext | null = null;
+  let audioDest: MediaStreamAudioDestinationNode | null = null;
   const connectedAudioSources = new Map<string, MediaStreamAudioSourceNode>();
 
   const canvas = document.createElement("canvas");
@@ -192,32 +192,46 @@ export function startCallRecorder(
     });
   };
 
-  syncTracks();
-  drawFrame();
-
-  const canvasStream = typeof canvas.captureStream === "function" ? canvas.captureStream(CANVAS_FPS) : null;
+  // Only stop tracks created by the mixer. The LiveKit tracks belong to the call.
   const combinedTracks: MediaStreamTrack[] = [];
-  if (canvasStream) {
-    combinedTracks.push(...canvasStream.getVideoTracks());
-  }
-  if (audioDest) {
-    combinedTracks.push(...audioDest.stream.getAudioTracks());
-  }
-  if (combinedTracks.length === 0) {
+  const releaseMedia = () => {
+    for (const source of connectedAudioSources.values()) {
+      try {
+        source.disconnect();
+      } catch {
+        /* Already disconnected. */
+      }
+    }
+    connectedAudioSources.clear();
+    for (const feed of videoFeeds.values()) feed.element.srcObject = null;
+    videoFeeds.clear();
+    for (const track of combinedTracks) track.stop();
     void audioCtx?.close().catch(() => undefined);
-    return null;
-  }
+  };
 
-  const hasVideo = combinedTracks.some((track) => track.kind === "video");
-  const mimeType = pickSupportedMimeType(hasVideo);
   let recorder: MediaRecorder;
+  let mimeType: string | undefined;
   try {
+    if (AudioCtx) {
+      audioCtx = new AudioCtx();
+      audioDest = audioCtx.createMediaStreamDestination();
+    }
+    syncTracks();
+    drawFrame();
+    const canvasStream = canvas.captureStream?.(CANVAS_FPS);
+    if (canvasStream) combinedTracks.push(...canvasStream.getVideoTracks());
+    if (audioDest) combinedTracks.push(...audioDest.stream.getAudioTracks());
+    if (!combinedTracks.length) {
+      releaseMedia();
+      return null;
+    }
+    mimeType = pickSupportedMimeType(combinedTracks.some((track) => track.kind === "video"));
     recorder = new MediaRecorder(
       new MediaStream(combinedTracks),
       mimeType ? { mimeType, videoBitsPerSecond: 1_200_000, audioBitsPerSecond: 96_000 } : undefined,
     );
   } catch {
-    void audioCtx?.close().catch(() => undefined);
+    releaseMedia();
     return null;
   }
 
@@ -233,32 +247,31 @@ export function startCallRecorder(
     chunks.push(event.data);
     bytes += event.data.size;
     // Leave room for the final dataavailable event below the 150 MiB upload limit.
-    if (!stopped && bytes >= 140 * 1024 * 1024) onSizeLimit();
+    if (!stopped && bytes >= 140 * 1024 * 1024) onFinish("limit");
   };
 
   const drawTimer = window.setInterval(drawFrame, Math.round(1000 / CANVAS_FPS));
   const syncTimer = window.setInterval(syncTracks, TRACK_SYNC_MS);
 
   const cleanup = () => {
+    recorder.ondataavailable = null;
+    recorder.onstop = null;
+    recorder.onerror = null;
     window.clearInterval(drawTimer);
     window.clearInterval(syncTimer);
-    for (const source of connectedAudioSources.values()) {
-      try {
-        source.disconnect();
-      } catch {
-        /* Ignore. */
-      }
-    }
-    connectedAudioSources.clear();
-    for (const feed of videoFeeds.values()) {
-      feed.element.srcObject = null;
-    }
-    videoFeeds.clear();
-    for (const track of canvasStream?.getTracks() ?? []) {
-      track.stop();
-    }
-    void audioCtx?.close().catch(() => undefined);
+    releaseMedia();
   };
+
+  // An encoder failure can emit error, one last chunk and stop, in that order.
+  const unexpectedStop = () => {
+    if (stopped) return;
+    stopped = true;
+    chunks.length = 0;
+    cleanup();
+    onFinish("error");
+  };
+  recorder.onerror = unexpectedStop;
+  recorder.onstop = unexpectedStop;
 
   try {
     recorder.start(1000);
@@ -316,6 +329,7 @@ export function startCallRecorder(
       if (stopped) return;
       stopped = true;
       chunks.length = 0;
+      recorder.ondataavailable = null;
       try {
         if (recorder.state !== "inactive") recorder.stop();
       } catch {

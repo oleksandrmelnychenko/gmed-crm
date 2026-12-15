@@ -12,7 +12,7 @@ import type {
 const LazyPortalVitalsTrendsChart = lazy(async () => {
   const [{ PortalVitalsTrendsChart }, recharts] = await Promise.all([
     import("./portal-vitals-trends-chart"),
-    import("recharts"),
+    import("@/lib/chart-components"),
   ]);
   function BoundPortalVitalsTrendsChart(props: Omit<PortalVitalsTrendsChartProps, "recharts">) {
     return <PortalVitalsTrendsChart {...props} recharts={recharts} />;

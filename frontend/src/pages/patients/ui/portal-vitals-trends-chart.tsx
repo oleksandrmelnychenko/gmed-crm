@@ -1,4 +1,4 @@
-import type * as Recharts from "recharts";
+import type * as Recharts from "@/lib/chart-components";
 
 export type PortalVitalsChartSeries = { key: string; label: string; dashed?: boolean };
 export type PortalVitalsChartRow = {

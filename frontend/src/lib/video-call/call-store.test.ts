@@ -355,6 +355,15 @@ describe("local recording lifetime", () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
+  it("does not restart from a stale server view after a failed cancellation", async () => {
+    const { store, deps, handle } = await recording();
+    deps.api.cancelVideoCallRecording = vi.fn(async () => { throw new Error("network"); });
+    await store.stopRecording();
+    await store.refresh();
+    expect(handle.stop).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().recordingStatus).toBe("idle");
+  });
+
   it("keeps an upload failure visible after hang-up", async () => {
     const { store, upload } = await recording();
     upload.mockRejectedValueOnce(apiError(413, "too_large"));

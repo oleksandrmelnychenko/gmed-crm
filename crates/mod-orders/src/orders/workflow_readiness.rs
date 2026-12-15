@@ -443,16 +443,23 @@ pub(super) async fn ensure_order_followup_flow_state(
     state: &AppState,
     order_id: Uuid,
 ) -> Result<(), axum::response::Response> {
+    ensure_order_followup_flow_states(state, &[order_id]).await
+}
+
+async fn ensure_order_followup_flow_states(
+    state: &AppState,
+    order_ids: &[Uuid],
+) -> Result<(), axum::response::Response> {
     sqlx::query(
         r#"INSERT INTO order_followup_flows (order_id)
-           VALUES ($1)
+           SELECT id FROM unnest($1::uuid[]) scope(id) ORDER BY id
            ON CONFLICT (order_id) DO NOTHING"#,
     )
-    .bind(order_id)
+    .bind(order_ids)
     .execute(&state.db)
     .await
     .map_err(|e| {
-        tracing::error!(error = %e, order_id = %order_id, "ensure order follow-up flow");
+        tracing::error!(error = %e, order_count = order_ids.len(), "ensure order follow-up flow");
         err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to load order follow-up flow",
@@ -887,7 +894,10 @@ pub(super) async fn load_order_followup_readiness(
     state: &AppState,
     order_id: Uuid,
 ) -> Result<OrderFollowupReadiness, axum::response::Response> {
-    load_order_followup_readiness_scoped(state, order_id, FollowupVisitScope::All).await
+    load_order_followup_readiness_batch(state, &[order_id], FollowupVisitScope::All)
+        .await?
+        .remove(&order_id)
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, "Order not found"))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -896,17 +906,29 @@ pub(super) enum FollowupVisitScope {
     ReleasedToPortal,
 }
 
-pub(super) async fn load_order_followup_readiness_scoped(
+pub(super) async fn load_order_followup_readiness_batch(
     state: &AppState,
-    order_id: Uuid,
+    order_ids: &[Uuid],
     scope: FollowupVisitScope,
-) -> Result<OrderFollowupReadiness, axum::response::Response> {
+) -> Result<std::collections::HashMap<Uuid, OrderFollowupReadiness>, axum::response::Response> {
+    if order_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
     let released_only = scope == FollowupVisitScope::ReleasedToPortal;
-
-    let followup_row_fut = async {
-        ensure_order_followup_flow_state(state, order_id).await?;
+    let load_error = |error: sqlx::Error| {
+        tracing::error!(%error, order_count = order_ids.len(), "load order follow-up flow");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to load order follow-up flow",
+        )
+    };
+    // Keep each aggregate independent: joining raw tasks to reminders would
+    // multiply their counts. Both appointment reads respect portal visibility.
+    let flows = async {
+        ensure_order_followup_flow_states(state, order_ids).await?;
         sqlx::query(
-            r#"SELECT off.doctor_followup_status,
+            r#"SELECT o.id AS order_id,
+                      off.doctor_followup_status,
                       off.followup_1w_status,
                       off.followup_1m_status,
                       off.followup_6m_status,
@@ -916,38 +938,41 @@ pub(super) async fn load_order_followup_readiness_scoped(
                       off.package_end_date,
                       off.package_end_status,
                       off.results_handoff_status,
-                      off.followup_summary
-               FROM order_followup_flows off
-               JOIN orders o ON o.id = off.order_id
-               WHERE off.order_id = $1"#,
-        )
-        .bind(order_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, order_id = %order_id, "load order follow-up flow");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to load order follow-up flow",
-            )
-        })
-    };
-
-    let followup_visits_fut = async {
-        load_followup_visits_scoped(&state.db, order_id, released_only)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, order_id = %order_id, "load follow-up appointment activity");
-                err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to load order follow-up flow",
-                )
-            })
-    };
-
-    let reminder_row_fut = async {
-        sqlx::query(
-            r#"SELECT
+                      off.followup_summary,
+                      activity.*, task_counts.*,
+                      (SELECT COUNT(*)
+                   FROM document_shares ds
+                   JOIN documents d ON d.id = ds.document_id
+                   JOIN patient_assignments pa ON pa.user_id = ds.shared_with_user_id
+                   WHERE d.order_id = o.id
+                     AND pa.patient_id = o.patient_id
+                     AND pa.revoked_at IS NULL
+                     AND ds.revoked_at IS NULL
+                     AND ds.channel = 'patient_portal') AS results_portal_shares,
+                      (SELECT id
+                   FROM appointments
+                   WHERE order_id = o.id AND status <> 'cancelled'
+                     AND (NOT $2 OR portal_released_at IS NOT NULL)
+                   ORDER BY (status = 'completed') DESC, date DESC, created_at DESC
+                   LIMIT 1) AS reminder_anchor_id,
+                      (SELECT created_at
+                   FROM workflow_lifecycle_events
+                   WHERE entity_type = 'order'
+                     AND entity_id = o.id
+                     AND to_stage = 'closure'
+                   ORDER BY created_at DESC
+                   LIMIT 1) AS closure_anchor_at,
+                      COALESCE(contract.valid_to, (
+                          SELECT fc.valid_to FROM framework_contracts fc
+                          WHERE fc.patient_id = o.patient_id AND fc.status = 'signed'
+                          ORDER BY COALESCE(fc.valid_to, fc.valid_from) DESC NULLS LAST
+                          LIMIT 1
+                      )) AS suggested_package_end_date
+               FROM orders o
+               JOIN order_followup_flows off ON off.order_id = o.id
+               LEFT JOIN framework_contracts contract ON contract.id = o.contract_id
+               CROSS JOIN LATERAL (
+                   SELECT
                     COUNT(*) FILTER (
                         WHERE r.title ILIKE '1-week follow-up check-in%'
                            OR r.title ILIKE 'Контроль%1 неделю%'
@@ -970,27 +995,13 @@ pub(super) async fn load_order_followup_readiness_scoped(
                     ) AS package_end_reminders
                FROM reminders r
                JOIN appointments a ON a.id = r.appointment_id
-               WHERE a.order_id = $1
+               WHERE a.order_id = o.id
                  -- A cancelled visit closed its reminders; they plan nothing.
                  AND a.status <> 'cancelled'
-                 AND (NOT $2 OR a.portal_released_at IS NOT NULL)"#,
-        )
-        .bind(order_id)
-        .bind(released_only)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, order_id = %order_id, "load follow-up reminder activity");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to load order follow-up flow",
-            )
-        })
-    };
-
-    let task_row_fut = async {
-        sqlx::query(
-            r#"SELECT
+                 AND (NOT $2 OR a.portal_released_at IS NOT NULL)
+               ) activity
+               CROSS JOIN LATERAL (
+                   SELECT
                     COUNT(*) FILTER (
                         WHERE title ILIKE 'Doctor-directed:%'
                           AND status <> 'cancelled'
@@ -1004,127 +1015,60 @@ pub(super) async fn load_order_followup_readiness_scoped(
                           AND status <> 'cancelled'
                     ) AS package_end_tasks
                FROM tasks
-               WHERE order_id = $1"#,
+               WHERE order_id = o.id
+               ) task_counts
+               WHERE o.id = ANY($1)"#,
         )
-        .bind(order_id)
-        .fetch_one(&state.db)
+        .bind(order_ids)
+        .bind(released_only)
+        .fetch_all(&state.db)
         .await
-        .map_err(|e| {
-            tracing::error!(error = %e, order_id = %order_id, "load follow-up task activity");
+        .map_err(load_error)
+    };
+    let visits = async {
+        load_followup_visits_scoped(&state.db, order_ids, released_only)
+            .await
+            .map_err(load_error)
+    };
+    let (flows, mut visits, mut billing) = tokio::try_join!(
+        Box::pin(flows),
+        Box::pin(visits),
+        Box::pin(load_order_billing_closure_batch(state, order_ids))
+    )?;
+    let mut result = std::collections::HashMap::with_capacity(flows.len());
+    for row in flows {
+        let id = row.try_get("order_id").map_err(load_error)?;
+        let reasons = billing.remove(&id).ok_or_else(|| {
             err(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to load order follow-up flow",
+                "Missing order billing state",
             )
-        })
-    };
+        })?;
+        result.insert(
+            id,
+            followup_readiness(
+                &row,
+                visits.remove(&id).unwrap_or_default(),
+                reasons,
+                released_only,
+            ),
+        );
+    }
+    Ok(result)
+}
 
-    let results_portal_shares_fut = async {
-        Ok::<i64, axum::response::Response>(
-            sqlx::query_scalar::<_, i64>(
-                r#"SELECT COUNT(*)
-                   FROM document_shares ds
-                   JOIN documents d ON d.id = ds.document_id
-                   JOIN orders o ON o.id = d.order_id
-                   JOIN patient_assignments pa ON pa.user_id = ds.shared_with_user_id
-                   WHERE d.order_id = $1
-                     AND pa.patient_id = o.patient_id
-                     AND pa.revoked_at IS NULL
-                     AND ds.revoked_at IS NULL
-                     AND ds.channel = 'patient_portal'"#,
-            )
-            .bind(order_id)
-            .fetch_one(&state.db)
-            .await
-            .unwrap_or_default(),
-        )
-    };
-
-    let reminder_anchor_fut = async {
-        Ok::<Option<sqlx::postgres::PgRow>, axum::response::Response>(
-            sqlx::query(
-                r#"SELECT id, date
-                   FROM appointments
-                   WHERE order_id = $1 AND status <> 'cancelled'
-                     AND (NOT $2 OR portal_released_at IS NOT NULL)
-                   ORDER BY (status = 'completed') DESC, date DESC, created_at DESC
-                   LIMIT 1"#,
-            )
-            .bind(order_id)
-            .bind(released_only)
-            .fetch_optional(&state.db)
-            .await
-            .unwrap_or_default(),
-        )
-    };
-
-    let closure_anchor_at_fut = async {
-        Ok::<Option<chrono::DateTime<chrono::Utc>>, axum::response::Response>(
-            sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
-                r#"SELECT created_at
-                   FROM workflow_lifecycle_events
-                   WHERE entity_type = 'order'
-                     AND entity_id = $1
-                     AND to_stage = 'closure'
-                   ORDER BY created_at DESC
-                   LIMIT 1"#,
-            )
-            .bind(order_id)
-            .fetch_optional(&state.db)
-            .await
-            .unwrap_or_default(),
-        )
-    };
-
-    let suggested_package_end_date_fut = async {
-        Ok::<Option<chrono::NaiveDate>, axum::response::Response>(
-            sqlx::query_scalar::<_, Option<chrono::NaiveDate>>(
-                r#"SELECT COALESCE(contract.valid_to, latest.valid_to)
-                   FROM orders o
-                   LEFT JOIN framework_contracts contract ON contract.id = o.contract_id
-                   LEFT JOIN LATERAL (
-                       SELECT fc.valid_to
-                       FROM framework_contracts fc
-                       WHERE fc.patient_id = o.patient_id
-                         AND fc.status = 'signed'
-                       ORDER BY COALESCE(fc.valid_to, fc.valid_from) DESC NULLS LAST
-                       LIMIT 1
-                   ) latest ON true
-                   WHERE o.id = $1"#,
-            )
-            .bind(order_id)
-            .fetch_optional(&state.db)
-            .await
-            .unwrap_or_default()
-            .flatten(),
-        )
-    };
-
-    let (
-        followup_row,
-        followup_visits,
-        reminder_row,
-        task_row,
-        results_portal_shares,
-        reminder_anchor,
-        closure_anchor_at,
-        suggested_package_end_date,
-        billing_closure_reasons,
-    ) = tokio::try_join!(
-        Box::pin(followup_row_fut),
-        Box::pin(followup_visits_fut),
-        Box::pin(reminder_row_fut),
-        Box::pin(task_row_fut),
-        Box::pin(results_portal_shares_fut),
-        Box::pin(reminder_anchor_fut),
-        Box::pin(closure_anchor_at_fut),
-        Box::pin(suggested_package_end_date_fut),
-        Box::pin(load_order_billing_closure_blockers(state, order_id)),
-    )?;
-
-    let Some(followup_row) = followup_row else {
-        return Err(err(StatusCode::NOT_FOUND, "Order not found"));
-    };
-
+fn followup_readiness(
+    followup_row: &sqlx::postgres::PgRow,
+    followup_visits: Vec<FollowupVisit>,
+    billing_closure_reasons: Vec<String>,
+    released_only: bool,
+) -> OrderFollowupReadiness {
+    let results_portal_shares: i64 = followup_row.get("results_portal_shares");
+    let closure_anchor_at: Option<chrono::DateTime<chrono::Utc>> =
+        followup_row.get("closure_anchor_at");
+    let suggested_package_end_date: Option<chrono::NaiveDate> =
+        followup_row.get("suggested_package_end_date");
+    let reminder_anchor_appointment_id: Option<Uuid> = followup_row.get("reminder_anchor_id");
     let milestone_visits = |milestone: &str| -> i64 {
         followup_milestone_visits(&followup_visits, milestone).count() as i64
     };
@@ -1136,10 +1080,6 @@ pub(super) async fn load_order_followup_readiness_scoped(
     let open_milestone_visit_date = |milestone: &str| -> Option<String> {
         open_followup_visit(&followup_visits, milestone).map(|visit| visit.date.to_string())
     };
-    let reminder_anchor_appointment_id = reminder_anchor
-        .as_ref()
-        .and_then(|row| row.try_get::<Uuid, _>("id").ok());
-
     let doctor_followup_status: String = followup_row
         .try_get("doctor_followup_status")
         .unwrap_or_else(|_| "not_required".to_string());
@@ -1175,23 +1115,25 @@ pub(super) async fn load_order_followup_readiness_scoped(
     let followup_1m_visits = milestone_visits("post_1m");
     let followup_6m_visits = milestone_visits("post_6m");
 
-    let followup_1w_reminders: i64 = reminder_row
+    let followup_1w_reminders: i64 = followup_row
         .try_get("followup_1w_reminders")
         .unwrap_or_default();
-    let followup_1m_reminders: i64 = reminder_row
+    let followup_1m_reminders: i64 = followup_row
         .try_get("followup_1m_reminders")
         .unwrap_or_default();
-    let followup_6m_reminders: i64 = reminder_row
+    let followup_6m_reminders: i64 = followup_row
         .try_get("followup_6m_reminders")
         .unwrap_or_default();
-    let package_end_reminders: i64 = reminder_row
+    let package_end_reminders: i64 = followup_row
         .try_get("package_end_reminders")
         .unwrap_or_default();
 
-    let doctor_followup_tasks: i64 = task_row
+    let doctor_followup_tasks: i64 = followup_row
         .try_get("doctor_followup_tasks")
         .unwrap_or_default();
-    let package_end_tasks: i64 = task_row.try_get("package_end_tasks").unwrap_or_default();
+    let package_end_tasks: i64 = followup_row
+        .try_get("package_end_tasks")
+        .unwrap_or_default();
 
     let doctor_followup_ready = matches!(
         doctor_followup_status.as_str(),
@@ -1301,7 +1243,7 @@ pub(super) async fn load_order_followup_readiness_scoped(
 
     let followup_ready = blocking_reasons.is_empty();
 
-    Ok(OrderFollowupReadiness {
+    OrderFollowupReadiness {
         followup_ready,
         blocking_reasons: blocking_reasons.clone(),
         payload: serde_json::json!({
@@ -1358,7 +1300,7 @@ pub(super) async fn load_order_followup_readiness_scoped(
             "results_portal_shares": results_portal_shares,
             "blocking_reasons": blocking_reasons,
         }),
-    })
+    }
 }
 
 pub(super) fn patient_recheck_err(

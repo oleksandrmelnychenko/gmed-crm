@@ -64,6 +64,8 @@ export interface VideoCallTexts {
   recording_waiting_consent: string;
   recording_uploading: string;
   recording_saved: string;
+  recording_limit: string;
+  recording_consent_failed: string;
   recording_failed: string;
   recording_consent_title: string;
   recording_consent_body: string;
@@ -123,6 +125,8 @@ const RU: VideoCallTexts = {
   recording_waiting_consent: "Ожидаем согласие участников на запись…",
   recording_uploading: "Сохранение зашифрованной записи…",
   recording_saved: "Запись сохранена",
+  recording_limit: "Запись остановлена и сохранена. Достигнут лимит размера файла.",
+  recording_consent_failed: "Не удалось отправить ответ о согласии. Проверьте соединение и повторите попытку.",
   recording_failed: "Не удалось сохранить запись",
   recording_consent_title: "Запрос на запись звонка",
   recording_consent_body: "Сотрудник GMED запрашивает запись этого звонка (видео и звук). Запись начнётся только при согласии всех участников.",
@@ -182,6 +186,8 @@ const DE: VideoCallTexts = {
   recording_waiting_consent: "Warte auf Einwilligung aller Teilnehmer …",
   recording_uploading: "Verschlüsselte Aufnahme wird gespeichert …",
   recording_saved: "Aufnahme gespeichert",
+  recording_limit: "Aufnahme gestoppt und gespeichert. Die maximale Dateigröße ist erreicht.",
+  recording_consent_failed: "Ihre Antwort zur Aufnahme konnte nicht übermittelt werden. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.",
   recording_failed: "Aufnahme konnte nicht gespeichert werden",
   recording_consent_title: "Anfrage zur Anrufaufnahme",
   recording_consent_body: "GMED bittet um Einwilligung zur Aufnahme dieses Anrufs (Video und Ton). Die Aufnahme startet erst nach Zustimmung aller Teilnehmer.",
@@ -241,6 +247,8 @@ const EN: VideoCallTexts = {
   recording_waiting_consent: "Waiting for all participants to consent…",
   recording_uploading: "Saving encrypted recording…",
   recording_saved: "Recording saved",
+  recording_limit: "Recording stopped and saved at the file size limit.",
+  recording_consent_failed: "Could not send your recording decision. Check your connection and try again.",
   recording_failed: "Could not save recording",
   recording_consent_title: "Call recording request",
   recording_consent_body: "GMED is requesting to record this call (video and audio). Recording starts only after all participants agree.",
@@ -300,6 +308,8 @@ const ES: VideoCallTexts = {
   recording_waiting_consent: "Esperando el consentimiento de todos los participantes…",
   recording_uploading: "Guardando grabación cifrada…",
   recording_saved: "Grabación guardada",
+  recording_limit: "Grabación detenida y guardada al alcanzar el límite de tamaño.",
+  recording_consent_failed: "No se pudo enviar su respuesta sobre la grabación. Compruebe la conexión y vuelva a intentarlo.",
   recording_failed: "No se pudo guardar la grabación",
   recording_consent_title: "Solicitud de grabación",
   recording_consent_body: "GMED solicita grabar esta llamada (vídeo y audio). La grabación solo comienza si todos los participantes aceptan.",

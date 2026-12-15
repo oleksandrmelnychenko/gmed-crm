@@ -16,6 +16,10 @@ pub async fn staff_balance_summary(
         None,
     )
     .await?;
+    Ok(staff_summary(&statement))
+}
+
+fn staff_summary(statement: &Value) -> Value {
     let summary = &statement["summary"];
     let parse = |key: &str| {
         summary[key]
@@ -40,7 +44,7 @@ pub async fn staff_balance_summary(
         };
         (serde_json::json!(decimal_to_string(aligned_closing)), side)
     };
-    Ok(serde_json::json!({
+    serde_json::json!({
         "currency": statement["currency"],
         "closing_balance": closing_balance,
         "provisional_balance": summary["patient_own_provisional_balance"],
@@ -51,7 +55,98 @@ pub async fn staff_balance_summary(
         "third_party_open_due": summary["third_party_open_due"],
         "third_party_net_balance": summary["third_party_net_balance"],
         "available_prepayment": summary["patient_own_available_prepayment"],
-    }))
+    })
+}
+
+/// One primary currency per visible patient. Reuse the statement queries and
+/// rounding rules, without loading the recipient, service and item detail tabs.
+pub async fn staff_balance_summaries(
+    state: &AppState,
+    patients: &[(Uuid, String)],
+) -> Result<Vec<Value>, sqlx::Error> {
+    use std::collections::HashMap;
+    if patients.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (ids, currencies): (Vec<_>, Vec<_>) = patients.iter().cloned().unzip();
+    for currency in &currencies {
+        parse_query_currency(Some(currency)).map_err(sqlx::Error::Protocol)?;
+    }
+    let invoices = format!(
+        "SELECT scope.patient_id AS owner_id, item.*
+         FROM unnest($1::uuid[], $7::text[]) scope(patient_id, currency)
+         CROSS JOIN LATERAL ({}) item",
+        invoice_sql("scope.patient_id", "scope.currency")
+    );
+    let ledger = format!(
+        "SELECT scope.patient_id AS owner_id, item.*
+         FROM unnest($1::uuid[], $6::text[]) scope(patient_id, currency)
+         CROSS JOIN LATERAL ({}) item",
+        settlement_sql("scope.patient_id", "scope.currency")
+    );
+    let (invoice_rows, movements, mut by_patient) = tokio::try_join!(
+        sqlx::query(sqlx::AssertSqlSafe(invoices))
+            .bind(&ids)
+            .bind(None::<NaiveDate>)
+            .bind(None::<NaiveDate>)
+            .bind(None::<Uuid>)
+            .bind(None::<Uuid>)
+            .bind(false)
+            .bind(&currencies)
+            .bind(None::<String>)
+            .bind(None::<Uuid>)
+            .fetch_all(&state.db),
+        sqlx::query(sqlx::AssertSqlSafe(ledger))
+            .bind(&ids)
+            .bind(None::<NaiveDate>)
+            .bind(None::<Uuid>)
+            .bind(None::<Uuid>)
+            .bind(false)
+            .bind(&currencies)
+            .bind(None::<Uuid>)
+            .fetch_all(&state.db),
+        load_open_termination_uninvoiced_movements(state, &ids, None, &currencies),
+    )?;
+    let mut by_invoice_owner = HashMap::<Uuid, Vec<_>>::new();
+    for row in invoice_rows {
+        by_invoice_owner
+            .entry(row.try_get("owner_id")?)
+            .or_default()
+            .push(row);
+    }
+    for row in movements {
+        by_patient
+            .entry(row.try_get("owner_id")?)
+            .or_default()
+            .push(settlement_movement(row));
+    }
+    Ok(patients
+        .iter()
+        .map(|(id, currency)| {
+            let data = StatementCurrencyData {
+                invoice_rows: by_invoice_owner.remove(id).unwrap_or_default(),
+                credit_rows: Vec::new(),
+                external_data: ExternalStatementData::Skipped,
+                service_rows: Vec::new(),
+                settlement: calculate_ledger(
+                    by_patient.remove(id).unwrap_or_default(),
+                    None,
+                    currency,
+                    false,
+                ),
+            };
+            let view = StatementView {
+                patient_id: *id,
+                currency: currency.clone(),
+                available_currencies: Vec::new(),
+                available_recipients: Vec::new(),
+                recipient_filter: None,
+                portal_scope: false,
+                to: None,
+            };
+            staff_summary(&render_statement(view, data, true))
+        })
+        .collect())
 }
 
 enum ExternalStatementData {
@@ -79,12 +174,8 @@ struct StatementCurrencyData {
     settlement: SettlementLedger,
 }
 
-async fn load_statement_currency_data(
-    state: &AppState,
-    scope: &StatementScope<'_>,
-) -> Result<StatementCurrencyData, sqlx::Error> {
-    let invoice_rows_fut = async {
-        let sql = recipient_sql(
+fn invoice_sql(patient: &'static str, currency: &'static str) -> String {
+    recipient_sql(
             r#"SELECT invoice.id, invoice.order_id, invoice.invoice_number,
                       invoice.invoice_type, invoice.status, invoice.issued_at,
                       invoice.due_date, invoice.total_gross,
@@ -140,7 +231,7 @@ async fn load_statement_currency_data(
                FROM invoices invoice
                LEFT JOIN orders ON orders.id = invoice.order_id
                CROSS JOIN LATERAL (SELECT {INVOICE_RECIPIENT_VALUE} AS value) rcpt
-               WHERE invoice.patient_id = $1
+               WHERE invoice.patient_id = {PATIENT}
                  AND (invoice.status <> 'cancelled' OR ($3::date IS NOT NULL AND EXISTS (
                          SELECT 1 FROM invoice_storno_documents storno
                          WHERE storno.invoice_id = invoice.id AND storno.issued_on > $3
@@ -175,13 +266,21 @@ async fn load_statement_currency_data(
                             AND invoice.status <> 'draft'
                         )
                  )
-                 AND invoice.currency = $7
+                 AND invoice.currency = {CURRENCY}
                ORDER BY invoice.issued_at DESC, invoice.created_at DESC"#,
         )
         .replace(
             "{OTHER_REPRESENTATIVE}",
             &crate::invoices::payer::other_representative_payer_sql("invoice", "$9"),
-        );
+        ).replace("{PATIENT}", patient).replace("{CURRENCY}", currency)
+}
+
+async fn load_statement_currency_data(
+    state: &AppState,
+    scope: &StatementScope<'_>,
+) -> Result<StatementCurrencyData, sqlx::Error> {
+    let invoice_rows_fut = async {
+        let sql = invoice_sql("$1", "$7");
         sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
             .bind(scope.patient_id)
             .bind(scope.from)
@@ -621,6 +720,54 @@ pub(super) async fn load_patient_account_statement(
         available_currencies.sort();
     }
 
+    Ok(render_statement(
+        StatementView {
+            patient_id,
+            currency,
+            available_currencies,
+            available_recipients,
+            recipient_filter,
+            portal_scope,
+            to,
+        },
+        StatementCurrencyData {
+            invoice_rows,
+            credit_rows,
+            external_data,
+            service_rows,
+            settlement,
+        },
+        false,
+    ))
+}
+
+struct StatementView {
+    patient_id: Uuid,
+    currency: String,
+    available_currencies: Vec<String>,
+    available_recipients: Vec<Value>,
+    recipient_filter: Option<String>,
+    portal_scope: bool,
+    to: Option<NaiveDate>,
+}
+
+fn render_statement(view: StatementView, data: StatementCurrencyData, summary_only: bool) -> Value {
+    let StatementView {
+        patient_id,
+        currency,
+        available_currencies,
+        available_recipients,
+        recipient_filter,
+        portal_scope,
+        to,
+    } = view;
+    let StatementCurrencyData {
+        invoice_rows,
+        credit_rows,
+        external_data,
+        service_rows,
+        settlement,
+    } = data;
     let mut items = Vec::new();
     let mut invoiced_gross = Decimal::ZERO;
     let mut cash_paid = Decimal::ZERO;
@@ -751,7 +898,7 @@ pub(super) async fn load_patient_account_statement(
             }
             credit_balance += invoice_credit;
             invoice_due += due;
-            if status != "draft" {
+            if !summary_only && status != "draft" {
                 open_item_indexes.push(items.len());
                 open_invoices.push(open_invoice);
             }
@@ -759,6 +906,9 @@ pub(super) async fn load_patient_account_statement(
             hidden_amount_count += 1;
         }
 
+        if summary_only {
+            continue;
+        }
         items.push(serde_json::json!({
             "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
             "kind": if invoice_type == "advance" { "prepayment" } else { "invoice" },
@@ -1134,7 +1284,7 @@ pub(super) async fn load_patient_account_statement(
     statement["summary"]["patient_own_balance_side"] = serde_json::json!(patient_own_balance_side);
     statement["summary"]["patient_own_available_prepayment"] =
         serde_json::json!(decimal_to_string(patient_own_available_prepayment));
-    Ok(statement)
+    statement
 }
 
 pub(super) async fn get_patient_account_statement<D: PatientFinancialsDeps>(

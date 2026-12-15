@@ -72,6 +72,8 @@ function noticeText(
   }
   if (notice.kind === "appointment_changed") return texts.appointment_changed;
   if (notice.kind === "recording_saved") return texts.recording_saved;
+  if (notice.kind === "recording_limit") return texts.recording_limit;
+  if (notice.kind === "recording_consent_failed") return texts.recording_consent_failed;
   if (notice.kind === "recording_failed") return texts.recording_failed;
   return notice.kind === "staff_left" ? texts.staff_left : texts.ended;
 }

@@ -32,7 +32,7 @@ use settlement_ledger::*;
 use summary_ledger::*;
 
 #[allow(unused_imports)]
-pub use account_statement::staff_balance_summary;
+pub use account_statement::{staff_balance_summaries, staff_balance_summary};
 #[allow(unused_imports)]
 pub use models_helpers::{
     INVOICE_RECIPIENT_VALUE, THIRD_PARTY_PAYER, ensure_patient_access_with_deps,

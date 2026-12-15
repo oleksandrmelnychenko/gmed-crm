@@ -131,7 +131,7 @@ describe("reports Wave 3 React & rendering optimizations", () => {
     const sourceFiles = walkNonTestSourceFiles(__dirname);
     for (const filePath of sourceFiles) {
       const content = fs.readFileSync(filePath, "utf8");
-      const staticRechartsImport = /^import\s+(?!type\b)[^\n]*["']recharts["']/m;
+      const staticRechartsImport = /^import\s+(?!type\b)[^\n]*["'](?:recharts|@\/lib\/chart-components)["']/m;
       expect(
         staticRechartsImport.test(content),
         `Unexpected static value import of recharts in ${path.relative(__dirname, filePath)}`,
@@ -154,7 +154,7 @@ describe("reports Wave 3 React & rendering optimizations", () => {
       path.resolve(__dirname, "hotels/hotel-charts.tsx"),
       "utf8",
     );
-    expect(hotelChartsSource).toContain('import("recharts")');
+    expect(hotelChartsSource).toContain('import("@/lib/chart-components")');
   });
 
   it("does not mount closed BreakfastEditor dialog form markup", () => {

@@ -769,7 +769,7 @@ const STAFF_ROUTE_ROLE_SETS = new Map(
 function ruleAllows(
   rule: RouteRule,
   role: string,
-  capabilities: readonly string[] | null | undefined,
+  hasCapability: (capability: string) => boolean,
 ): boolean {
   if ((rule.excludedRoles as readonly string[] | undefined)?.includes(role)) {
     return false;
@@ -777,9 +777,9 @@ function ruleAllows(
   if (rule.capability === undefined) {
     return STAFF_ROUTE_ROLE_SETS.get(rule.id)?.has(role) ?? false;
   }
-  const held = new Set(capabilitiesFor(role, capabilities));
-  const wanted = typeof rule.capability === "string" ? [rule.capability] : rule.capability;
-  return wanted.some((capability) => held.has(capability));
+  return typeof rule.capability === "string"
+    ? hasCapability(rule.capability)
+    : rule.capability.some(hasCapability);
 }
 
 function normalizePathname(pathname: string): string {
@@ -888,7 +888,8 @@ export function canAccessStaffRoute(
     if (!pathMatches(p, rule)) {
       continue;
     }
-    return ruleAllows(rule, role, capabilities);
+    const held = capabilitiesFor(role, capabilities);
+    return ruleAllows(rule, role, (capability) => held.includes(capability));
   }
   return false;
 }
@@ -981,8 +982,10 @@ export function listStaffNavItems(
     return [];
   }
   const items: StaffNavItem[] = [];
+  const held = new Set(capabilitiesFor(role, capabilities));
+  const hasCapability = (capability: string) => held.has(capability);
   for (const rule of STAFF_ROUTE_RULES) {
-    if (!rule.nav || !ruleAllows(rule, role, capabilities)) {
+    if (!rule.nav || !ruleAllows(rule, role, hasCapability)) {
       continue;
     }
     if (rule.nav.requires && !context[rule.nav.requires]) {
@@ -991,7 +994,7 @@ export function listStaffNavItems(
     const unlessAllowed = rule.nav.unlessAllowed;
     if (unlessAllowed) {
       const other = STAFF_ROUTE_RULES.find((candidate) => candidate.id === unlessAllowed);
-      if (other && ruleAllows(other, role, capabilities)) {
+      if (other && ruleAllows(other, role, hasCapability)) {
         continue;
       }
     }

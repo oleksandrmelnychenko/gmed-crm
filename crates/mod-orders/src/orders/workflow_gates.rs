@@ -225,41 +225,46 @@ pub(super) async fn load_followup_visits<'e, E>(
 where
     E: sqlx::PgExecutor<'e>,
 {
-    load_followup_visits_scoped(executor, order_id, false).await
+    Ok(load_followup_visits_scoped(executor, &[order_id], false)
+        .await?
+        .remove(&order_id)
+        .unwrap_or_default())
 }
 
 pub(super) async fn load_followup_visits_scoped<'e, E>(
     executor: E,
-    order_id: Uuid,
+    order_ids: &[Uuid],
     released_only: bool,
-) -> Result<Vec<FollowupVisit>, sqlx::Error>
+) -> Result<std::collections::HashMap<Uuid, Vec<FollowupVisit>>, sqlx::Error>
 where
     E: sqlx::PgExecutor<'e>,
 {
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        r#"SELECT id, date, status, {FOLLOWUP_VISIT_MILESTONE_SQL} AS milestone
+        r#"SELECT order_id, id, date, status, {FOLLOWUP_VISIT_MILESTONE_SQL} AS milestone
            FROM appointments
-           WHERE order_id = $1
+           WHERE order_id = ANY($1)
              AND (checklist_phase = 'followup' OR care_path_kind = 'followup')
              AND status <> 'cancelled'
              AND (NOT $2 OR portal_released_at IS NOT NULL)
            ORDER BY date, created_at, id"#
     )))
-    .bind(order_id)
+    .bind(order_ids)
     .bind(released_only)
     .fetch_all(executor)
     .await?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|row| {
-            Some(FollowupVisit {
-                id: row.try_get("id").ok()?,
-                milestone: row.try_get("milestone").unwrap_or_default(),
-                date: row.try_get("date").ok()?,
-                status: row.try_get("status").unwrap_or_default(),
-            })
-        })
-        .collect())
+    let mut visits = std::collections::HashMap::<Uuid, Vec<FollowupVisit>>::new();
+    for row in rows {
+        visits
+            .entry(row.try_get("order_id")?)
+            .or_default()
+            .push(FollowupVisit {
+                id: row.try_get("id")?,
+                milestone: row.try_get("milestone")?,
+                date: row.try_get("date")?,
+                status: row.try_get("status")?,
+            });
+    }
+    Ok(visits)
 }
 
 pub(super) fn followup_milestone_visits<'a>(
@@ -502,37 +507,37 @@ pub(super) async fn load_order_completion_blockers(
     Ok(reasons)
 }
 
-pub(super) async fn load_order_billing_closure_blockers(
+pub(super) async fn load_order_billing_closure_batch(
     state: &AppState,
-    order_id: Uuid,
-) -> Result<Vec<String>, axum::response::Response> {
-    let row = sqlx::query(
-        r#"SELECT
+    order_ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, Vec<String>>, axum::response::Response> {
+    let rows = sqlx::query(
+        r#"SELECT scope.id AS scope_id,
                (SELECT COUNT(*) FROM order_leistungen
-                 WHERE order_id = $1 AND status = 'approved'
+                 WHERE order_id = scope.id AND status = 'approved'
                    AND billing_waived_at IS NULL
                    -- Recorded as not billed to the patient (2026-12-01).
                    AND patient_billable) AS approved_uninvoiced,
                (SELECT COUNT(*) FROM invoices
-                 WHERE order_id = $1 AND status = 'draft') AS draft_invoices,
+                 WHERE order_id = scope.id AND status = 'draft') AS draft_invoices,
                COALESCE((
                    SELECT array_agg(
                               COALESCE(NULLIF(BTRIM(invoice_number), ''), id::text)
                               || '|' || status
                               ORDER BY created_at, id)
                    FROM invoices
-                   WHERE order_id = $1
+                   WHERE order_id = scope.id
                      AND status IN ('sent', 'partially_paid', 'overdue')
                ), ARRAY[]::text[]) AS unpaid_invoices,
                EXISTS(
                    SELECT 1 FROM quotes
-                   WHERE order_id = $1
+                   WHERE order_id = scope.id
                      AND status NOT IN ('rejected', 'expired', 'superseded')
                ) AS has_open_quote,
                (SELECT COUNT(*)
                   FROM concierge_services cs
                   LEFT JOIN appointments a ON a.id = cs.appointment_id
-                  WHERE COALESCE(cs.order_id, a.order_id) = $1
+                  WHERE COALESCE(cs.order_id, a.order_id) = scope.id
                     AND cs.billing_status = 'ready'
                     AND cs.status <> 'cancelled'
                     AND cs.unit_price IS NOT NULL
@@ -559,7 +564,8 @@ pub(super) async fn load_order_billing_closure_blockers(
                overage.approved_unbilled,
                overage.approved_unpriced,
                overage.pending
-           FROM (
+           FROM unnest($1::uuid[]) scope(id)
+           CROSS JOIN LATERAL (
                SELECT COUNT(*) FILTER (WHERE consumption.approval_status = 'approved'
                                          AND consumption.invoice_id IS NULL
                                          AND consumption.unit_price_net_snapshot > 0) AS approved_unbilled,
@@ -570,20 +576,27 @@ pub(super) async fn load_order_billing_closure_blockers(
                FROM service_package_consumptions consumption
                JOIN patient_service_packages patient_package
                  ON patient_package.id = consumption.patient_service_package_id
-               WHERE COALESCE(consumption.order_id, patient_package.order_id) = $1
+               WHERE COALESCE(consumption.order_id, patient_package.order_id) = scope.id
                  AND consumption.overage_quantity > 0
            ) overage"#,
     )
-    .bind(order_id)
-    .fetch_one(&state.db)
+    .bind(order_ids)
+    .fetch_all(&state.db)
     .await
     .map_err(|error| {
-        tracing::error!(error = %error, order_id = %order_id, "load order billing closure state");
+        tracing::error!(error = %error, order_count = order_ids.len(), "load order billing closure state");
         err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to validate order billing",
         )
     })?;
+    Ok(rows
+        .iter()
+        .map(|row| (row.get("scope_id"), billing_closure_reasons_for_row(row)))
+        .collect())
+}
+
+fn billing_closure_reasons_for_row(row: &sqlx::postgres::PgRow) -> Vec<String> {
     let approved_uninvoiced: i64 = row.try_get("approved_uninvoiced").unwrap_or(0);
     let draft_invoices: i64 = row.try_get("draft_invoices").unwrap_or(0);
     let unpaid_invoices: Vec<String> = row.try_get("unpaid_invoices").unwrap_or_default();
@@ -599,7 +612,7 @@ pub(super) async fn load_order_billing_closure_blockers(
         row.try_get("pending").unwrap_or(0),
         row.try_get("has_open_quote").unwrap_or(false),
     ));
-    Ok(reasons)
+    reasons
 }
 
 pub(super) fn package_overage_closure_reasons(

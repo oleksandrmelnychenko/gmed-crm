@@ -6,7 +6,7 @@ use crate::state::AppState;
 
 #[allow(unused_imports)]
 pub use gmed_mod_invoices::patient_financials::{
-    INVOICE_RECIPIENT_VALUE, THIRD_PARTY_PAYER, staff_balance_summary,
+    INVOICE_RECIPIENT_VALUE, THIRD_PARTY_PAYER, staff_balance_summaries, staff_balance_summary,
 };
 
 #[derive(Clone, Copy)]

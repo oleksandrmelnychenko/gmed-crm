@@ -1746,12 +1746,26 @@ async fn verify_signer_defaults(state: &AppState, auth: &AuthUser) {
     );
     sqlx::query(
         r#"UPDATE leads
-           SET date_of_birth = '2015-01-01',
+           SET date_of_birth = CURRENT_DATE - INTERVAL '11 years',
                email = 'family@example.org',
                trusted_contacts = '[{"name":"Anna Beispiel","email":"family@example.org","relation":"parent"}]'::jsonb
            WHERE id = $1"#,
     )
     .bind(lead_id)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    // A contact without a stable ID cannot be selected as a signing representative.
+    let unidentified = defaults::suggested(state, &manager, &source, SignerPolicy::Flexible)
+        .await
+        .unwrap()
+        .remove(0);
+    assert!(unidentified.first_name.is_empty() && unidentified.email.is_empty());
+    sqlx::query(
+        "UPDATE leads SET trusted_contacts = jsonb_set(trusted_contacts, '{0,id}', to_jsonb($2::uuid)) WHERE id = $1",
+    )
+    .bind(lead_id)
+    .bind(Uuid::new_v4())
     .execute(&state.db)
     .await
     .unwrap();

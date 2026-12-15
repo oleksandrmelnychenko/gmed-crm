@@ -2019,3 +2019,64 @@ async fn releasing_the_plan_does_not_count_as_a_changed_visit() {
     assert_eq!(status, StatusCode::OK, "{detail:?}");
     assert!(last_change(&detail) > unlogged, "{detail}");
 }
+
+#[tokio::test]
+async fn portal_followup_page_keeps_fifty_orders_sorted_and_scoped() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("followup-page");
+    let patient = seed_patient(&pool, admin_id, &tag).await;
+    let user = seed_user(&pool, &tag, "patient").await;
+    seed_patient_assignment(&pool, patient, user, admin_id).await;
+    sqlx::query(
+        r#"INSERT INTO orders(order_number,patient_id,phase,status,created_by,updated_at)
+           SELECT $1::text || i::text, $2, 'closure', 'active', $3, now() - (i / 10) * interval '1 day'
+           FROM generate_series(1,51) i"#,
+    )
+    .bind(&tag)
+    .bind(patient)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO appointments(patient_id,order_id,appointment_type,title,date,status,checklist_phase,created_by,portal_released_at)
+           SELECT patient_id, id, 'medical', '1-week follow-up check-in',
+                  CURRENT_DATE + (row_number() OVER (ORDER BY id))::int, 'planned', 'followup', $2,
+                  CASE WHEN row_number() OVER (ORDER BY updated_at DESC, id) = 1 THEN now() END
+           FROM orders WHERE patient_id = $1 AND phase = 'closure'"#,
+    )
+    .bind(patient)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // seed_patient also creates an execution-phase order for the portal subscription.
+    let expected: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM orders WHERE patient_id = $1 AND phase = 'closure' ORDER BY updated_at DESC, id",
+    )
+    .bind(patient)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        "/api/v1/me/followup-milestones",
+        &auth_header_for(user, "patient"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = body.as_array().unwrap();
+    assert_eq!(expected.len(), 51);
+    assert_eq!(rows.len(), 50);
+    for (index, (row, id)) in rows.iter().zip(expected).enumerate() {
+        assert_eq!(row["order_id"], id.to_string(), "index {index}");
+        let released = index == 0;
+        assert_eq!(row["followup_appointments_total"], i64::from(released));
+        assert_eq!(row["reminder_anchor_appointment_id"].is_string(), released);
+        assert!(row["billing_closure_reasons"].is_null());
+    }
+}

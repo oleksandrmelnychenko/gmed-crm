@@ -58,7 +58,7 @@ export type VideoCallError =
   | "appointment_not_online"
   | "lead_no_portal_access";
 export type VideoCallNotice = {
-  kind: "declined" | "ended" | "staff_left" | "appointment_changed" | "recording_saved" | "recording_failed";
+  kind: "declined" | "ended" | "staff_left" | "appointment_changed" | "recording_saved" | "recording_limit" | "recording_consent_failed" | "recording_failed";
   name?: string;
 };
 export type VideoCallRecordingStatus = "idle" | "requesting" | "recording" | "uploading";
@@ -335,6 +335,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   let recorderRequestedAt: string | null = null;
   let recordingGeneration = 0;
   const finishingRecordings = new Set<string>();
+  let stoppedRequest: string | null = null;
   /** Bumped by everything that makes earlier answers stale. */
   let epoch = 0;
   let refreshSeq = 0;
@@ -539,13 +540,18 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     activityTimer = deps.setTimer(tick, ACTIVITY_INTERVAL_MS);
   };
 
-  const stopAndUploadRecording = async (callId: string, cancelOnServer: boolean): Promise<void> => {
+  const stopAndUploadRecording = async (
+    callId: string,
+    cancelOnServer: boolean,
+    reachedLimit = false,
+  ): Promise<void> => {
     if (finishingRecordings.has(callId)) return;
     const activeRecorder = recorder;
     const requestedAt = recorderRequestedAt ?? base.call?.recording?.requested_at;
+    if (requestedAt) stoppedRequest = callId + ":" + requestedAt;
     const generation = recordingGeneration;
     const owner = deps.me()?.id;
-    const stillSignedIn = () => generation === recordingGeneration && owner && deps.me()?.id === owner;
+    const stillSignedIn = () => generation === recordingGeneration && !!owner && deps.me()?.id === owner;
     finishingRecordings.add(callId);
     recorder = null;
     recorderCallId = null;
@@ -575,10 +581,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       }
       if (generation === recordingGeneration) finishingRecordings.delete(callId);
       if (stillSignedIn() && (!base.call || base.call.id === callId)) {
-        publish({
-          recordingStatus: "idle",
-          ...(activeRecorder ? { notice: { kind: saved ? "recording_saved" : "recording_failed" } as VideoCallNotice } : {}),
-        });
+        const kind = !saved ? "recording_failed" : reachedLimit ? "recording_limit" : "recording_saved";
+        publish(activeRecorder ? { recordingStatus: "idle", notice: { kind } } : { recordingStatus: "idle" });
       }
     }
   };
@@ -602,7 +606,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       recorderRequestedAt = null;
       publish({ recordingStatus: "idle" });
     }
-    if (!mine) {
+    // If cancellation failed, an old poll must never start the recorder again.
+    if (!mine || stoppedRequest === call.id + ":" + rec.requested_at) {
       if (base.recordingStatus === "requesting") publish({ recordingStatus: "idle" });
       return;
     }
@@ -622,8 +627,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         room,
         (userId) => base.call?.participants.find((p) => p.user_id === userId)?.name ?? "",
         mayRecord,
-        () => {
-          if (recorder === handle) void stopAndUploadRecording(call.id, true);
+        (reason) => {
+          if (recorder === handle) void stopAndUploadRecording(call.id, true, reason === "limit");
         },
       );
       if (!handle) {
@@ -1292,7 +1297,13 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     async requestRecording() {
       const call = base.call;
       if (!call || !inCall() || !deps.api.requestVideoCallRecording) return;
-      const answer = await deps.api.requestVideoCallRecording(call.id);
+      let answer: VideoCall;
+      try {
+        answer = await deps.api.requestVideoCallRecording(call.id);
+      } catch {
+        if (base.call?.id === call.id) publish({ notice: { kind: "recording_failed" } });
+        return;
+      }
       if (base.call?.id !== call.id) return;
       applyMutation(answer);
       syncRecorderWithCall(answer);
@@ -1301,7 +1312,16 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     async respondRecordingConsent(consent) {
       const call = base.call;
       if (!call || !inCall() || !deps.api.respondVideoCallRecordingConsent) return;
-      const answer = await deps.api.respondVideoCallRecordingConsent(call.id, consent, call.recording?.requested_at);
+      let answer: VideoCall;
+      try {
+        answer = await deps.api.respondVideoCallRecordingConsent(call.id, consent, call.recording?.requested_at);
+      } catch {
+        if (base.call?.id === call.id) {
+          publish({ notice: { kind: "recording_consent_failed" } });
+          await refresh();
+        }
+        return;
+      }
       if (base.call?.id !== call.id) return;
       applyMutation(answer);
       syncRecorderWithCall(answer);
@@ -1320,6 +1340,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     reset() {
       recordingGeneration += 1;
       finishingRecordings.clear();
+      stoppedRequest = null;
       recorderRequestedAt = null;
       recorder?.abort();
       recorder = null;

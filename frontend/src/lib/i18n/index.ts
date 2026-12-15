@@ -1719,6 +1719,12 @@ const fallbackCatalog = new Proxy<Record<string, unknown>>(
   },
 ) as unknown as Translations;
 
+// Separate functions keep Vite's modulepreload dependencies specific to each language.
+const catalogLoaders = {
+  de: async () => (await import("./de")).de,
+  ru: async () => (await import("./ru")).ru,
+};
+
 /**
  * Dynamically loads one language bundle (`de` or `ru`) on demand so cold boot
  * only ships the active UI language. Called in `main.tsx` before mount and in
@@ -1729,18 +1735,15 @@ export async function ensureLangLoaded(lang: Lang): Promise<Translations> {
   if (existing) return existing;
   const pending = loadingCatalogs[lang];
   if (pending) return pending;
-  const loader = (
-    lang === "de"
-      ? import("./de").then((module) => module.de)
-      : import("./ru").then((module) => module.ru)
-  ).then((catalog) => {
+  const loader = catalogLoaders[lang]().then((catalog) => {
     loadedCatalogs[lang] = catalog;
-    delete loadingCatalogs[lang];
     catalogRevision += 1;
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event(LANG_EVENT));
     }
     return catalog;
+  }).finally(() => {
+    delete loadingCatalogs[lang];
   });
   loadingCatalogs[lang] = loader;
   return loader;

@@ -14,7 +14,7 @@ import type { PortalLabChartCanvasProps } from "./portal-lab-chart-canvas";
 const LazyPortalLabChartCanvas = lazy(async () => {
   const [{ PortalLabChartCanvas }, recharts] = await Promise.all([
     import("./portal-lab-chart-canvas"),
-    import("recharts"),
+    import("@/lib/chart-components"),
   ]);
   function BoundPortalLabChartCanvas(props: Omit<PortalLabChartCanvasProps, "recharts">) {
     return <PortalLabChartCanvas {...props} recharts={recharts} />;

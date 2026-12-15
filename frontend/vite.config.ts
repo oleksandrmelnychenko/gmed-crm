@@ -113,6 +113,12 @@ export default defineConfig(({ mode, command }) => {
         output: {
           codeSplitting: {
             groups: [
+              // Keep translated domain tables cacheable separately from the UI shell.
+              ...['de', 'ru'].map((lang) => ({
+                name: 'catalog-' + lang,
+                test: (id: string) => id.includes('/i18n/catalogs/') && id.endsWith('.' + lang + '.ts'),
+                priority: 30,
+              })),
               {
                 name: 'vendor-react',
                 test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|react-router|react-router-dom)[\\/]/,

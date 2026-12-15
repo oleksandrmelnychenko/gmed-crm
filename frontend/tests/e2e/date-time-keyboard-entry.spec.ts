@@ -93,6 +93,23 @@ async function typeIntoPicker(page: Page, field: Locator, digits: string) {
 }
 
 test.describe("keyboard entry of dates and times", () => {
+  test("a mistyped day is rejected until corrected, without changing 32 to 31", async ({ page }) => {
+    const sheet = await openNewAppointmentSheet(page);
+    const date = sheet.getByRole("group", { name: /^Datum/ });
+    const input = pickerValueInput(sheet, /^Datum/);
+    await typeIntoPicker(page, date, "32012026");
+    await page.keyboard.press("Tab");
+    await expect(input).toHaveValue("32.01.2026");
+    await expect(date).toHaveAttribute("aria-invalid", "true");
+    await expect(input).toHaveJSProperty("willValidate", true);
+    expect(await input.evaluate((node: HTMLInputElement) => node.validity.customError)).toBe(true);
+    await typeIntoPicker(page, date, "31");
+    await page.keyboard.press("Tab");
+    await expect(input).toHaveValue("31.01.2026");
+    await expect(date).not.toHaveAttribute("aria-invalid", "true");
+    expect(await input.evaluate((node: HTMLInputElement) => node.validity.customError)).toBe(false);
+  });
+
   test("appointment date and times can be typed; time lists close and open one at a time", async ({ page }) => {
     const sheet = await openNewAppointmentSheet(page);
 

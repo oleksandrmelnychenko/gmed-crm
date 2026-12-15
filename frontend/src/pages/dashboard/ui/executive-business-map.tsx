@@ -46,7 +46,7 @@ const ExecutiveSparkline = lazy(async () => {
     Line,
     LineChart,
     ResponsiveContainer,
-  } = await import("recharts");
+  } = await import("@/lib/chart-components");
 
   return {
     default: function ExecutiveSparkline({ data, tone }: { data: TrendDatum[]; tone: "good" | "warning" | "danger" }) {
@@ -85,7 +85,7 @@ const ExecutiveCashChart = lazy(async () => {
     Tooltip,
     XAxis,
     YAxis,
-  } = await import("recharts");
+  } = await import("@/lib/chart-components");
 
   return {
     default: function ExecutiveCashChart({ data, locale, labels }: { data: CashDatum[]; locale: string; labels: { inflow: string; outflow: string; net: string } }) {

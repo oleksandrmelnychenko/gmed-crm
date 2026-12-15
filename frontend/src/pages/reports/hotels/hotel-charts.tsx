@@ -1,6 +1,6 @@
 import { memo, use } from "react";
 import { ChartBar, ChartColumnStacked } from "lucide-react";
-import type * as RechartsModule from "recharts";
+import type * as RechartsModule from "@/lib/chart-components";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import type { Lang } from "@/lib/i18n";
@@ -17,7 +17,7 @@ const COMPACT_NUMBER_OPTIONS: Intl.NumberFormatOptions = { notation: "compact" }
 let rechartsPromise: Promise<typeof RechartsModule> | null = null;
 function loadRecharts() {
   if (!rechartsPromise) {
-    rechartsPromise = import("recharts");
+    rechartsPromise = import("@/lib/chart-components");
   }
   return rechartsPromise;
 }

@@ -6,40 +6,20 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-#[allow(dead_code)]
 use crate::support;
 use gmed_server::auth::jwt;
 
 const TEST_SECRET: &str = "test-secret-at-least-32-characters-long!!";
 
 async fn test_context() -> Option<(axum::Router, PgPool, Uuid)> {
-    let url = std::env::var("AUDIT_TEST_DATABASE_URL")
-        .expect("Set AUDIT_TEST_DATABASE_URL to the isolated schema-only audit DB");
-    assert!(
-        url.contains("@127.0.0.1:55497/accounting_audit_20260907")
-            || url.contains("@gmed-accounting-integrity-pg/accounting_audit_20260907")
-    );
-    let pool = gmed_db::pool_options()
-        .max_connections(4)
-        .connect_with(url.parse().unwrap())
-        .await
-        .expect("Audit database must be available");
+    // Each test gets its own migrated database and the same synthetic issuer
+    // settings as the rest of the billing suite. Never reuse another case's users.
+    let context = support::suite_context(TEST_SECRET).await?;
+    let pool = context.pool;
     let admin = seed_user(&pool, &unique_tag("audit-ceo"), "ceo").await;
     sqlx::query("INSERT INTO company_financial_accounts(name,account_type,currency,opening_balance,opening_balance_on,is_default,created_by) SELECT 'Audit default bank','bank','EUR',0,'2020-01-01',true,$1 WHERE NOT EXISTS(SELECT 1 FROM company_financial_accounts WHERE currency='EUR' AND is_default)")
         .bind(admin).execute(&pool).await.unwrap();
-    let state = gmed_server::state::AppState::new(
-        pool.clone(),
-        TEST_SECRET,
-        gmed_server::settings::SettingsCache::new(gmed_server::settings::TokenSettings::default()),
-    )
-    .with_audit_sender(gmed_server::audit::spawn_writer(
-        pool.clone(),
-        "audit-test-only".to_string(),
-    ));
-    let app = gmed_server::build_app_for_role_contract_tests(state).layer(axum::Extension(
-        axum::extract::ConnectInfo("127.0.0.1:40123".parse::<std::net::SocketAddr>().unwrap()),
-    ));
-    Some((app, pool, admin))
+    Some((context.app, pool, admin))
 }
 
 fn unique_tag(prefix: &str) -> String {
@@ -270,7 +250,6 @@ async fn credit(app: &axum::Router, bearer: &str, invoice: Uuid) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "Audit: paid status survives credit reversal after a cash refund"]
 async fn audit_refunded_invoice_must_reopen_after_credit_reversal() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let invoice = seed_invoice(
@@ -307,7 +286,6 @@ async fn audit_refunded_invoice_must_reopen_after_credit_reversal() {
 }
 
 #[tokio::test]
-#[ignore = "Audit: allocated advance receipt can be reversed without releasing its allocation"]
 async fn audit_allocated_advance_payment_reversal_must_be_blocked() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let advance = seed_invoice(
@@ -321,6 +299,9 @@ async fn audit_allocated_advance_payment_reversal_must_be_blocked() {
         false,
     )
     .await;
+    // Record cash before there is a final invoice. Otherwise the payment
+    // automatically allocates the advance before the explicit request below.
+    let payment = record_payment(&app, &bearer, advance, Uuid::new_v4(), 100, "advance").await;
     let target = seed_invoice(
         &pool,
         order,
@@ -332,7 +313,6 @@ async fn audit_allocated_advance_payment_reversal_must_be_blocked() {
         false,
     )
     .await;
-    let payment = record_payment(&app, &bearer, advance, Uuid::new_v4(), 100, "advance").await;
     let (status, body) = json_request(
         &app,
         "POST",
@@ -374,7 +354,6 @@ async fn audit_allocated_advance_payment_reversal_must_be_blocked() {
 }
 
 #[tokio::test]
-#[ignore = "Audit: company position omits refundable cash credits on settlement invoices"]
 async fn audit_company_position_must_include_invoice_cash_credit() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let invoice = seed_invoice(
@@ -422,7 +401,6 @@ async fn audit_company_position_must_include_invoice_cash_credit() {
 }
 
 #[tokio::test]
-#[ignore = "Audit: reversal date can precede the receipt date"]
 async fn audit_payment_reversal_must_not_precede_receipt() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let invoice = seed_invoice(
@@ -454,7 +432,6 @@ async fn audit_payment_reversal_must_not_precede_receipt() {
 }
 
 #[tokio::test]
-#[ignore = "Audit: reversal posts to current default account instead of the receipt account"]
 async fn audit_payment_reversal_must_use_original_financial_account() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let invoice = seed_invoice(
@@ -493,7 +470,6 @@ async fn audit_payment_reversal_must_use_original_financial_account() {
 }
 
 #[tokio::test]
-#[ignore = "Audit: draft invoices incorrectly contribute to order outstanding balance"]
 async fn audit_draft_invoice_must_not_be_patient_debt() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let _invoice = seed_invoice_with_options(
@@ -526,7 +502,6 @@ async fn audit_draft_invoice_must_not_be_patient_debt() {
 }
 
 #[tokio::test]
-#[ignore = "Audit: non-EUR invoice response omits its currency"]
 async fn audit_invoice_must_expose_its_order_currency() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     sqlx::query("UPDATE orders SET currency='USD' WHERE id=$1")
@@ -561,7 +536,6 @@ async fn audit_invoice_must_expose_its_order_currency() {
 }
 
 #[tokio::test]
-#[ignore = "Positive control; requires the disposable audit database"]
 async fn audit_control_partial_payment_replay_and_overpayment() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let invoice = seed_invoice(
@@ -607,7 +581,6 @@ async fn audit_control_partial_payment_replay_and_overpayment() {
 }
 
 #[tokio::test]
-#[ignore = "Audit: independently rounded partial receipts do not preserve total VAT"]
 async fn audit_partial_payments_must_preserve_invoice_vat_total() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let invoice = seed_invoice(
@@ -656,7 +629,6 @@ async fn accounting_migrations_must_bootstrap_from_empty_database() {
 }
 
 #[tokio::test]
-#[ignore = "Requires explicit disposable audit database"]
 async fn audit_reversal_preserves_exact_vat_and_inactive_account() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let invoice = seed_invoice(
@@ -719,7 +691,6 @@ async fn audit_reversal_preserves_exact_vat_and_inactive_account() {
 }
 
 #[tokio::test]
-#[ignore = "Requires explicit disposable audit database"]
 async fn audit_refund_reversal_preserves_original_account() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let invoice = seed_invoice(
@@ -761,7 +732,6 @@ async fn audit_refund_reversal_preserves_original_account() {
 }
 
 #[tokio::test]
-#[ignore = "Requires explicit disposable audit database"]
 async fn audit_ledger_keeps_currencies_separate() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let eur = seed_invoice(
@@ -818,7 +788,6 @@ async fn audit_ledger_keeps_currencies_separate() {
 }
 
 #[tokio::test]
-#[ignore = "Requires explicit disposable audit database"]
 async fn audit_released_advance_remains_in_historical_statement() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let source = seed_invoice_with_options(
@@ -892,7 +861,6 @@ async fn audit_released_advance_remains_in_historical_statement() {
 }
 
 #[tokio::test]
-#[ignore = "Requires explicit disposable audit database"]
 async fn audit_orderless_expense_appears_in_patient_statement_and_summary() {
     let (app, pool, admin, patient, _order, bearer) = audit_case().await;
     let provider: Uuid = sqlx::query_scalar(
@@ -930,7 +898,6 @@ async fn audit_orderless_expense_appears_in_patient_statement_and_summary() {
 }
 
 #[tokio::test]
-#[ignore = "Requires explicit disposable audit database"]
 async fn audit_draft_invoice_cannot_consume_an_advance() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let source = seed_invoice(
@@ -976,7 +943,6 @@ async fn audit_draft_invoice_cannot_consume_an_advance() {
 }
 
 #[tokio::test]
-#[ignore = "Requires explicit disposable audit database"]
 async fn audit_payment_deadline_notifies_once_without_blocking_work() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     sqlx::query("UPDATE orders SET total_estimated=100 WHERE id=$1")
@@ -1011,6 +977,14 @@ async fn audit_payment_deadline_notifies_once_without_blocking_work() {
         pool.clone(),
         TEST_SECRET,
         gmed_server::settings::SettingsCache::new(gmed_server::settings::TokenSettings::default()),
+    );
+    // The fixture signs via SQL after the commercial-basis request. Deliver
+    // that transition once, then assert the next scheduler tick is a no-op.
+    assert!(
+        gmed_server::services::order_payment_tracking::sync_notifications(&state, Some(order))
+            .await
+            .unwrap()
+            > 0
     );
     assert_eq!(
         gmed_server::services::order_payment_tracking::sync_notifications(&state, Some(order))
@@ -1097,7 +1071,21 @@ async fn audit_payment_deadline_notifies_once_without_blocking_work() {
         Some(json!({"prepayment_due_at":"2027-01-10T12:00:00+02:00"})),
     )
     .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "order_signed_terms_change");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order}/commercial-basis"),
+        &bearer,
+        Some(json!({
+            "prepayment_due_at": "2027-01-10T12:00:00+02:00",
+            "confirm_signature_reset": true
+        })),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["signature_reset"], true);
     let saved =
         chrono::DateTime::parse_from_rfc3339(body["prepayment_due_at"].as_str().unwrap()).unwrap();
     assert_eq!(
@@ -1134,7 +1122,6 @@ async fn audit_payment_deadline_notifies_once_without_blocking_work() {
 }
 
 #[tokio::test]
-#[ignore = "Requires explicit disposable audit database"]
 async fn audit_quote_manual_flag_is_not_a_payment() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     let quote:Uuid=sqlx::query_scalar("INSERT INTO quotes(order_id,quote_number,total_net,total_vat,total_gross,status,paid_amount,line_items,created_by) VALUES($1,$2,84.03,15.97,100,'draft',100,'[]',$3) RETURNING id").bind(order).bind(unique_tag("legacy-quote")).bind(admin).fetch_one(&pool).await.unwrap();
@@ -1186,7 +1173,6 @@ async fn audit_quote_manual_flag_is_not_a_payment() {
 }
 
 #[tokio::test]
-#[ignore = "Requires explicit disposable audit database"]
 async fn audit_reversal_to_zero_still_notifies_for_an_unsigned_order() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
     sqlx::query("UPDATE orders SET prepayment_required=true,prepayment_amount=100,total_estimated=100 WHERE id=$1")
