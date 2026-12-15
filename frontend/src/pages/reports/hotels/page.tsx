@@ -933,6 +933,7 @@ function HotelStatisticsPageContent() {
     }
     setInvalidDatesError(false);
     setPeriod({ from: draft.from, to: draft.to });
+    setVersion((value) => value + 1);
     setSelected(null);
   }, []);
   const handleRefresh = useCallback(() => {

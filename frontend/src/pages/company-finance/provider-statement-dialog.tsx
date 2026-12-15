@@ -133,7 +133,14 @@ function ProviderStatementDialogContent({
     loadFailedRef.current = text.loadFailed;
   }, [lang, text.loadFailed]);
 
-  useFinanceAutoRefresh(() => setReloadToken((current) => current + 1), loading, true);
+  useFinanceAutoRefresh(
+    () => {
+      setLoading(true);
+      setReloadToken((current) => current + 1);
+    },
+    loading,
+    true,
+  );
 
   useEffect(() => {
     let active = true;

@@ -1487,9 +1487,9 @@ test.describe("patient portal smoke flows", () => {
         name: /Zahlungsnachweis hochladen|Загрузить подтверждение оплаты|Upload payment proof/i,
       })
       .click();
-    const proofDialog = page
-      .getByRole("dialog")
-      .filter({ hasText: /Zahlungsnachweis hochladen|Upload payment proof/i });
+    const proofDialog = page.getByRole("dialog", {
+      name: /Zahlungsnachweis hochladen|Загрузить подтверждение оплаты|Upload payment proof/i,
+    });
     await expect(proofDialog).toBeVisible();
     const proofDialogBox = await proofDialog.boundingBox();
     expect(proofDialogBox?.width ?? 0).toBeLessThanOrEqual(374);
@@ -1522,19 +1522,27 @@ test("guardian selects a child and switches documents without sharing cached dat
     if (new URL(request.url()).pathname === "/api/v1/me/documents") requests.push(request.headers()["x-patient-id"] ?? "");
   });
   await page.goto("/documents");
-  const selector = page.getByRole("combobox", { name: "Patient / Patientin", exact: true });
-  await expect(selector).toHaveText("Bitte auswählen");
+  const switcher = page.getByTestId("portal-patient-switcher");
+  const miaTab = switcher.getByRole("button", { name: /Mia Muster/ });
+  const benTab = switcher.getByRole("button", { name: /Ben Muster/ });
+  await expect(switcher).toBeVisible();
+  await expect(miaTab).not.toHaveAttribute("aria-current", "page");
+  await expect(benTab).not.toHaveAttribute("aria-current", "page");
   await expect(page.getByText("Wählen Sie, für wen Sie das Portal öffnen möchten.")).toBeVisible();
   expect(requests).toEqual([]);
-  await chooseComboboxOption(page, selector, /Mia Muster/);
+  await miaTab.click();
+  await expect(miaTab).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("Report for Mia Muster", { exact: true })).toBeVisible();
-  await chooseComboboxOption(page, selector, /Ben Muster/);
+  await benTab.click();
+  await expect(benTab).toHaveAttribute("aria-current", "page");
+  await expect(miaTab).not.toHaveAttribute("aria-current", "page");
   await expect(page.getByText("Report for Ben Muster", { exact: true })).toBeVisible();
   await expect(page.getByText("Report for Mia Muster", { exact: true })).toHaveCount(0);
   await page.reload();
-  await expect(selector).toContainText("Ben Muster");
+  await expect(benTab).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("Report for Ben Muster", { exact: true })).toBeVisible();
-  await chooseComboboxOption(page, selector, /Mia Muster/);
+  await miaTab.click();
+  await expect(miaTab).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("Report for Mia Muster", { exact: true })).toBeVisible();
   expect(requests).toEqual([patients[0].id, patients[1].id, patients[1].id, patients[0].id]);
 });

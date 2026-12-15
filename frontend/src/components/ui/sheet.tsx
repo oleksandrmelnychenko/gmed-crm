@@ -40,29 +40,43 @@ function Sheet({
   const actionsRef = React.useRef<SheetPrimitive.Root.Actions | null>(null)
   const allowConfirmedDismissRef = React.useRef(false)
   const pendingConfirmActionRef = React.useRef<(() => void) | null>(null)
+  const dirtyPublishTimerRef = React.useRef<number | null>(null)
   const [internalDirty, setInternalDirty] = React.useState(false)
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(Boolean(props.defaultOpen))
   const [resetVersion, bumpResetVersion] = React.useReducer((version: number) => version + 1, 0)
   const [confirmOpen, setConfirmOpen] = React.useState(false)
   const isOpen = open ?? uncontrolledOpen
+  const isOpenRef = React.useRef(isOpen)
   const getCurrentDirty = React.useCallback(
     () => isOverlayDirty(dirty, dirtyTracker.isDirty()),
     [dirty, dirtyTracker],
   )
 
-  React.useEffect(() => {
+  const clearPendingDirtyPublish = React.useCallback(() => {
+    if (dirtyPublishTimerRef.current !== null) {
+      window.clearTimeout(dirtyPublishTimerRef.current)
+      dirtyPublishTimerRef.current = null
+    }
+  }, [])
+
+  React.useEffect(() => clearPendingDirtyPublish, [clearPendingDirtyPublish])
+
+  React.useLayoutEffect(() => {
+    isOpenRef.current = isOpen
     if (dirty === false || isOpen === false) {
+      clearPendingDirtyPublish()
       dirtyTracker.reset()
       bumpResetVersion()
       setInternalDirty(false)
     }
-  }, [dirty, dirtyTracker, isOpen])
+  }, [clearPendingDirtyPublish, dirty, dirtyTracker, isOpen])
 
   const resetInternalDirty = React.useCallback(() => {
+    clearPendingDirtyPublish()
     dirtyTracker.reset()
     bumpResetVersion()
     setInternalDirty(false)
-  }, [dirtyTracker])
+  }, [clearPendingDirtyPublish, dirtyTracker])
 
   const closeAfterConfirmedDismiss = React.useCallback(() => {
     if (open !== undefined) {
@@ -119,14 +133,20 @@ function Sheet({
     setConfirmOpen(false)
   }, [])
   const updateField = React.useCallback((key: unknown, previous: string, current: string) => {
+    if (!isOpenRef.current) return
     const previousDirty = dirtyTracker.isDirty()
     dirtyTracker.update(key, previous, current)
     // Native capture runs before React commits the field value. Publish after
     // its onChange handler, while getCurrentDirty can still read synchronously.
     if (previousDirty !== dirtyTracker.isDirty()) {
-      window.setTimeout(() => setInternalDirty(dirtyTracker.isDirty()), 0)
+      clearPendingDirtyPublish()
+      dirtyPublishTimerRef.current = window.setTimeout(() => {
+        dirtyPublishTimerRef.current = null
+        if (!isOpenRef.current) return
+        setInternalDirty(dirtyTracker.isDirty())
+      }, 0)
     }
-  }, [dirtyTracker])
+  }, [clearPendingDirtyPublish, dirtyTracker])
   const dirtyContext = React.useMemo(
     () => ({ confirmDismiss, updateField, resetDirty: resetInternalDirty, resetVersion, requireChanges, isDirty: isOverlayDirty(dirty, internalDirty) }),
     [confirmDismiss, dirty, internalDirty, updateField, resetInternalDirty, resetVersion, requireChanges],

@@ -67,24 +67,27 @@ function breakfastDraftEquals(left: BreakfastDraft, right: BreakfastDraft) {
 
 function BreakfastEditorDialog({
   stay,
+  baseline,
   lang,
   editable,
   dirtyKey,
   onClose,
+  onPersisted,
   onSaved,
   onDirty,
 }: {
   stay: HotelStay;
+  baseline: BreakfastDraft;
   lang: Lang;
   editable: boolean;
   dirtyKey: string;
   onClose: () => void;
+  onPersisted: (draft: BreakfastDraft) => void;
   onSaved: () => void;
   onDirty: (id: string, dirty: boolean) => void;
 }) {
   const labels = breakfastCopy[lang];
-  const baseline = draftOf(stay);
-  const [draft, setDraft] = useState<BreakfastDraft>(() => draftOf(stay));
+  const [draft, setDraft] = useState<BreakfastDraft>(() => baseline);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const changed = !breakfastDraftEquals(draft, baseline);
@@ -152,6 +155,14 @@ function BreakfastEditorDialog({
           });
           savedOk = true;
           clearApiCache("/stats/reports/hotels");
+          onPersisted({
+            mode: body.breakfast_mode,
+            count: body.breakfast_count?.toString() ?? "",
+            amount: body.breakfast_total ?? "",
+            currency: body.breakfast_currency ?? stay.currency,
+            payer: body.breakfast_payer,
+            notes: body.breakfast_notes ?? "",
+          });
           onDirty(dirtyKey, false);
           onClose();
           onSaved();
@@ -333,7 +344,10 @@ export function BreakfastEditor({
 }) {
   const labels = breakfastCopy[lang];
   const [open, setOpen] = useState(false);
+  const [persisted, setPersisted] = useState<{ versionKey: string; draft: BreakfastDraft } | null>(null);
+  const versionKey = hotelBreakfastVersionKey(stay);
   const dirtyKey = hotelBreakfastDirtyKey(stay);
+  const baseline = persisted && persisted.versionKey === versionKey ? persisted.draft : draftOf(stay);
 
   return (
     <>
@@ -359,12 +373,14 @@ export function BreakfastEditor({
       </div>
       {open ? (
         <BreakfastEditorDialog
-          key={hotelBreakfastVersionKey(stay)}
+          key={versionKey}
           stay={stay}
+          baseline={baseline}
           lang={lang}
           editable={editable}
           dirtyKey={dirtyKey}
           onClose={() => setOpen(false)}
+          onPersisted={(savedDraft) => setPersisted({ versionKey, draft: savedDraft })}
           onSaved={onSaved}
           onDirty={onDirty}
         />

@@ -243,7 +243,14 @@ function ProviderSettlementDialogContent({
   const initializedRef = useRef(false);
   const [reloadToken, setReloadToken] = useState(0);
   const liabilityId = liability.id;
-  useFinanceAutoRefresh(() => setReloadToken((current) => current + 1), loading || paymentBusy || reversalBusy, true);
+  useFinanceAutoRefresh(
+    () => {
+      setLoading(true);
+      setReloadToken((current) => current + 1);
+    },
+    loading || paymentBusy || reversalBusy,
+    true,
+  );
   const settlementCurrency = settlement?.currency ?? null;
   useEffect(() => {
     if (!settlementCurrency) return;

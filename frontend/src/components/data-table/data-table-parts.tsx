@@ -562,17 +562,17 @@ function DataTableMobileCardInner<T>({
     <li
       aria-current={isActive ? "true" : undefined}
       data-state={isSelected ? "selected" : undefined}
+      tabIndex={hasRowClick ? 0 : undefined}
+      onClick={() => onRowClick(row)}
+      onDoubleClick={() => onRowDoubleClick(row)}
+      onKeyDown={(event) => {
+        if (!hasRowClick || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        onRowClick(row);
+      }}
       className="list-none [content-visibility:auto] [contain-intrinsic-size:auto_180px]"
     >
-      <div
-        tabIndex={hasRowClick ? 0 : undefined}
-        onClick={() => onRowClick(row)}
-        onDoubleClick={() => onRowDoubleClick(row)}
-        onKeyDown={(event) => {
-          if (!hasRowClick || (event.key !== "Enter" && event.key !== " ")) return;
-          event.preventDefault();
-          onRowClick(row);
-        }}
+      <article
         className={cn(
           "relative overflow-hidden rounded-xl border border-border/70 bg-card p-3 shadow-xs transition-colors",
           hasRowClick && "cursor-pointer active:bg-muted/45",
@@ -686,7 +686,7 @@ function DataTableMobileCardInner<T>({
             {detail}
           </div>
         ) : null}
-      </div>
+      </article>
     </li>
   );
 }

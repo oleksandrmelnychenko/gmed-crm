@@ -227,8 +227,13 @@ export function useOverlaySaveDisabled(requireChanges?: boolean) {
 export function useOverlayDirtyField(value: string) {
   const dirtyContext = React.useContext(OverlayDirtyContext)
   const updateField = dirtyContext?.updateField
+  const resetVersion = dirtyContext?.resetVersion
   const key = React.useId()
   const editedRef = React.useRef(false)
+
+  React.useLayoutEffect(() => {
+    editedRef.current = false
+  }, [resetVersion])
 
   React.useLayoutEffect(() => {
     if (editedRef.current) updateField?.(key, value, value)
@@ -279,16 +284,19 @@ export function useOverlayDirtyNativeListeners<T extends HTMLElement>() {
       const value = fieldValue(field)
       if (value !== null) baseline.set(field, value)
     }
-    const rememberFields = () => content.querySelectorAll(selector).forEach((field) => {
-      if (!ownsField(field)) return
-      if (!edited.has(field)) {
-        remember(field)
-        return
-      }
-      const current = fieldValue(field)
-      const initial = baseline.get(field)
-      if (current !== null && initial !== undefined) updateField(field, initial, current)
-    })
+    const rememberFields = () => {
+      if (content.hasAttribute("data-closed")) return
+      content.querySelectorAll(selector).forEach((field) => {
+        if (!ownsField(field)) return
+        if (!edited.has(field)) {
+          remember(field)
+          return
+        }
+        const current = fieldValue(field)
+        const initial = baseline.get(field)
+        if (current !== null && initial !== undefined) updateField(field, initial, current)
+      })
+    }
     rememberFields()
     const observer = new MutationObserver(rememberFields)
     observer.observe(content, {
@@ -299,9 +307,11 @@ export function useOverlayDirtyNativeListeners<T extends HTMLElement>() {
       attributeFilter: ["value", "checked"],
     })
     const beforeEdit = (event: Event) => {
+      if (content.hasAttribute("data-closed")) return
       if (event.target instanceof Element) remember(event.target)
     }
     const update = (event: Event) => {
+      if (content.hasAttribute("data-closed")) return
       const field = event.target
       if (!(field instanceof Element) || !ownsField(field)) return
       const current = fieldValue(field)
