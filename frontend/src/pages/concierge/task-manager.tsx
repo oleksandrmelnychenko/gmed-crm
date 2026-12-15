@@ -341,7 +341,7 @@ function TaskCard({
   const doneLabel = lang === "ru" ? "Выполнено" : "Erledigt";
   const parentLabel = lang === "ru" ? "В составе" : "Gehört zu";
   return (
-    <article tabIndex={-1} data-task-card-id={task.id} data-testid={`task-card-${task.id}`} className={cn("relative min-w-0 max-w-full overflow-hidden rounded-lg bg-card p-2.5 transition-shadow duration-150 hover:inset-ring hover:inset-ring-border focus:outline-2 focus:outline-primary focus:outline-offset-2", compact && "grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center")}>
+    <article tabIndex={-1} data-task-card-id={task.id} data-testid={`task-card-${task.id}`} className={cn("relative min-w-0 max-w-full overflow-hidden rounded-lg border border-border bg-card p-2.5 transition-colors duration-150 hover:border-foreground/25 focus:outline-2 focus:outline-primary focus:outline-offset-2", compact && "grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center")}>
       <div className={cn("min-w-0", compact && "col-span-2 sm:col-span-1")}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
         <button type="button" title={conciergeTaskCode(task)} onClick={() => onOpen(task)}><Badge variant="outline" className="rounded-full font-mono text-[10px] text-muted-foreground">{conciergeTaskCode(task)}</Badge></button>
@@ -410,8 +410,8 @@ function TaskCard({
           <div className="flex items-start gap-1.5">
             <Clock3 className="mt-1 size-3.5 shrink-0" />
             <div className="@container/task-times min-w-0 flex-1 space-y-1.5">
-              {([[labels.begins, interval.start], [labels.ends, interval.end]] as const).map(([label, date], index) => (
-                <div key={label} className="grid grid-cols-1 items-center gap-x-2 gap-y-1 @[12rem]/task-times:grid-cols-[minmax(0,1fr)_auto]">
+              {([[labels.begins, interval.start], [labels.ends, interval.end]] as const).map(([label, date], index) => index === 0 && !date ? null : (
+                <div key={label} className={cn("grid grid-cols-1 items-center gap-x-2 gap-y-1", compact ? "@[12rem]/task-times:grid-cols-[5rem_auto] @[12rem]/task-times:justify-start" : "@[12rem]/task-times:grid-cols-[minmax(0,1fr)_auto]")}>
                   <span className="min-w-0">{label}:{date ? null : " —"}</span>
                   {date ? <Badge variant="outline" className={cn("shrink-0 justify-self-start rounded-full font-mono text-[10px] tabular-nums @[12rem]/task-times:justify-self-end", index === 1 && overdue ? "border-rose-200 bg-rose-50 text-rose-700" : "border-border/70 bg-background text-foreground")}><time dateTime={date.toISOString()}>{formatDateTime(date)}</time></Badge> : null}
                 </div>
@@ -447,16 +447,17 @@ function TaskCard({
       </button>
       {parentTask ? <button type="button" className="mt-2 flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 text-left text-[10px] text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary" title={`${parentLabel}: ${localizeTaskTitle(parentTask.title, lang)}`} onClick={() => onWorkflow(parentTask)}><Workflow className="size-3 shrink-0" /><span className="truncate">{parentLabel}: {localizeTaskTitle(parentTask.title, lang)}</span><ArrowUpRight className="ml-auto size-3 shrink-0" /></button> : null}
       </div>
-      <div className={cn("space-y-1.5", compact && "col-span-2 sm:col-span-1")}>
+      <div className={cn("flex flex-wrap items-center gap-1.5", compact ? "col-span-2 sm:col-span-1 sm:max-w-48 sm:justify-end lg:w-112 lg:max-w-none" : "-mx-2.5 -mb-2.5 mt-2.5 border-t border-border bg-muted/50 p-2")}>
         {!archived && canChangeStatus && ["open", "in_progress", "on_hold"].includes(task.status) ? (
-          <Button type="button" size="sm" variant={task.status === "in_progress" ? "outline" : "default"} className="h-8 w-full text-xs" disabled={!canChangeStatus || updating || deleting || archiving || !availableStatuses.includes(task.status === "in_progress" ? "on_hold" : "in_progress")} onClick={() => onStatusChange(task, task.status === "in_progress" ? "on_hold" : "in_progress")}>
+          <Button type="button" size="sm" variant={task.status === "in_progress" ? "outline" : "default"} className={cn("h-8 text-xs", !compact && "flex-1")} disabled={!canChangeStatus || updating || deleting || archiving || !availableStatuses.includes(task.status === "in_progress" ? "on_hold" : "in_progress")} onClick={() => onStatusChange(task, task.status === "in_progress" ? "on_hold" : "in_progress")}>
             {task.status === "in_progress" ? <Pause /> : <Play />}{task.status === "in_progress" ? labels.pause : task.status === "on_hold" ? labels.resume : labels.start}
           </Button>
         ) : null}
+        <div className={cn(compact ? "contents" : "flex min-w-38 flex-1 items-center gap-1.5")}>
         {!archived && !canChangeStatus ? (
-          <Badge variant="outline" data-testid={`task-status-readonly-${task.id}`} className="h-8 w-full justify-center rounded-md text-xs" title={labels.noStatusPermission}>{labels[task.status]}</Badge>
-        ) : <SelectField
-          className="h-8 min-w-[130px] rounded-md bg-background text-xs"
+          <Badge variant="outline" data-testid={`task-status-readonly-${task.id}`} className={cn("h-8 justify-center rounded-md bg-background text-xs", !compact && "flex-1")} title={labels.noStatusPermission}>{labels[task.status]}</Badge>
+        ) : <div className={cn("min-w-28", compact ? "w-36" : "flex-1")}><SelectField
+          className="h-8 w-full rounded-md bg-background text-xs"
           value={archived ? "archived" : task.status}
           disabled={archived || !canChangeStatus || updating || deleting || archiving}
           title={canChangeStatus ? labels.moveTo : labels.noStatusPermission}
@@ -472,21 +473,23 @@ function TaskCard({
               if (task.status === "completed" && canModify) onArchive(task);
             } else onStatusChange(task, status);
           }}
-        />}
+        /></div>}
         {!archived && canAddExpense ? (
           <Button
             type="button"
-            size="sm"
+            size={compact ? "sm" : "icon"}
             variant="outline"
-            className="h-8 w-full justify-center rounded-md px-2 text-xs text-cyan-800 hover:bg-cyan-50 hover:text-cyan-900"
+            className={cn("h-8 rounded-md text-xs", compact && "px-2")}
             disabled={updating || deleting || archiving}
             title={labels.addExpense}
+            aria-label={labels.addExpense}
             onClick={() => onExpense(task)}
           >
             <ReceiptText />
-            {labels.addExpense}
+            {compact ? labels.addExpense : null}
           </Button>
         ) : null}
+        </div>
       </div>
     </article>
   );
