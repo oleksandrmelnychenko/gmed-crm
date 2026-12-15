@@ -96,6 +96,7 @@ pub struct ReconcileOutcome {
     pub closed_missed: usize,
     pub closed_completed: usize,
     pub closed_staff_left: usize,
+    pub closed_appointment_changed: usize,
     pub presence_added: usize,
     /// Closed rows of sessions LiveKit still listed, reopened.
     pub presence_reopened: usize,
@@ -116,6 +117,7 @@ impl ReconcileOutcome {
             + self.closed_missed
             + self.closed_completed
             + self.closed_staff_left
+            + self.closed_appointment_changed
             + self.presence_added
             + self.presence_reopened
             + self.presence_closed
@@ -131,6 +133,7 @@ impl ReconcileOutcome {
             EndReason::Missed => self.closed_missed += 1,
             EndReason::Completed => self.closed_completed += 1,
             EndReason::StaffLeft => self.closed_staff_left += 1,
+            EndReason::AppointmentChanged => self.closed_appointment_changed += 1,
             _ => {}
         }
     }
@@ -268,6 +271,35 @@ impl From<LiveKitError> for CallError {
     }
 }
 
+enum AppointmentValidity {
+    NotAppointment,
+    Valid { start_utc: DateTime<Utc> },
+    Invalid,
+}
+
+async fn check_appointment_call(
+    state: &AppState,
+    call: &CallRow,
+    now: DateTime<Utc>,
+) -> Result<AppointmentValidity, CallError> {
+    if call.kind != "appointment" {
+        return Ok(AppointmentValidity::NotAppointment);
+    }
+    let Some(appointment_id) = call.appointment_id else {
+        return Ok(AppointmentValidity::Invalid);
+    };
+    let Some(appt) = access::load_online_appointment(&state.db, appointment_id).await? else {
+        return Ok(AppointmentValidity::Invalid);
+    };
+    if !appt.is_callable_online() || !appt.is_within_join_window(now) {
+        return Ok(AppointmentValidity::Invalid);
+    }
+    let Some((start_utc, _)) = appt.window_utc() else {
+        return Ok(AppointmentValidity::Invalid);
+    };
+    Ok(AppointmentValidity::Valid { start_utc })
+}
+
 /// Rules (1) and (2), which need the call row alone.
 fn age_rule(call: &CallRow, now: DateTime<Utc>) -> Option<EndReason> {
     // (1) Too long.
@@ -275,21 +307,33 @@ fn age_rule(call: &CallRow, now: DateTime<Utc>) -> Option<EndReason> {
         return Some(EndReason::Timeout);
     }
     // (2) Nobody entered: no token was ever issued, so no room to ask.
-    if call.staff_joined_at.is_none() && now - call.created_at > unentered_limit() {
+    // Online-appointment calls allow a patient to wait up to 15 min before
+    // start (and stay open while within the appointment join window).
+    if call.kind != "appointment"
+        && call.staff_joined_at.is_none()
+        && now - call.created_at > unentered_limit()
+    {
         return Some(EndReason::Missed);
     }
     None
 }
 
 /// The rules a tick runs without LiveKit (its rooms could not be listed):
-/// the age rules (1) and (2) only. The presence rows nobody could repair
-/// may miss a person who is talking (the join token is signed locally), so
-/// (4a) and (4b) wait for a tick that lists the call's participants.
+/// appointment validity and the age rules (1) and (2) only. The presence rows
+/// nobody could repair may miss a person who is talking (the join token is
+/// signed locally), so (4a) and (4b) wait for a tick that lists the call's
+/// participants.
 async fn database_rules(
     state: &AppState,
     call: &CallRow,
     now: DateTime<Utc>,
 ) -> Result<Option<EndReason>, CallError> {
+    if matches!(
+        check_appointment_call(state, call, now).await?,
+        AppointmentValidity::Invalid
+    ) {
+        return close(state, call.id, EndReason::AppointmentChanged).await;
+    }
     match age_rule(call, now) {
         Some(reason) => close(state, call.id, reason).await,
         None => Ok(None),
@@ -305,6 +349,13 @@ async fn reconcile_call(
     now: DateTime<Utc>,
     outcome: &mut ReconcileOutcome,
 ) -> Result<Option<EndReason>, CallError> {
+    let appointment_start_utc = match check_appointment_call(state, call, now).await? {
+        AppointmentValidity::Invalid => {
+            return close(state, call.id, EndReason::AppointmentChanged).await;
+        }
+        AppointmentValidity::Valid { start_utc } => Some(start_utc),
+        AppointmentValidity::NotAppointment => None,
+    };
     if let Some(reason) = age_rule(call, now) {
         return close(state, call.id, reason).await;
     }
@@ -320,7 +371,16 @@ async fn reconcile_call(
     // (4)–(6). A change already made is announced even when a later step
     // fails: the next tick would find nothing left to change and never tell.
     let mut progress = Progress::default();
-    let result = sync_call(state, video, call, now, outcome, &mut progress).await;
+    let result = sync_call(
+        state,
+        video,
+        call,
+        appointment_start_utc,
+        now,
+        outcome,
+        &mut progress,
+    )
+    .await;
     if progress.changed && !matches!(result, Ok(Some(_))) {
         notify::changed(state, call.id).await;
     }
@@ -388,6 +448,16 @@ fn ring_unanswered(
     now - staff_joined_at >= no_answer_limit() && people_ever < 2 && listed_people < 2
 }
 
+/// Reference timestamp for rule (4b) (`ring_unanswered`): for online
+/// appointments, never earlier than `appointment_start_utc` so staff joining
+/// early does not close the call before the appointment begins + 2 min.
+fn effective_ring_since(
+    staff_joined_at: DateTime<Utc>,
+    appointment_start_utc: Option<DateTime<Utc>>,
+) -> DateTime<Utc> {
+    appointment_start_utc.map_or(staff_joined_at, |start| staff_joined_at.max(start))
+}
+
 /// Rule (6): staff were in the call, none is connected and the last one left
 /// at least 60 s before `now`.
 fn staff_left_for_good(now: DateTime<Utc>, trusted: bool, staff: &StaffPresence) -> bool {
@@ -401,6 +471,7 @@ async fn sync_call(
     state: &AppState,
     video: &VideoService,
     call: &CallRow,
+    appointment_start_utc: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
     outcome: &mut ReconcileOutcome,
     progress: &mut Progress,
@@ -505,7 +576,7 @@ async fn sync_call(
     if let Some(staff_joined_at) = call.staff_joined_at
         && connected.len() < 2
         && ring_unanswered(
-            staff_joined_at,
+            effective_ring_since(staff_joined_at, appointment_start_utc),
             now,
             people_ever(state, call.id).await?,
             connected.len(),
@@ -527,7 +598,7 @@ async fn sync_call(
         let may_stay = match participants.get(&user_id).copied().flatten() {
             // Fail closed: an unreadable or missing role cannot stay in a medical call.
             None => Ok(false),
-            Some(role) => access::participant_may_stay(state, call, user_id, role).await,
+            Some(role) => access::participant_may_stay_at(state, call, user_id, role, now).await,
         };
         match may_stay {
             Ok(true) => {}
@@ -848,5 +919,55 @@ mod tests {
         assert!(!ring_unanswered(rang(600), now, 2, 1));
         assert!(!ring_unanswered(rang(600), now, 1, 2));
         assert!(!ring_unanswered(rang(600), now, 0, 2));
+    }
+
+    #[test]
+    fn appointment_calls_skip_unentered_limit_and_wait_for_start_plus_two_minutes() {
+        let now = Utc::now();
+        let make_call = |kind: &str, created_at: DateTime<Utc>| CallRow {
+            id: Uuid::nil(),
+            room_name: "gmed-00000000000000000000000000000000".into(),
+            kind: kind.into(),
+            appointment_id: (kind == "appointment").then(Uuid::new_v4),
+            patient_id: Some(Uuid::new_v4()),
+            lead_id: None,
+            created_by: Some(Uuid::new_v4()),
+            created_at,
+            staff_joined_at: None,
+            ended_at: None,
+            end_reason: None,
+        };
+
+        // Direct call closes after 5 min unentered; appointment call waits.
+        let ten_min_ago = now - chrono::Duration::minutes(10);
+        assert_eq!(
+            age_rule(&make_call("direct", ten_min_ago), now),
+            Some(EndReason::Missed)
+        );
+        assert_eq!(age_rule(&make_call("appointment", ten_min_ago), now), None);
+
+        // Staff joined 10 min before appointment start -> not unanswered until start + 2 min.
+        let appt_start = now + chrono::Duration::minutes(5);
+        let staff_joined = now - chrono::Duration::minutes(5);
+        let ring_since = effective_ring_since(staff_joined, Some(appt_start));
+        assert_eq!(ring_since, appt_start);
+        assert!(!ring_unanswered(ring_since, now, 1, 1));
+        assert!(!ring_unanswered(
+            ring_since,
+            appt_start + chrono::Duration::seconds(119),
+            1,
+            1
+        ));
+        assert!(ring_unanswered(
+            ring_since,
+            appt_start + chrono::Duration::seconds(120),
+            1,
+            1
+        ));
+
+        let mut outcome = ReconcileOutcome::default();
+        outcome.count_close(EndReason::AppointmentChanged);
+        assert_eq!(outcome.closed_appointment_changed, 1);
+        assert!(outcome.changed());
     }
 }

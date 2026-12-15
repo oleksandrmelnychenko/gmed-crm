@@ -33,15 +33,22 @@ export interface VideoCallTexts {
   declined: string;
   ended: string;
   staff_left: string;
+  appointment_changed: string;
   reconnecting: string;
   device_denied: string;
   camera_missing: string;
   connect_failed: string;
   call_full: string;
+  appointment_outside_window: string;
+  appointment_not_online: string;
+  lead_no_portal_access: string;
+  online: string;
+  join_call_short: string;
   /** `{caller}` */
   notif_invite: string;
   /** `{caller}` */
   notif_missed: string;
+  notif_patient_waiting: string;
   /** A participant who said no, next to their name. */
   participant_declined: string;
   /** A participant rung for more than two minutes without an answer. */
@@ -92,13 +99,20 @@ const RU: VideoCallTexts = {
   declined: "{name}: звонок отклонён",
   ended: "Звонок завершён",
   staff_left: "Сотрудник GMED вышел из звонка",
+  appointment_changed: "Приём изменён или отменён, звонок завершён",
   reconnecting: "Соединение восстанавливается",
   device_denied: "Браузер не дал доступ к камере или микрофону",
   camera_missing: "Камера не найдена",
   connect_failed: "Не удалось подключиться к звонку",
   call_full: "В звонке уже 6 участников",
+  appointment_outside_window: "Звонок доступен за 15 минут до начала и в течение 60 минут после окончания приёма",
+  appointment_not_online: "Для этого приёма видеозвонок недоступен",
+  lead_no_portal_access: "У лида нет активного входа в кабинет",
+  online: "Онлайн",
+  join_call_short: "Присоединиться",
   notif_invite: "Приглашение на видеозвонок: {caller}",
   notif_missed: "Пропущенный видеозвонок от {caller}",
+  notif_patient_waiting: "Пациент ожидает видеозвонок",
   participant_declined: "Отклонено",
   participant_no_answer: "Без ответа",
   e2ee_active: "E2EE",
@@ -144,13 +158,20 @@ const DE: VideoCallTexts = {
   declined: "{name} hat den Anruf abgelehnt",
   ended: "Anruf beendet",
   staff_left: "GMED hat den Anruf verlassen",
+  appointment_changed: "Termin wurde geändert oder abgesagt, Anruf beendet",
   reconnecting: "Verbindung wird wiederhergestellt",
   device_denied: "Der Browser hat keinen Zugriff auf Kamera oder Mikrofon erlaubt",
   camera_missing: "Keine Kamera gefunden",
   connect_failed: "Verbindung zum Anruf fehlgeschlagen",
   call_full: "Im Anruf sind bereits 6 Teilnehmer",
+  appointment_outside_window: "Der Anruf ist ab 15 Minuten vor Beginn bis 60 Minuten nach Ende des Termins möglich",
+  appointment_not_online: "Für diesen Termin ist kein Videoanruf verfügbar",
+  lead_no_portal_access: "Der Lead hat keinen aktiven Portalzugang",
+  online: "Online",
+  join_call_short: "Beitreten",
   notif_invite: "Einladung zum Videoanruf: {caller}",
   notif_missed: "Verpasster Videoanruf von {caller}",
+  notif_patient_waiting: "Patient wartet auf den Videoanruf",
   participant_declined: "Abgelehnt",
   participant_no_answer: "Nicht angenommen",
   e2ee_active: "E2EE",
@@ -196,13 +217,20 @@ const EN: VideoCallTexts = {
   declined: "{name} declined the call",
   ended: "Call ended",
   staff_left: "GMED has left the call",
+  appointment_changed: "Appointment changed or cancelled, call ended",
   reconnecting: "Reconnecting",
   device_denied: "The browser did not allow access to the camera or microphone",
   camera_missing: "No camera found",
   connect_failed: "Could not connect to the call",
   call_full: "The call already has 6 participants",
+  appointment_outside_window: "The call is available from 15 minutes before the start until 60 minutes after the appointment ends",
+  appointment_not_online: "Video call is not available for this appointment",
+  lead_no_portal_access: "The lead has no active portal access",
+  online: "Online",
+  join_call_short: "Join",
   notif_invite: "Video call invitation: {caller}",
   notif_missed: "Missed video call from {caller}",
+  notif_patient_waiting: "Patient is waiting for the video call",
   participant_declined: "Declined",
   participant_no_answer: "No answer",
   e2ee_active: "E2EE",
@@ -248,13 +276,20 @@ const ES: VideoCallTexts = {
   declined: "{name} ha rechazado la llamada",
   ended: "Llamada finalizada",
   staff_left: "GMED ha salido de la llamada",
+  appointment_changed: "Cita modificada o cancelada, llamada finalizada",
   reconnecting: "Restableciendo la conexión",
   device_denied: "El navegador no ha permitido el acceso a la cámara o al micrófono",
   camera_missing: "No se ha encontrado ninguna cámara",
   connect_failed: "No se ha podido conectar a la llamada",
   call_full: "La llamada ya tiene 6 participantes",
+  appointment_outside_window: "La llamada está disponible desde 15 minutos antes del inicio hasta 60 minutos después del fin de la cita",
+  appointment_not_online: "La videollamada no está disponible para esta cita",
+  lead_no_portal_access: "El cliente potencial no tiene acceso activo al portal",
+  online: "Online",
+  join_call_short: "Unirse",
   notif_invite: "Invitación a videollamada: {caller}",
   notif_missed: "Videollamada perdida de {caller}",
+  notif_patient_waiting: "El paciente espera la videollamada",
   participant_declined: "Rechazado",
   participant_no_answer: "Sin respuesta",
   e2ee_active: "E2EE",
@@ -290,6 +325,7 @@ export interface VideoCallStaffTexts {
   running_now: string;
   in_call: string;
   join: string;
+  start_video_call: string;
   recent: string;
   no_calls: string;
   outgoing: string;
@@ -353,6 +389,7 @@ const STAFF_RU: VideoCallStaffTexts = {
   running_now: "Сейчас идёт",
   in_call: "Вы в звонке",
   join: "Присоединиться",
+  start_video_call: "Начать видеозвонок",
   recent: "Последние звонки",
   no_calls: "Звонков пока нет",
   outgoing: "Исходящий",
@@ -412,6 +449,7 @@ const STAFF_DE: VideoCallStaffTexts = {
   running_now: "Läuft gerade",
   in_call: "Sie sind im Anruf",
   join: "Beitreten",
+  start_video_call: "Videoanruf starten",
   recent: "Letzte Anrufe",
   no_calls: "Noch keine Anrufe",
   outgoing: "Ausgehend",

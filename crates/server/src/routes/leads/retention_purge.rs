@@ -342,18 +342,39 @@ pub(super) struct LeadPurgeOutcome {
     pub(super) result: sqlx::postgres::PgQueryResult,
     pub(super) purged_prospect: Option<Uuid>,
     pub(super) removed_blobs: Vec<String>,
+    pub open_video_rooms: Vec<String>,
+    pub removed_video_recordings: Vec<String>,
+}
+
+pub(super) async fn cleanup_purged_lead_video_artifacts(
+    state: &crate::state::AppState,
+    outcome: &LeadPurgeOutcome,
+) {
+    for storage_key in &outcome.removed_video_recordings {
+        crate::video::privacy::remove_recording_blob(storage_key).await;
+    }
+    if !outcome.open_video_rooms.is_empty()
+        && let Some(video) = state.video.as_ref()
+    {
+        for room in &outcome.open_video_rooms {
+            if let Err(error) = video.delete_room(room).await {
+                tracing::warn!(%error, "delete LiveKit room after lead purge");
+            }
+        }
+    }
 }
 
 pub(super) async fn purge_lead_and_prospect(
-    pool: &gmed_db::DbPool,
+    state: &crate::state::AppState,
     purge: LeadPurge<'_>,
 ) -> Result<(sqlx::postgres::PgQueryResult, Option<Uuid>), sqlx::Error> {
-    let mut tx = pool.begin().await?;
+    let mut tx = state.db.begin().await?;
     let purged = purge_lead_and_prospect_in_tx(&mut tx, purge).await?;
     tx.commit().await?;
     for storage_key in &purged.removed_blobs {
         crate::routes::documents::remove_document_blob(storage_key).await;
     }
+    cleanup_purged_lead_video_artifacts(state, &purged).await;
     Ok((purged.result, purged.purged_prospect))
 }
 
@@ -389,6 +410,19 @@ pub(super) async fn purge_lead_and_prospect_in_tx(
 
     let removed_blobs = purge_lead_documents_in_tx(tx, lead_id, purge_candidate).await?;
     purge_lead_side_records_in_tx(tx, lead_id).await?;
+    let mut erased_video_calls =
+        crate::video::privacy::delete_lead_calls_detailed_in_tx(tx, lead_id).await?;
+    if let Some(prospect_id) = purge_candidate {
+        let prospect_calls =
+            crate::video::privacy::delete_patient_calls_detailed_in_tx(tx, prospect_id).await?;
+        erased_video_calls.deleted_calls += prospect_calls.deleted_calls;
+        erased_video_calls
+            .open_rooms
+            .extend(prospect_calls.open_rooms);
+        erased_video_calls
+            .recording_storage_keys
+            .extend(prospect_calls.recording_storage_keys);
+    }
     let prospect = match purge_candidate {
         Some(patient_id) => Some(purge_prospect_patient_in_tx(tx, lead_id, patient_id).await?),
         None => None,
@@ -440,6 +474,8 @@ pub(super) async fn purge_lead_and_prospect_in_tx(
             _ => None,
         },
         removed_blobs,
+        open_video_rooms: erased_video_calls.open_rooms,
+        removed_video_recordings: erased_video_calls.recording_storage_keys,
     })
 }
 
@@ -898,7 +934,7 @@ pub async fn auto_purge_stale_archived(
     for (lead_id, from_status) in candidates {
         let portal_users = portal_users_by_lead.remove(&lead_id).unwrap_or_default();
         match purge_lead_and_prospect(
-            &state.db,
+            state,
             LeadPurge {
                 lead_id,
                 failed_from_status: Some(from_status.clone()),

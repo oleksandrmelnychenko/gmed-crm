@@ -386,6 +386,7 @@ pub(super) async fn update_status<D: AppointmentsDeps>(
         }
     }
     let mut closed_artifacts = ClosedAppointmentArtifacts::default();
+    let mut closed_video_calls = None;
     if body.status == "cancelled" {
         match close_terminal_appointment_artifacts_in_tx(&mut tx, &changed_target_ids, auth.user_id)
             .await
@@ -413,6 +414,16 @@ pub(super) async fn update_status<D: AppointmentsDeps>(
         .await
         {
             return resp;
+        }
+        match deps
+            .close_appointment_video_calls_in_tx(&mut tx, &changed_target_ids, Some(auth.user_id))
+            .await
+        {
+            Ok(closed) => closed_video_calls = Some(closed),
+            Err(e) => {
+                tracing::error!(error = %e, appointment_id = %apt_id, "update appointment status: close open video calls");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
         }
     }
 
@@ -445,6 +456,9 @@ pub(super) async fn update_status<D: AppointmentsDeps>(
     }
     for reversal in &billing_reversals {
         deps.publish_reversal(&state, auth.user_id, reversal).await;
+    }
+    if let Some(closed) = closed_video_calls {
+        deps.publish_closed_video_calls(&state, closed).await;
     }
     closed_artifacts
         .publish(&state, auth.user_id, "appointment_cancelled")

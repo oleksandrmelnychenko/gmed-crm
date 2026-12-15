@@ -10,6 +10,107 @@ pub(super) fn explicit_patient_view_denials(
     )
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct AppointmentVideoCallSummary {
+    pub(super) id: Uuid,
+    pub(super) state: &'static str,
+    pub(super) ended_at: Option<String>,
+    pub(super) end_reason: Option<String>,
+    pub(super) duration_seconds: Option<i64>,
+}
+
+pub(super) fn build_video_call_summary(
+    id: Uuid,
+    ended_at: Option<chrono::DateTime<chrono::Utc>>,
+    end_reason: Option<String>,
+    people_ever: i64,
+    talk_seconds: Option<i64>,
+) -> AppointmentVideoCallSummary {
+    let state = if ended_at.is_some() {
+        "ended"
+    } else if people_ever >= 2 {
+        "active"
+    } else {
+        "ringing"
+    };
+    let duration_seconds = if ended_at.is_some() && people_ever >= 2 {
+        talk_seconds.map(|seconds| seconds.max(0))
+    } else {
+        None
+    };
+    AppointmentVideoCallSummary {
+        id,
+        state,
+        ended_at: ended_at.map(|value| value.to_rfc3339()),
+        end_reason,
+        duration_seconds,
+    }
+}
+
+pub(super) async fn load_latest_appointment_video_calls(
+    state: &AppState,
+    appointment_ids: &[Uuid],
+) -> Result<HashMap<Uuid, AppointmentVideoCallSummary>, axum::response::Response> {
+    if appointment_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query(
+        r#"SELECT DISTINCT ON (c.appointment_id)
+                  c.appointment_id,
+                  c.id,
+                  c.ended_at,
+                  c.end_reason,
+                  (SELECT count(DISTINCT pr.user_id)
+                   FROM video_call_presence pr
+                   WHERE pr.call_id = c.id) AS people_ever,
+                  (SELECT floor(EXTRACT(EPOCH FROM (
+                      (SELECT max(pr.left_at)
+                       FROM video_call_presence pr
+                       WHERE pr.call_id = c.id)
+                      - (SELECT firsts.first_join FROM (
+                             SELECT min(pr.joined_at) AS first_join
+                             FROM video_call_presence pr
+                             WHERE pr.call_id = c.id
+                             GROUP BY pr.user_id
+                             ORDER BY first_join
+                             OFFSET 1 LIMIT 1) firsts)
+                  )))::bigint) AS talk_seconds
+           FROM video_calls c
+           WHERE c.appointment_id = ANY($1::uuid[])
+           ORDER BY c.appointment_id,
+                    (c.ended_at IS NOT NULL) ASC,
+                    c.created_at DESC,
+                    c.id DESC"#,
+    )
+    .bind(appointment_ids)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, "load latest video calls for appointments");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })?;
+
+    let mut summaries = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let Ok(appointment_id) = row.try_get::<Uuid, _>("appointment_id") else {
+            continue;
+        };
+        let Ok(call_id) = row.try_get::<Uuid, _>("id") else {
+            continue;
+        };
+        let ended_at: Option<chrono::DateTime<chrono::Utc>> =
+            row.try_get("ended_at").unwrap_or_default();
+        let end_reason: Option<String> = row.try_get("end_reason").unwrap_or_default();
+        let people_ever: i64 = row.try_get("people_ever").unwrap_or(0);
+        let talk_seconds: Option<i64> = row.try_get("talk_seconds").unwrap_or_default();
+        summaries.insert(
+            appointment_id,
+            build_video_call_summary(call_id, ended_at, end_reason, people_ever, talk_seconds),
+        );
+    }
+    Ok(summaries)
+}
+
 pub(super) async fn list_appointments<D: AppointmentsDeps>(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -59,7 +160,7 @@ pub(super) async fn list_appointments<D: AppointmentsDeps>(
     let mask_medical_slots = auth.role == Role::Concierge;
 
     match sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.is_online, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
                   a.location, a.interpreter_response, a.checklist_phase, a.patient_id, a.interpreter_id,
                   a.provider_id, a.doctor_id, a.owner_user_id,
                   -- The visit's own mark, else its order's planning
@@ -260,7 +361,8 @@ pub(super) async fn list_appointments<D: AppointmentsDeps>(
             if calendar_window && rows.len() as i64 >= row_cap {
                 tracing::warn!(?date_from, ?date_to, row_cap, "appointment calendar window reached its row cap");
             }
-            let mut items = Vec::with_capacity(rows.len());
+            let mut parsed_rows = Vec::with_capacity(rows.len());
+            let mut visible_ids = Vec::with_capacity(rows.len());
             for r in rows {
                 let appointment_id: Uuid = match r.try_get("id") {
                     Ok(value) => value,
@@ -270,7 +372,27 @@ pub(super) async fn list_appointments<D: AppointmentsDeps>(
                     Ok(value) => value,
                     Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
                 };
-                items.push(build_appointment_list_json(&auth, &r, appointment_id, patient_id));
+                let appointment_type = r
+                    .try_get::<String, _>("appointment_type")
+                    .unwrap_or_default();
+                if !is_blocked_slot(&auth, &appointment_type) {
+                    visible_ids.push(appointment_id);
+                }
+                parsed_rows.push((r, appointment_id, patient_id));
+            }
+            let video_calls = match load_latest_appointment_video_calls(&state, &visible_ids).await {
+                Ok(map) => map,
+                Err(resp) => return resp,
+            };
+            let mut items = Vec::with_capacity(parsed_rows.len());
+            for (r, appointment_id, patient_id) in parsed_rows {
+                items.push(build_appointment_list_json(
+                    &auth,
+                    &r,
+                    appointment_id,
+                    patient_id,
+                    video_calls.get(&appointment_id),
+                ));
             }
             Json(items).into_response()
         }
@@ -329,7 +451,7 @@ pub(super) async fn list_attention_items<D: AppointmentsDeps>(
     let mask_medical_slots = auth.role == Role::Concierge;
 
     match sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.is_online, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
                   a.location, a.interpreter_response, a.checklist_phase, a.patient_id, a.interpreter_id,
                   a.provider_id, a.doctor_id, a.owner_user_id,
                   -- The visit's own mark, else its order's planning
@@ -620,7 +742,8 @@ pub(super) async fn list_attention_items<D: AppointmentsDeps>(
     .await
     {
         Ok(rows) => {
-            let mut items = Vec::new();
+            let mut matched_rows = Vec::new();
+            let mut matched_ids = Vec::new();
             for row in rows {
                 let appointment_type: String = row
                     .try_get("appointment_type")
@@ -797,7 +920,31 @@ pub(super) async fn list_attention_items<D: AppointmentsDeps>(
                     (None, None) => None,
                 };
 
-                let mut item = build_appointment_list_json(&auth, &row, appointment_id, patient_id);
+                matched_ids.push(appointment_id);
+                matched_rows.push((
+                    row,
+                    appointment_id,
+                    patient_id,
+                    reasons,
+                    reason_details,
+                    next_due_at,
+                ));
+            }
+            let video_calls = match load_latest_appointment_video_calls(&state, &matched_ids).await {
+                Ok(map) => map,
+                Err(resp) => return resp,
+            };
+            let mut items = Vec::with_capacity(matched_rows.len());
+            for (row, appointment_id, patient_id, reasons, reason_details, next_due_at) in
+                matched_rows
+            {
+                let mut item = build_appointment_list_json(
+                    &auth,
+                    &row,
+                    appointment_id,
+                    patient_id,
+                    video_calls.get(&appointment_id),
+                );
                 if let Some(object) = item.as_object_mut() {
                     object.insert("attention_score".to_string(), serde_json::json!(reasons.len()));
                     object.insert("reasons".to_string(), serde_json::json!(reasons));
@@ -1123,7 +1270,7 @@ pub(super) fn build_conflict_item_json(
     patient_denied: bool,
 ) -> serde_json::Value {
     if can_view_conflict_row(auth, row, patient_denied) {
-        let mut item = build_appointment_list_json(auth, row, appointment_id, patient_id);
+        let mut item = build_appointment_list_json(auth, row, appointment_id, patient_id, None);
         if let Some(object) = item.as_object_mut() {
             object.insert("is_redacted".to_string(), serde_json::json!(false));
         }
@@ -1150,6 +1297,8 @@ pub(super) fn build_conflict_item_json(
             .unwrap_or_default()
             .map(|value| value.to_string()),
         "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
+        "is_online": false,
+        "video_call": None::<AppointmentVideoCallSummary>,
         "type": null,
         "care_path_kind": null,
         "status": null,
@@ -1215,6 +1364,7 @@ pub(super) fn build_appointment_list_json(
     row: &sqlx::postgres::PgRow,
     appointment_id: Uuid,
     patient_id: Uuid,
+    video_call: Option<&AppointmentVideoCallSummary>,
 ) -> serde_json::Value {
     let appointment_type = row
         .try_get::<String, _>("appointment_type")
@@ -1249,6 +1399,8 @@ pub(super) fn build_appointment_list_json(
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
         "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|v| v.to_string()),
         "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
+        "is_online": if blocked { false } else { row.try_get::<bool, _>("is_online").unwrap_or(false) },
+        "video_call": if blocked { None } else { video_call },
         "type": appointment_type,
         "care_path_kind": if blocked { None::<String> } else { Some(row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string())) },
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
@@ -1295,6 +1447,7 @@ pub(super) fn build_appointment_detail_json(
     recurring_scope_preview: Vec<serde_json::Value>,
     recurring_lineage_history: Vec<serde_json::Value>,
     can_edit: bool,
+    video_call: Option<&AppointmentVideoCallSummary>,
 ) -> serde_json::Value {
     let appointment_type = row
         .try_get::<String, _>("appointment_type")
@@ -1318,6 +1471,8 @@ pub(super) fn build_appointment_detail_json(
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
         "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|v| v.to_string()),
         "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
+        "is_online": if blocked { false } else { row.try_get::<bool, _>("is_online").unwrap_or(false) },
+        "video_call": if blocked { None } else { video_call },
         "type": appointment_type,
         "care_path_kind": if blocked { None::<String> } else { Some(row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string())) },
         "status": row.try_get::<String, _>("status").unwrap_or_default(),

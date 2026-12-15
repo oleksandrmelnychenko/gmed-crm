@@ -275,3 +275,53 @@ groups:
         annotations:
           summary: "Container {{ $labels.name }} memory > 90% of limit"
           description: "{{ $labels.name }} memory working set above 90% of its limit for 10m."
+
+  - name: prod-livekit
+    # LiveKit SFU (v1.14.0) Prometheus metrics scraped from gmed-prod:6789
+    # over the tailnet. Metric names match livekit/livekit@v1.14.0
+    # (pkg/telemetry/prometheus/{rooms,packets}.go):
+    #   livekit_room_total (gauge)
+    #   livekit_participant_total (gauge)
+    #   livekit_packet_total{direction,transmission,country} (counter)
+    #   livekit_packet_loss_total{direction,source,type,country} (counter)
+    #   livekit_nack_total{direction,country} (counter)
+    interval: 30s
+    rules:
+      - alert: LiveKitDown
+        expr: up{job="livekit-prod"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "LiveKit SFU metrics scrape failing"
+          description: "Prometheus has been unable to scrape LiveKit on {{ $labels.instance }}:6789 for 2m. Container crashed, video profile stopped, or tailnet routing broken."
+
+      - alert: LiveKitHighParticipantCount
+        # Single-host SFU sized for small concurrent calls (max 6 per room,
+        # 1 GiB RAM / 2 vCPU). Sustained >40 active participants signals
+        # approaching host/SFU headroom.
+        expr: sum by (instance) (livekit_participant_total{job="livekit-prod"}) > 40
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "LiveKit active participants > 40 on {{ $labels.instance }}"
+          description: "LiveKit on {{ $labels.instance }} has had more than 40 concurrent participants for 5m (current: {{ $value }}). Check host CPU, bandwidth, and container resource limits."
+
+      - alert: LiveKitPacketLossHigh
+        # Sustained packet loss > 5% of total RTP packets while traffic is
+        # non-trivial (> 50 packets/s, avoiding noise on idle or starting calls).
+        expr: |
+          (
+            sum by (instance) (rate(livekit_packet_loss_total{job="livekit-prod"}[5m]))
+              /
+            clamp_min(sum by (instance) (rate(livekit_packet_total{job="livekit-prod"}[5m])), 1)
+          ) > 0.05
+          and
+          sum by (instance) (rate(livekit_packet_total{job="livekit-prod"}[5m])) > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "LiveKit packet loss > 5% on {{ $labels.instance }}"
+          description: "LiveKit media packet loss ratio on {{ $labels.instance }} exceeded 5% for 5m. Check host UDP buffers (/etc/sysctl.d/98-gmed-livekit.conf), network congestion, and NACK rates in the LiveKit Grafana dashboard."

@@ -128,6 +128,11 @@ pub(super) async fn convert_appointment_request<D: AppointmentsDeps>(
     if let Err(message) = validate_appointment_time_range(time_start, time_end, end_date) {
         return appointment_time_range_refusal(message);
     }
+    if let Err(resp) =
+        validate_appointment_online(body.is_online, &request_type, false, time_start, time_end)
+    {
+        return resp;
+    }
 
     let order_id = body.order_id.or(request_order_id);
     if let Some(order_id) = order_id
@@ -228,8 +233,8 @@ pub(super) async fn convert_appointment_request<D: AppointmentsDeps>(
     }
 
     let inserted = match sqlx::query(
-        "INSERT INTO appointments (patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, care_path_kind, title, date, time_start, time_end, location, category, notes, created_by, interpreter_response, end_date, portal_released_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,CASE WHEN $6::uuid IS NULL THEN now() ELSE NULL END)
+        "INSERT INTO appointments (patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, care_path_kind, title, date, time_start, time_end, location, category, notes, created_by, interpreter_response, end_date, is_online, portal_released_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,CASE WHEN $6::uuid IS NULL THEN now() ELSE NULL END)
          RETURNING id, created_at",
     )
     .bind(patient_id)
@@ -250,6 +255,7 @@ pub(super) async fn convert_appointment_request<D: AppointmentsDeps>(
     .bind(auth.user_id)
     .bind(initial_interpreter_response(&auth, body.interpreter_id))
     .bind(end_date)
+    .bind(body.is_online)
     .fetch_one(&mut *tx)
     .await
     {
@@ -384,6 +390,7 @@ pub(super) async fn convert_appointment_request<D: AppointmentsDeps>(
             "owner_user_id": owner_user_id,
             "interpreter_id": body.interpreter_id,
             "order_id": order_id,
+            "is_online": body.is_online,
         }),
     ));
 

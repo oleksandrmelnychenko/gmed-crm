@@ -391,3 +391,45 @@ describe("all-day appointments", () => {
     expect(payload).not.toHaveProperty("all_day");
   });
 });
+
+describe("online appointments payload", () => {
+  it("sends is_online true only for timed medical/non_medical visits", () => {
+    const online = buildCreateAppointmentPayload({
+      ...blankAppointmentForm(),
+      patientId: "patient-1",
+      providerId: "provider-1",
+      appointmentType: "medical",
+      title: "Online consultation",
+      date: "2026-12-15",
+      timeStart: "10:00",
+      timeEnd: "10:30",
+      isOnline: true,
+    });
+    expect(online.is_online).toBe(true);
+
+    const internal = buildCreateAppointmentPayload({
+      ...blankAppointmentForm(),
+      patientId: "patient-1",
+      appointmentType: "internal",
+      title: "Internal sync",
+      date: "2026-12-15",
+      timeStart: "10:00",
+      timeEnd: "10:30",
+      isOnline: true,
+    });
+    expect(internal.is_online).toBe(false);
+
+    const allDay = buildCreateAppointmentPayload({
+      ...blankAppointmentForm(),
+      patientId: "patient-1",
+      appointmentType: "non_medical",
+      title: "All-day stay",
+      date: "2026-12-15",
+      timeStart: "10:00",
+      timeEnd: "10:30",
+      allDay: true,
+      isOnline: true,
+    });
+    expect(allDay.is_online).toBe(false);
+  });
+});

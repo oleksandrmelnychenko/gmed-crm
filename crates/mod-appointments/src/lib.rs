@@ -24,6 +24,7 @@ mod router_wiring_tests {
 
     impl AppointmentsDeps for StubDeps {
         type ServiceReversal = StubReversal;
+        type ClosedVideoCalls = ();
 
         async fn ensure_assigned_patient_access(
             &self,
@@ -151,6 +152,29 @@ mod router_wiring_tests {
             _auth: &AuthUser,
         ) -> Result<Uuid, Response> {
             Ok(Uuid::nil())
+        }
+
+        async fn close_appointment_video_calls_in_tx(
+            &self,
+            _tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+            _appointment_ids: &[Uuid],
+            _actor: Option<Uuid>,
+        ) -> Result<Self::ClosedVideoCalls, sqlx::Error> {
+            Ok(())
+        }
+
+        async fn publish_closed_video_calls(
+            &self,
+            _state: &AppState,
+            _closed: Self::ClosedVideoCalls,
+        ) {
+        }
+
+        async fn publish_recently_closed_appointment_video_calls(
+            &self,
+            _state: &AppState,
+            _appointment_ids: &[Uuid],
+        ) {
         }
     }
 

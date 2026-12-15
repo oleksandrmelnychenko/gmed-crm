@@ -9,7 +9,7 @@ import {
 } from "react";
 
 import { ApiRequestError } from "@/lib/api";
-import type { LeadDetail } from "@/lib/api/types";
+import type { LeadDetailRecord } from "../../model/types";
 import { saveCaseOverview } from "@/pages/cases/data/case-api";
 import {
   fetchPatientClinical,
@@ -52,7 +52,7 @@ export interface UseWizardClinicalParams {
   convertInFlightRef: MutableRefObject<boolean>;
   tx: Tx;
   setCases: Dispatch<SetStateAction<CaseListItem[]>>;
-  setLead: Dispatch<SetStateAction<LeadDetail | null>>;
+  setLead: Dispatch<SetStateAction<LeadDetailRecord | null>>;
   setDraft: Dispatch<SetStateAction<Draft | null>>;
   setError: Dispatch<SetStateAction<string>>;
   clearServerValidation: () => void;

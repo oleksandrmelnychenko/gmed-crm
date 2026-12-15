@@ -1,5 +1,5 @@
 import type { SetStateAction } from "react";
-import { ClipboardList, Hospital, NotebookPen } from "lucide-react";
+import { ClipboardList, Hospital, NotebookPen, Video } from "lucide-react";
 
 import { Banner, checkboxClass, textareaClass } from "@/components/ui-shell";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -7,6 +7,8 @@ import { FieldAudienceBadge, fieldAudienceInputClass } from "@/components/ui/fie
 import { Input } from "@/components/ui/input";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useLang } from "@/lib/i18n";
+import { isOnlineAppointmentAllowed } from "@/lib/video-call/appointment-window";
+import { videoCallTexts } from "@/lib/video-call/texts";
 import { cn } from "@/lib/utils";
 import {
   appointmentSelectControlClassName,
@@ -350,18 +352,42 @@ export function EditAppointmentCoordinationSection({
         </label>
       ) : null}
       <div className="grid grid-cols-1 gap-4 @sm:grid-cols-2">
-        <Field compact label={t.appointments_location}>
-          <Input
-            value={form.location}
-            onChange={(event) =>
-              setFormFromUser((current) => ({
-                ...current,
-                location: event.target.value,
-              }))
-            }
-            className={inputClassName}
-          />
-        </Field>
+        <div className="space-y-2">
+          <Field compact label={t.appointments_location}>
+            <Input
+              value={form.location}
+              onChange={(event) =>
+                setFormFromUser((current) => ({
+                  ...current,
+                  location: event.target.value,
+                }))
+              }
+              className={inputClassName}
+            />
+          </Field>
+          <label
+            className={cn(
+              "inline-flex items-center gap-2 text-sm text-foreground",
+              !isOnlineAppointmentAllowed(form) && "opacity-50",
+            )}
+          >
+            <input
+              type="checkbox"
+              data-testid="appointment-is-online"
+              checked={Boolean(form.isOnline && isOnlineAppointmentAllowed(form))}
+              disabled={!isOnlineAppointmentAllowed(form)}
+              onChange={(event) =>
+                setFormFromUser((current) => ({
+                  ...current,
+                  isOnline: event.target.checked,
+                }))
+              }
+              className={checkboxClass}
+            />
+            <Video aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="font-medium">{videoCallTexts(lang).online}</span>
+          </label>
+        </div>
         <Field compact label={tr.documents_category}>
           <Input
             value={form.category}

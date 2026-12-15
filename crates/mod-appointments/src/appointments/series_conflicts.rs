@@ -430,7 +430,7 @@ pub(super) async fn ensure_no_overlapping_appointments_in_tx(
 ) -> Result<(), axum::response::Response> {
     let span = AppointmentSpan::new(date, end_date, time_start, time_end);
     let rows = sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.appointment_type,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.is_online, a.appointment_type,
                   a.care_path_kind, a.followup_milestone, a.status, a.location, a.interpreter_response,
                   a.checklist_phase, a.patient_id, a.interpreter_id, a.provider_id,
                   a.doctor_id, a.owner_user_id, a.recurrence_series_id,
@@ -638,7 +638,7 @@ async fn fetch_conflict_rows_for_scope(
     }
 
     sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.is_online, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
                   a.location, a.interpreter_response, a.checklist_phase, a.patient_id, a.interpreter_id,
                   a.provider_id, a.doctor_id, a.owner_user_id,
                   p.first_name, p.last_name, p.patient_id AS patient_code,

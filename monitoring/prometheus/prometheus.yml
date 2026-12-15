@@ -59,8 +59,8 @@ scrape_configs:
   # Tailscale MagicDNS; replace with the literal 100.x.y.z if MagicDNS
   # is disabled in your tailnet.
   #
-  # The Hetzner firewall on PROD keeps :9100/:9080/:9187 closed to the
-  # public — only this monitoring host (on the tailnet) reaches them.
+  # The Hetzner firewall on PROD keeps :9100/:9080/:9187/:9091/:6789 closed
+  # to the public — only this monitoring host (on the tailnet) reaches them.
   # ---------------------------------------------------------------------
   - job_name: 'node-prod'
     static_configs:
@@ -105,6 +105,16 @@ scrape_configs:
           role: app
           env: prod
 
+  # LiveKit SFU metrics on :6789 (bound to GMED_METRICS_BIND_ADDR only).
+  - job_name: 'livekit-prod'
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['gmed-prod:6789']
+        labels:
+          instance: gmed-prod
+          role: app
+          env: prod
+
   # ---------------------------------------------------------------------
   # DEV targets (Phase 3e5). Same exporter layout as PROD, scraped via
   # tailnet. The Hetzner firewall on DEV blocks the public internet from
@@ -144,6 +154,15 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ['gmed-dev:9091']
+        labels:
+          instance: gmed-dev
+          role: app
+          env: dev
+
+  - job_name: 'livekit-dev'
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['gmed-dev:6789']
         labels:
           instance: gmed-dev
           role: app

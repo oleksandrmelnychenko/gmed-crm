@@ -61,7 +61,10 @@ pub(super) fn patient_visit_title(
         .to_string()
 }
 
-pub(super) fn build_patient_appointment_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
+pub(super) fn build_patient_appointment_json(
+    row: &sqlx::postgres::PgRow,
+    video_call: Option<&AppointmentVideoCallSummary>,
+) -> serde_json::Value {
     let took_place = patient_visit_took_place(
         &row.try_get::<String, _>("status").unwrap_or_default(),
         row.try_get::<chrono::NaiveDate, _>("date")
@@ -117,6 +120,8 @@ pub(super) fn build_patient_appointment_json(row: &sqlx::postgres::PgRow) -> ser
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
         "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|value| value.to_string()),
         "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
+        "is_online": row.try_get::<bool, _>("is_online").unwrap_or(false),
+        "video_call": video_call,
         "appointment_type": row.try_get::<String, _>("appointment_type").unwrap_or_default(),
         "care_path_kind": row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string()),
         "followup_milestone": row.try_get::<Option<String>, _>("followup_milestone").unwrap_or_default(),
@@ -264,7 +269,7 @@ pub(super) async fn list_my_appointments<D: AppointmentsDeps>(
     };
 
     match sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.appointment_type,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.is_online, a.appointment_type,
                   a.care_path_kind, a.followup_milestone,
                   a.status, a.location, a.category, a.created_at,
                   (a.interpreter_id IS NOT NULL AND a.interpreter_response IS DISTINCT FROM 'declined') AS has_interpreter,
@@ -314,12 +319,26 @@ pub(super) async fn list_my_appointments<D: AppointmentsDeps>(
     .fetch_all(&state.db)
     .await
     {
-        Ok(rows) => Json(
-            rows.iter()
-                .map(build_patient_appointment_json)
-                .collect::<Vec<_>>(),
-        )
-        .into_response(),
+        Ok(rows) => {
+            let appointment_ids: Vec<Uuid> = rows
+                .iter()
+                .filter_map(|row| row.try_get::<Uuid, _>("id").ok())
+                .collect();
+            let video_calls =
+                match load_latest_appointment_video_calls(&state, &appointment_ids).await {
+                    Ok(map) => map,
+                    Err(resp) => return resp,
+                };
+            Json(
+                rows.iter()
+                    .map(|row| {
+                        let appointment_id = row.try_get::<Uuid, _>("id").unwrap_or_default();
+                        build_patient_appointment_json(row, video_calls.get(&appointment_id))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .into_response()
+        }
         Err(e) => {
             tracing::error!(error = %e, user_id = %auth.user_id, "list my appointments");
             err(

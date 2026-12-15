@@ -1088,6 +1088,20 @@ pub(super) async fn get_lead(
             outside_purge,
         ),
     );
+    let video_call_targets = if lead_service_grid_only(&auth) {
+        Vec::new()
+    } else {
+        match crate::routes::lead_portal_intake::active_lead_portal_targets(&state.db, lead_id)
+            .await
+        {
+            Ok(targets) => targets,
+            Err(e) => {
+                tracing::error!(error = %e, lead_id = %lead_id, "load lead: video call targets");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load lead");
+            }
+        }
+    };
+    obj.insert("video_call_targets".into(), json!(video_call_targets));
 
     let lead = Value::Object(obj);
     if lead_service_grid_only(&auth) {

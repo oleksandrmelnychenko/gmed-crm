@@ -696,5 +696,24 @@ describe("video call notices", () => {
     expect(localizedNotificationCopy(notice("video_call_missed", { caller_name: null }), "de").title).toBe(
       "Verpasster Videoanruf von GMED",
     );
+    // Lead cabinet English override for video call notices.
+    expect(localizedNotificationCopy(invite, "ru", "patient", "en")).toEqual({
+      title: "Video call invitation: Testa Muster",
+      body: null,
+    });
+  });
+
+  it("renders video_call_patient_waiting and links to /call/:id", () => {
+    const waiting = notice("video_call_patient_waiting", null);
+    expect(localizedNotificationCopy(waiting, "ru")).toEqual({
+      title: "Пациент ожидает видеозвонок",
+      body: null,
+    });
+    expect(localizedNotificationCopy(waiting, "de")).toEqual({
+      title: "Patient wartet auf den Videoanruf",
+      body: null,
+    });
+    expect(notificationHrefForRole(waiting, "patient_manager")).toBe("/call/call-7");
+    expect(notificationHrefForRole(waiting, "interpreter")).toBe("/call/call-7");
   });
 });

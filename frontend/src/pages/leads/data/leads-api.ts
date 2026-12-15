@@ -5,13 +5,14 @@ import {
 } from "@/lib/api/leads";
 import type {
   CreateLeadBody,
-  LeadDetail,
   LeadPrefilledFromSource,
   LeadsStats,
   LoginEmailDeliveryStatus,
 } from "@/lib/api/types";
 
-import type { LeadListItem } from "../model/types";
+import type { LeadDetailRecord, LeadListItem, LeadVideoCallTarget } from "../model/types";
+
+export type { LeadDetailRecord, LeadVideoCallTarget };
 
 type JsonPayload = Record<string, unknown>;
 
@@ -36,7 +37,7 @@ export async function fetchLeadStats() {
 }
 
 export function fetchLeadDetail(leadId: string) {
-  return apiFetch<LeadDetail>(`/leads/${leadId}`);
+  return apiFetch<LeadDetailRecord>(`/leads/${leadId}`);
 }
 
 export type LeadReferrerPatientOption = {

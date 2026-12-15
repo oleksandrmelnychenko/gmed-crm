@@ -63,6 +63,7 @@ export function toCalendarEvent(
       appointmentStatus: item.status,
       recurrenceFrequency: item.recurrence_frequency,
       isBlocked: item.is_blocked,
+      isOnline: Boolean(item.is_online),
     } satisfies CalendarEventExtendedProps,
   };
 }

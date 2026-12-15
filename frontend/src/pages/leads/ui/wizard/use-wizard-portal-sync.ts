@@ -10,7 +10,7 @@ import {
 } from "react";
 
 import { clearApiCache } from "@/lib/api";
-import type { LeadDetail } from "@/lib/api/types";
+import type { LeadDetailRecord } from "../../model/types";
 import type { DocumentItem } from "@/pages/documents/model/types";
 import type { StepId as ClientFormStepId } from "@/pages/patient-lead/lead-request-steps";
 
@@ -70,7 +70,7 @@ import { useLeadStep1Portal } from "../../model/use-lead-step1-portal";
 export interface UseWizardPortalSyncParams {
   open: boolean;
   leadId: string | null;
-  lead: LeadDetail | null;
+  lead: LeadDetailRecord | null;
   leadConverted: boolean;
   step: StepId;
   documents: DocumentItem[];
@@ -99,9 +99,9 @@ export interface UseWizardPortalSyncParams {
     Map<string, IdentityDocumentDataInput>
   >;
   pendingBillingRolesRef: MutableRefObject<Map<string, ParentBillingRole>>;
-  refreshLeadState: () => Promise<LeadDetail | null>;
+  refreshLeadState: () => Promise<LeadDetailRecord | null>;
   refreshDocumentsState: () => Promise<void>;
-  setLead: Dispatch<SetStateAction<LeadDetail | null>>;
+  setLead: Dispatch<SetStateAction<LeadDetailRecord | null>>;
   setDraft: Dispatch<SetStateAction<Draft | null>>;
   setTrustedContactsBase: Dispatch<SetStateAction<TrustedContactPayload[]>>;
   setPendingRepresentativeCitizenships: Dispatch<
@@ -157,7 +157,7 @@ export function useWizardPortalSync({
       owner: ContactEmailLoginOwner | null;
     } | null>(null);
 
-  const step1PortalLeadRef = useRef<LeadDetail | null>(null);
+  const step1PortalLeadRef = useRef<LeadDetailRecord | null>(null);
   useEffect(() => {
     step1PortalLeadRef.current = lead;
   }, [lead]);
@@ -300,7 +300,7 @@ export function useWizardPortalSync({
   const reloadRisk = risk.controller.reload;
   const prevRiskSyncRef = useRef<{
     leadId: string;
-    lead: LeadDetail | null;
+    lead: LeadDetailRecord | null;
     payerData: typeof payer.data;
     payerSettled: boolean;
   } | null>(null);

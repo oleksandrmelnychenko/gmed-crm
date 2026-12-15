@@ -27,7 +27,7 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 mod cabinet_handlers;
-mod consents_access;
+pub(crate) mod consents_access;
 mod consents_trusted;
 mod intake_state;
 mod personal_identification;
@@ -47,7 +47,6 @@ use uploads_submit::*;
 
 #[allow(unused_imports)]
 pub(crate) use cabinet_handlers::{EnhancedDetailsPatch, apply_profile_patch};
-pub use consents_access::lead_portal_guard;
 #[allow(unused_imports)]
 pub(crate) use consents_access::{
     ARCHIVED_LEAD_SQL, AccessKind, AfterSend, ConsentPurpose, GUARDIAN_ONLY,
@@ -59,6 +58,7 @@ pub(crate) use consents_access::{
     refused_after_send, request_already_sent, request_sent, require_cabinet_editor,
     require_patient,
 };
+pub use consents_access::{LeadVideoCallTarget, active_lead_portal_targets, lead_portal_guard};
 pub use consents_trusted::TRUSTED_PERSON_EXISTS;
 #[allow(unused_imports)]
 pub(crate) use consents_trusted::{

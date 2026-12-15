@@ -211,6 +211,12 @@ function fakeServer(active: VideoCall[] = [], calls: VideoCall[] = []) {
       return found;
     }),
     createVideoCall: vi.fn<VideoCallApi["createVideoCall"]>(async () => makeCall()),
+    openAppointmentCall: vi.fn<VideoCallApi["openAppointmentCall"]>(async (appointmentId) =>
+      makeCall({ id: `apt-call-${appointmentId}`, kind: "appointment", appointment_id: appointmentId }),
+    ),
+    createLeadVideoCall: vi.fn<VideoCallApi["createLeadVideoCall"]>(async (leadId) =>
+      makeCall({ id: `lead-call-${leadId}`, kind: "direct", lead_id: leadId }),
+    ),
     addVideoCallParticipant: vi.fn<VideoCallApi["addVideoCallParticipant"]>(async (id) => makeCall({ id })),
     ringVideoCallParticipant: vi.fn<VideoCallApi["ringVideoCallParticipant"]>(async (id) => makeCall({ id })),
     joinVideoCall: vi.fn(async (id: string) => {
@@ -1688,6 +1694,171 @@ describe("video call store", () => {
     const after = context.store.getSnapshot();
     expect(after).not.toBe(before);
     expect(context.store.getSnapshot()).toBe(after);
+  });
+
+  it("openAppointmentCall puts a patient into waiting room until staff joins", async () => {
+    const waitingAppointmentCall = makeCall({
+      id: "apt-call-1",
+      kind: "appointment",
+      appointment_id: "apt-1",
+      staff_joined_at: null,
+      initiator_user_id: PATIENT.id,
+      participants: [
+        person(PATIENT, false, "invited", PATIENT.id),
+        person(STAFF_CALLER, true, "invited", PATIENT.id),
+      ],
+    });
+    const context = setup({
+      me: { id: PATIENT.id, isStaff: false },
+      calls: [waitingAppointmentCall],
+    });
+    context.api.openAppointmentCall.mockResolvedValueOnce(waitingAppointmentCall);
+
+    await context.store.openAppointmentCall("apt-1");
+    expect(context.api.openAppointmentCall).toHaveBeenCalledWith("apt-1");
+    expect(context.store.getSnapshot().phase).toBe("prejoin");
+    expect(context.store.getSnapshot().waitingForStaff).toBe(true);
+    expect(context.store.getSnapshot().call?.appointment_id).toBe("apt-1");
+
+    // Staff joins the appointment call -> realtime update clears waitingForStaff so patient can click Join.
+    const joinedCall: VideoCall = {
+      ...waitingAppointmentCall,
+      staff_joined_at: "2026-12-13T10:01:00Z",
+      participants: [
+        person(PATIENT, false, "invited", PATIENT.id),
+        person(STAFF_CALLER, true, "present", PATIENT.id),
+      ],
+    };
+    context.server.calls.set("apt-call-1", joinedCall);
+    context.server.active = [joinedCall];
+    context.store.onRealtimeEvent("apt-call-1");
+    await flush();
+    await flush();
+
+    expect(context.store.getSnapshot().phase).toBe("prejoin");
+    expect(context.store.getSnapshot().waitingForStaff).toBe(false);
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+  });
+
+  it("a patient who closed an online appointment waiting room is still rung when staff joins", async () => {
+    const waitingAppointmentCall = makeCall({
+      id: "apt-call-2",
+      kind: "appointment",
+      appointment_id: "apt-2",
+      staff_joined_at: null,
+      initiator_user_id: PATIENT.id,
+      participants: [
+        person(PATIENT, false, "invited", PATIENT.id),
+        person(STAFF_CALLER, true, "invited", PATIENT.id),
+      ],
+    });
+    const context = setup({
+      me: { id: PATIENT.id, isStaff: false },
+      calls: [waitingAppointmentCall],
+    });
+    context.api.openAppointmentCall.mockResolvedValueOnce(waitingAppointmentCall);
+
+    await context.store.openAppointmentCall("apt-2");
+    expect(context.store.getSnapshot().waitingForStaff).toBe(true);
+
+    // Closing the waiting room prejoin does not cancel or decline the appointment call.
+    await context.store.leave();
+    await flush();
+    expect(context.api.leaveVideoCall).not.toHaveBeenCalled();
+    expect(context.api.declineVideoCall).not.toHaveBeenCalled();
+    expect(context.store.getSnapshot().phase).toBe("idle");
+
+    // Staff later enters -> patient receives the incoming ring even though patient created the waiting room.
+    const staffEntered: VideoCall = {
+      ...waitingAppointmentCall,
+      staff_joined_at: new Date(context.clock.now()).toISOString(),
+      participants: [
+        person(PATIENT, false, "invited", PATIENT.id),
+        person(STAFF_CALLER, true, "present", PATIENT.id),
+      ],
+    };
+    context.server.calls.set("apt-call-2", staffEntered);
+    context.server.active = [staffEntered];
+    await context.store.refresh();
+
+    expect(context.store.getSnapshot().incoming.map((c) => c.id)).toEqual(["apt-call-2"]);
+  });
+
+  it("openAppointmentCall opens prejoin for staff and maps window/not_online errors", async () => {
+    const context = setup({ me: { id: STAFF_ME.id, isStaff: true } });
+    context.api.openAppointmentCall.mockRejectedValueOnce(apiError(409, "appointment_outside_window"));
+    await context.store.openAppointmentCall("apt-early");
+    expect(context.store.getSnapshot().phase).toBe("idle");
+    expect(context.store.getSnapshot().error).toBe("appointment_outside_window");
+
+    context.api.openAppointmentCall.mockRejectedValueOnce(apiError(422, "appointment_not_online"));
+    await context.store.openAppointmentCall("apt-offline");
+    expect(context.store.getSnapshot().error).toBe("appointment_not_online");
+
+    const staffCall = makeCall({
+      id: "apt-call-3",
+      kind: "appointment",
+      appointment_id: "apt-3",
+      staff_joined_at: null,
+      initiator_user_id: STAFF_ME.id,
+    });
+    context.api.openAppointmentCall.mockResolvedValueOnce(staffCall);
+    await context.store.openAppointmentCall("apt-3");
+    expect(context.store.getSnapshot().phase).toBe("prejoin");
+    expect(context.store.getSnapshot().waitingForStaff).toBe(false);
+    expect(context.store.getSnapshot().error).toBeNull();
+  });
+
+  it("startLeadCall opens prejoin for staff, maps no_portal_access error, and ignores non-staff", async () => {
+    const patientContext = setup({ me: { id: PATIENT.id, isStaff: false } });
+    await patientContext.store.startLeadCall("lead-1");
+    expect(patientContext.api.createLeadVideoCall).not.toHaveBeenCalled();
+
+    const context = setup({ me: { id: STAFF_ME.id, isStaff: true } });
+    context.api.createLeadVideoCall.mockRejectedValueOnce(apiError(422, "video_call_lead_no_portal_access"));
+    await context.store.startLeadCall("lead-no-login");
+    expect(context.store.getSnapshot().phase).toBe("idle");
+    expect(context.store.getSnapshot().error).toBe("lead_no_portal_access");
+
+    const leadCall = makeCall({
+      id: "lead-call-1",
+      kind: "direct",
+      lead_id: "lead-1",
+      staff_joined_at: null,
+      initiator_user_id: STAFF_ME.id,
+    });
+    context.api.createLeadVideoCall.mockResolvedValueOnce(leadCall);
+    await context.store.startLeadCall("lead-1");
+    expect(context.api.createLeadVideoCall).toHaveBeenCalledWith("lead-1");
+    expect(context.store.getSnapshot().phase).toBe("prejoin");
+    expect(context.store.getSnapshot().call?.lead_id).toBe("lead-1");
+    expect(context.store.getSnapshot().error).toBeNull();
+  });
+
+  it("sets appointment_changed notice when an appointment call closes because the appointment changed", async () => {
+    const aptCall = makeCall({
+      id: "apt-call-live",
+      kind: "appointment",
+      appointment_id: "apt-live",
+      state: "active",
+    });
+    const context = setup({ active: [aptCall], calls: [aptCall] });
+    await connected(context, "apt-call-live");
+
+    const closedCall: VideoCall = {
+      ...aptCall,
+      state: "ended",
+      end_reason: "appointment_changed",
+      ended_at: "2026-12-13T10:05:00Z",
+    };
+    context.server.active = [];
+    context.server.calls.set("apt-call-live", closedCall);
+    context.store.onRealtimeEvent("apt-call-live");
+    await flush();
+    await flush();
+
+    expect(context.store.getSnapshot().phase).toBe("idle");
+    expect(context.store.getSnapshot().notice).toEqual({ kind: "appointment_changed" });
   });
 });
 

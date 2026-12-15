@@ -1189,6 +1189,13 @@ fn lead_cabinet_allows_only_request_account_and_legal_paths() {
         "/me/totp/setup",
         "/auth/sessions",
         "/legal/privacy",
+        "/video-calls",
+        "/api/v1/video-calls/active",
+        "/video-calls/0f4e/join",
+        "/notifications",
+        "/api/v1/notifications/unread-count",
+        "/notifications/0f4e/read",
+        "/notifications/read-all",
     ] {
         assert!(lead_portal_allows_path(allowed), "{allowed}");
     }
@@ -1200,11 +1207,11 @@ fn lead_cabinet_allows_only_request_account_and_legal_paths() {
         "/me/export",
         "/me/privacy-requests",
         "/me/next-actions",
-        "/notifications",
-        "/notifications/unread-count",
         "/messages/conversations",
         "/announcements",
         "/me/lead-requestsX",
+        "/video-callsx",
+        "/notificationsx",
     ] {
         assert!(!lead_portal_allows_path(blocked), "{blocked}");
     }

@@ -35,6 +35,14 @@ export interface VideoCallParticipant {
   recording_consent?: VideoCallRecordingConsent | null;
 }
 
+export interface AppointmentVideoCallSummary {
+  id: string;
+  state: VideoCallState;
+  ended_at: string | null;
+  end_reason: VideoCallEndReason | null;
+  duration_seconds: number | null;
+}
+
 export interface VideoCall {
   id: string;
   kind: VideoCallKind;
@@ -44,6 +52,8 @@ export interface VideoCall {
   staff_joined_at: string | null;
   ended_at: string | null;
   patient_id: string | null;
+  appointment_id?: string | null;
+  lead_id?: string | null;
   initiator_user_id: string | null;
   participants: VideoCallParticipant[];
   /** Whether the viewer may end the call for everyone. */
@@ -77,6 +87,21 @@ export function createVideoCall(input: { userIds: string[]; patientId?: string |
   return apiFetch<VideoCall>("/video-calls", {
     method: "POST",
     body: JSON.stringify({ user_ids: input.userIds, patient_id: input.patientId ?? null }),
+  });
+}
+
+/** Opens (or creates) the video call for an online appointment. */
+export function openAppointmentCall(appointmentId: string): Promise<VideoCall> {
+  return apiFetch<VideoCall>(`/video-calls/appointments/${encodeURIComponent(appointmentId)}`, {
+    method: "POST",
+  });
+}
+
+/** Starts (or reuses) a video call to a lead's active cabinet login(s). */
+export function createLeadVideoCall(leadId: string): Promise<VideoCall> {
+  return apiFetch<VideoCall>("/video-calls", {
+    method: "POST",
+    body: JSON.stringify({ lead_id: leadId }),
   });
 }
 
@@ -117,6 +142,8 @@ export interface RecentVideoCall {
   has_notes?: boolean;
   recording_count?: number;
   patient_id?: string | null;
+  appointment_id?: string | null;
+  lead_id?: string | null;
   can_edit?: boolean;
   can_delete?: boolean;
 }
@@ -175,6 +202,8 @@ export interface VideoCallDetails {
   ended_at: string | null;
   duration_seconds: number | null;
   patient_id: string | null;
+  appointment_id?: string | null;
+  lead_id?: string | null;
   initiator_user_id: string | null;
   title: string | null;
   notes: string | null;

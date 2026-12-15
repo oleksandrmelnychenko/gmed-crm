@@ -23,7 +23,7 @@ export function AllDayToggle({
         onChange={(event) =>
           onChange(
             event.target.checked
-              ? { allDay: true, timeStart: "", timeEnd: "", repeatEnabled: false }
+              ? { allDay: true, timeStart: "", timeEnd: "", repeatEnabled: false, isOnline: false }
               : { allDay: false },
           )
         }

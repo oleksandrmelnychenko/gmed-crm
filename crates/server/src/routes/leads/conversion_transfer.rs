@@ -982,5 +982,32 @@ pub(super) async fn transfer_lead_artifacts_in_tx(
         return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"));
     }
 
+    if let Err(error) = sqlx::query(
+        "UPDATE video_calls SET patient_id = $2 WHERE lead_id = $1 AND patient_id IS NULL",
+    )
+    .bind(lead_id)
+    .bind(patient_id)
+    .execute(&mut **tx)
+    .await
+    {
+        tracing::error!(error = %error, lead_id = %lead_id, patient_id = %patient_id, "carry over lead video calls on conversion");
+        return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"));
+    }
+    if let Err(error) = sqlx::query(
+        r#"UPDATE user_notifications
+           SET patient_id = $2
+           WHERE entity_type = 'video_call'
+             AND patient_id IS NULL
+             AND entity_id IN (SELECT id FROM video_calls WHERE lead_id = $1)"#,
+    )
+    .bind(lead_id)
+    .bind(patient_id)
+    .execute(&mut **tx)
+    .await
+    {
+        tracing::error!(error = %error, lead_id = %lead_id, patient_id = %patient_id, "carry over lead video call notifications on conversion");
+        return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"));
+    }
+
     Ok(())
 }

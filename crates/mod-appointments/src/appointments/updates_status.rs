@@ -50,6 +50,8 @@ pub(super) async fn update_appointment<D: AppointmentsDeps>(
         time_end,
         end_date,
         all_day,
+        current_is_online,
+        is_online,
     } = match prepare_appointment_update(&state, &auth, apt_id, &mut body, &deps).await {
         Ok(value) => value,
         Err(resp) => return resp,
@@ -603,6 +605,7 @@ pub(super) async fn update_appointment<D: AppointmentsDeps>(
                    followup_milestone = $23,
                    end_date = $24,
                    all_day = $26,
+                   is_online = $27,
                    -- «Подтверждён» means the clinic confirmed this slot: a
                    -- visit moved to another day, time, clinic or doctor is
                    -- planned again (owner rule, QA 2026-11-30 D-6).
@@ -654,6 +657,7 @@ pub(super) async fn update_appointment<D: AppointmentsDeps>(
                 || additional_doctors_changed,
         )
         .bind(all_day)
+        .bind(is_online)
         .execute(&mut *tx)
         .await
         {
@@ -855,6 +859,7 @@ pub(super) async fn update_appointment<D: AppointmentsDeps>(
                 auth.user_id,
                 initial_interpreter_response(&auth, body.interpreter_id),
                 &care_path_kind,
+                is_online,
             )
             .await
             {
@@ -1228,9 +1233,49 @@ pub(super) async fn update_appointment<D: AppointmentsDeps>(
             }
         }
     }
+    let now = chrono::Utc::now();
+    let mut video_call_close_ids: Vec<Uuid> = Vec::new();
+    for (target_id, _, target_date) in &updated_targets {
+        if !online_appointment_call_allowed_at(
+            is_online,
+            &appointment_type,
+            &locked_status,
+            all_day,
+            *target_date,
+            end_date,
+            time_start,
+            time_end,
+            now,
+        ) {
+            video_call_close_ids.push(*target_id);
+        }
+    }
+    for target_id in &cancelled_target_ids {
+        if !video_call_close_ids.contains(target_id) {
+            video_call_close_ids.push(*target_id);
+        }
+    }
+    let closed_video_calls = if video_call_close_ids.is_empty() {
+        None
+    } else {
+        match deps
+            .close_appointment_video_calls_in_tx(&mut tx, &video_call_close_ids, Some(auth.user_id))
+            .await
+        {
+            Ok(closed) => Some(closed),
+            Err(e) => {
+                tracing::error!(error = %e, appointment_id = %apt_id, "update appointment: close open video calls");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        }
+    };
+
     if let Err(e) = tx.commit().await {
         tracing::error!(error = %e, appointment_id = %apt_id, "update appointment: commit");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if let Some(closed) = closed_video_calls {
+        deps.publish_closed_video_calls(&state, closed).await;
     }
 
     finalize_appointment_update(
@@ -1256,6 +1301,7 @@ pub(super) async fn update_appointment<D: AppointmentsDeps>(
             current_time_start,
             current_time_end,
             current_location,
+            current_is_online,
             current_category,
             current_notes,
             current_recurrence_series_id,
@@ -1270,6 +1316,7 @@ pub(super) async fn update_appointment<D: AppointmentsDeps>(
             time_start,
             time_end,
             end_date,
+            is_online,
             location,
             category,
             notes,

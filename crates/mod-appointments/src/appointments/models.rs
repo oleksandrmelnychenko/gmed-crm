@@ -96,6 +96,8 @@ pub(super) struct CreateAppointment {
     pub(super) time_end: Option<String>,
     #[serde(default)]
     pub(super) all_day: bool,
+    #[serde(default)]
+    pub(super) is_online: bool,
     pub(super) location: Option<String>,
     pub(super) category: Option<String>,
     pub(super) notes: Option<String>,
@@ -131,6 +133,8 @@ pub(super) struct UpdateAppointment {
     pub(super) time_start: Option<String>,
     pub(super) time_end: Option<String>,
     pub(super) all_day: Option<bool>,
+    #[serde(default)]
+    pub(super) is_online: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
     pub(super) location: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
@@ -374,6 +378,8 @@ pub(super) struct ConvertAppointmentRequest {
     pub(super) end_date: Option<String>,
     pub(super) time_start: Option<String>,
     pub(super) time_end: Option<String>,
+    #[serde(default)]
+    pub(super) is_online: bool,
     pub(super) location: Option<String>,
     pub(super) category: Option<String>,
     pub(super) notes: Option<String>,

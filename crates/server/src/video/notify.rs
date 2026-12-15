@@ -27,6 +27,7 @@ use gmed_domain::role::Role;
 
 const INVITE: &str = "video_call_invite";
 const MISSED: &str = "video_call_missed";
+const PATIENT_WAITING: &str = "video_call_patient_waiting";
 
 /// A `video_call.*` event of `call` for `targets`.
 fn call_event(event_type: &str, call: &CallRow, targets: Vec<Uuid>) -> RealtimeEvent {
@@ -98,10 +99,10 @@ async fn insert_notice<'e, E>(
 where
     E: sqlx::PgExecutor<'e>,
 {
-    let (title, body, only_open) = if kind == MISSED {
-        ("Missed video call", "Open chat", false)
-    } else {
-        ("Incoming video call", "Open call", true)
+    let (title, body, only_open) = match kind {
+        MISSED => ("Missed video call", "Open chat", false),
+        PATIENT_WAITING => ("Patient waiting for video call", "Open call", true),
+        _ => ("Incoming video call", "Open call", true),
     };
     sqlx::query_scalar(
         r#"INSERT INTO user_notifications
@@ -138,16 +139,128 @@ async fn cabinet_lists_notices(state: &AppState, patient_id: Option<Uuid>) -> bo
         .is_ok_and(|gate| !gate.is_closed())
 }
 
+/// Sends a one-time `video_call_patient_waiting` bell notification (deduplicated
+/// per `(call_id, user_id)`) to staff targets (`owner_user_id` and non-declined
+/// `interpreter_id`) when a patient opens an online appointment call before any
+/// staff member has joined.
+pub async fn notify_patient_waiting(
+    state: &AppState,
+    call: &CallRow,
+    appointment_id: Uuid,
+    targets: &[Uuid],
+    patient_name: Option<&str>,
+) {
+    if targets.is_empty() || !call.is_open() || call.staff_joined_at.is_some() {
+        return;
+    }
+    let call_id = call.id;
+    let written =
+        match write_patient_waiting_notices(state, call, appointment_id, targets, patient_name)
+            .await
+        {
+            Ok(written) => written,
+            Err(error) => {
+                tracing::warn!(%call_id, %error, "write patient waiting video call notices");
+                return;
+            }
+        };
+    publish_notice_event(state, "notification.created", call_id, &written).await;
+}
+
+async fn write_patient_waiting_notices(
+    state: &AppState,
+    call: &CallRow,
+    appointment_id: Uuid,
+    targets: &[Uuid],
+    patient_name: Option<&str>,
+) -> Result<Vec<(Uuid, Uuid)>, sqlx::Error> {
+    let mut tx = state.db.begin().await?;
+    let lock_key = format!("video_call_waiting:{}", call.id);
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(&lock_key)
+        .execute(&mut *tx)
+        .await?;
+    let still_waiting: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM video_calls
+         WHERE id = $1 AND ended_at IS NULL AND staff_joined_at IS NULL
+         FOR SHARE",
+    )
+    .bind(call.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if still_waiting.is_none() {
+        return Ok(Vec::new());
+    }
+    let params = json!({
+        "patient_name": patient_name,
+        "appointment_id": appointment_id,
+    });
+    let mut seen = HashSet::new();
+    let mut written = Vec::new();
+    for &user_id in targets {
+        if !seen.insert(user_id) {
+            continue;
+        }
+        let inserted: Option<Uuid> = sqlx::query_scalar(
+            r#"INSERT INTO user_notifications
+                   (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
+               SELECT $1, $2, 'Patient waiting for video call', 'Open call', 'video_call', $3, $4, $5
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM user_notifications
+                   WHERE user_id = $1
+                     AND entity_type = 'video_call'
+                     AND entity_id = $3
+                     AND kind = $2
+               )
+               RETURNING id"#,
+        )
+        .bind(user_id)
+        .bind(PATIENT_WAITING)
+        .bind(call.id)
+        .bind(call.patient_id)
+        .bind(&params)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(id) = inserted {
+            written.push((id, user_id));
+        }
+    }
+    tx.commit().await?;
+    Ok(written)
+}
+
+async fn clear_patient_waiting(state: &AppState, call_id: Uuid) {
+    let removed: Vec<(Uuid, Uuid)> = match sqlx::query_as(
+        r#"DELETE FROM user_notifications
+           WHERE entity_type = 'video_call' AND entity_id = $1 AND kind = $2
+           RETURNING id, user_id"#,
+    )
+    .bind(call_id)
+    .bind(PATIENT_WAITING)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(removed) => removed,
+        Err(error) => {
+            tracing::warn!(%call_id, %error, "clear video call patient waiting notices");
+            return;
+        }
+    };
+    publish_notice_event(state, "notification.deleted", call_id, &removed).await;
+}
+
 /// Rings the call after its first staff join (`joiner`): every other
 /// participant who is not in the call, has not declined and may still take
 /// part gets `video_call.ringing` and a `video_call_invite` notice, and a
 /// portal login one invitation e-mail per call. The initiator is never rung
-/// (an invitee may join before them). Each notice and e-mail names the person
-/// who invited that participant (`invited_by`), not the joiner. A portal
-/// login's notice is listed under the call's patient, so a parent sees it
-/// under the child the call is about; a cabinet staff closed gets no notice,
-/// only the ring and the e-mail.
+/// except for `appointment` calls (where a patient may have opened the waiting
+/// room first). Each notice and e-mail names the person who invited that
+/// participant (`invited_by`), or the joining staff member for a waiting
+/// appointment patient. A portal login's notice is listed under the call's
+/// patient, so a parent sees it under the child the call is about; a cabinet
+/// staff closed gets no notice, only the ring and the e-mail.
 pub async fn ring(state: &AppState, call_id: Uuid, joiner: Uuid) {
+    clear_patient_waiting(state, call_id).await;
     let Some(call) = current_call(state, call_id).await.filter(CallRow::is_open) else {
         return;
     };
@@ -200,12 +313,21 @@ async fn ring_targets(
     only: Option<Uuid>,
 ) -> Option<Vec<PgRow>> {
     let call_id = call.id;
+    let is_appointment = call.kind == "appointment";
+    // For appointment calls, a patient may have opened the waiting room first
+    // (`created_by = patient_id`), so staff joining must still ring them.
+    let exclude_initiator = (!is_appointment).then_some(call.created_by).flatten();
     let rows = sqlx::query(
         r#"SELECT p.user_id, p.invited_by, u.role, u.name, u.email, u.preferred_language,
-                  NULLIF(btrim(i.name), '') AS inviter_name
+                  CASE
+                      WHEN $5::bool AND (p.invited_by IS NULL OR p.invited_by = p.user_id OR i.role = 'patient')
+                          THEN NULLIF(btrim(actor.name), '')
+                      ELSE NULLIF(btrim(i.name), '')
+                  END AS inviter_name
            FROM video_call_participants p
            JOIN users u ON u.id = p.user_id
            LEFT JOIN users i ON i.id = p.invited_by
+           LEFT JOIN users actor ON actor.id = $2
            WHERE p.call_id = $1
              AND p.user_id <> $2
              AND p.user_id IS DISTINCT FROM $3
@@ -221,8 +343,9 @@ async fn ring_targets(
     )
     .bind(call_id)
     .bind(except)
-    .bind(call.created_by)
+    .bind(exclude_initiator)
     .bind(only)
+    .bind(is_appointment)
     .fetch_all(&state.db)
     .await
     .inspect_err(|error| {
@@ -577,19 +700,28 @@ async fn settle_notices(
     let mut tx = state.db.begin().await?;
     let removed = sqlx::query(
         r#"DELETE FROM user_notifications
-           WHERE entity_type = 'video_call' AND entity_id = $1 AND kind = $2
-           RETURNING id, user_id, patient_id, params"#,
+           WHERE entity_type = 'video_call' AND entity_id = $1 AND kind IN ($2, $3)
+           RETURNING id, user_id, kind, patient_id, params"#,
     )
     .bind(call.id)
     .bind(INVITE)
+    .bind(PATIENT_WAITING)
     .fetch_all(&mut *tx)
     .await?;
 
-    let rang = call.staff_joined_at.is_some() && call.end_reason != Some(EndReason::Declined);
+    let rang = call.staff_joined_at.is_some()
+        && !matches!(
+            call.end_reason,
+            Some(EndReason::Declined | EndReason::AppointmentChanged)
+        );
     let mut missed = Vec::new();
     if rang {
         let mut seen = HashSet::new();
         for row in &removed {
+            let kind: &str = row.get("kind");
+            if kind != INVITE {
+                continue;
+            }
             let user_id: Uuid = row.get("user_id");
             if !seen.insert(user_id) {
                 continue;

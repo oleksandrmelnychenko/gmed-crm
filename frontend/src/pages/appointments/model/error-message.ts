@@ -114,6 +114,11 @@ export function appointmentActionErrorMessage(
     if (bodyCode === APPOINTMENT_COMPLETION_OPEN_CHECKLIST_CODE && error.body) {
       return openChecklistCompletionMessage(error.body as Record<string, unknown>);
     }
+    if (bodyCode === "appointment_online_invalid") {
+      return getLang() === "de"
+        ? "Online-Termin ist nur für medizinische und nicht-medizinische Termine mit Start- und Endzeit möglich."
+        : "Онлайн-приём доступен только для медицинских и немедицинских приёмов с указанным временем начала и окончания.";
+    }
     const bodyCodeKey =
       typeof bodyCode === "string"
         ? LOCALIZED_BODY_CODE_KEYS.get(bodyCode)

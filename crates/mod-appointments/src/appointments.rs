@@ -106,6 +106,7 @@ pub struct ReverseServiceInput<'a> {
 
 pub trait AppointmentsDeps: Clone + Send + Sync + 'static {
     type ServiceReversal: Send + Sync;
+    type ClosedVideoCalls: Send + Sync;
 
     fn ensure_assigned_patient_access(
         &self,
@@ -207,6 +208,25 @@ pub trait AppointmentsDeps: Clone + Send + Sync + 'static {
         state: &AppState,
         auth: &AuthUser,
     ) -> impl std::future::Future<Output = Result<Uuid, axum::response::Response>> + Send;
+
+    fn close_appointment_video_calls_in_tx(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        appointment_ids: &[Uuid],
+        actor: Option<Uuid>,
+    ) -> impl std::future::Future<Output = Result<Self::ClosedVideoCalls, sqlx::Error>> + Send;
+
+    fn publish_closed_video_calls(
+        &self,
+        state: &AppState,
+        closed: Self::ClosedVideoCalls,
+    ) -> impl std::future::Future<Output = ()> + Send;
+
+    fn publish_recently_closed_appointment_video_calls(
+        &self,
+        state: &AppState,
+        appointment_ids: &[Uuid],
+    ) -> impl std::future::Future<Output = ()> + Send;
 }
 
 #[allow(unused_imports)]
@@ -223,7 +243,7 @@ pub use cancellation_artifacts::{
     OrderAppointmentCancellation, cancel_open_appointments_in_tx_with_deps,
     cancel_open_order_appointments_in_tx_with_deps,
     cancel_slot_of_cancelled_service_in_tx_with_deps, order_appointments_to_cancel_preview,
-    publish_cancelled_order_appointments, publish_cancelled_service_slot,
+    publish_cancelled_order_appointments_with_deps, publish_cancelled_service_slot_with_deps,
 };
 pub use checklists_comms::{
     run_appointment_reminder_delivery_once, spawn_appointment_reminder_delivery_scheduler,
@@ -244,10 +264,12 @@ pub use series_conflicts::{
 };
 #[allow(unused_imports)]
 pub use series_scheduling::{
-    APPOINTMENT_ALL_DAY_WITH_TIMES, APPOINTMENT_MAX_EXTRA_DAYS, AppointmentSpan,
-    appointment_last_day, appointment_time_range_refusal, ensure_all_day_without_times,
-    normalize_end_date, parse_optional_end_date, parse_optional_time,
-    validate_appointment_time_range,
+    APPOINTMENT_ALL_DAY_WITH_TIMES, APPOINTMENT_MAX_EXTRA_DAYS, APPOINTMENT_ONLINE_INVALID_CODE,
+    AppointmentSpan, ONLINE_APPOINTMENT_WINDOW_AFTER_MINUTES,
+    ONLINE_APPOINTMENT_WINDOW_BEFORE_MINUTES, appointment_last_day, appointment_time_range_refusal,
+    ensure_all_day_without_times, normalize_end_date, online_appointment_call_allowed_at,
+    online_appointment_window_utc, parse_optional_end_date, parse_optional_time,
+    validate_appointment_online, validate_appointment_time_range,
 };
 #[allow(unused_imports)]
 pub use workflow_artifacts::{

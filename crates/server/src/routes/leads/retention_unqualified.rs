@@ -556,6 +556,7 @@ pub(super) async fn purge_unqualified_lead(
     for storage_key in &purged.removed_blobs {
         crate::routes::documents::remove_document_blob(storage_key).await;
     }
+    cleanup_purged_lead_video_artifacts(state, &purged).await;
     if let Some(actor) = actor
         && !withdrawn.is_empty()
     {

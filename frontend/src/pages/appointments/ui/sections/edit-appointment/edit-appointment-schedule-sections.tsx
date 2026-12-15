@@ -6,6 +6,7 @@ import { FieldAudienceBadge, fieldAudienceInputClass } from "@/components/ui/fie
 import { Input } from "@/components/ui/input";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useLang } from "@/lib/i18n";
+import { isOnlineAppointmentAllowed } from "@/lib/video-call/appointment-window";
 import { cn } from "@/lib/utils";
 import {
   appointmentSelectControlClassName,
@@ -118,6 +119,7 @@ export function EditAppointmentTimingSection({
                   appointmentType,
                   current.carePathKind,
                 ),
+                isOnline: appointmentType === "internal" ? false : current.isOnline,
               }));
             }}
             className={selectClassName}
@@ -181,7 +183,13 @@ export function EditAppointmentTimingSection({
                 }
                 onChange={(event) => {
                   const next = endAutofill.changeStart(form, event.target.value);
-                  setFormFromUser((current) => ({ ...current, ...next }));
+                  setFormFromUser((current) => {
+                    const updated = { ...current, ...next };
+                    return {
+                      ...updated,
+                      isOnline: isOnlineAppointmentAllowed(updated) ? updated.isOnline : false,
+                    };
+                  });
                 }}
                 className={inputClassName}
               />
@@ -200,7 +208,13 @@ export function EditAppointmentTimingSection({
                 }
                 onChange={(event) => {
                   const next = endAutofill.changeEnd(form, event.target.value);
-                  setFormFromUser((current) => ({ ...current, ...next }));
+                  setFormFromUser((current) => {
+                    const updated = { ...current, ...next };
+                    return {
+                      ...updated,
+                      isOnline: isOnlineAppointmentAllowed(updated) ? updated.isOnline : false,
+                    };
+                  });
                 }}
                 className={inputClassName}
               />

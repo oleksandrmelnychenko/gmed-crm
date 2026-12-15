@@ -305,6 +305,9 @@ pub(super) fn appointment_validation_from_db_error(
             StatusCode::CONFLICT,
             "Appointment status cannot move backwards or reopen a terminal appointment",
         )),
+        Some("appointments_online_requires_timed_patient_chk") => {
+            Some(appointment_online_invalid_refused())
+        }
         _ => None,
     }
 }
@@ -344,10 +347,11 @@ pub(super) async fn insert_appointment_occurrence(
     created_by: Uuid,
     interpreter_response: Option<&str>,
     care_path_kind: &str,
+    is_online: bool,
 ) -> Result<(), axum::response::Response> {
     sqlx::query(
-        "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, title, date, time_start, time_end, location, category, notes, recurrence_series_id, recurrence_frequency, recurrence_interval, recurrence_count, recurrence_until, recurrence_end_mode, recurrence_index, created_by, interpreter_response, care_path_kind, portal_released_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,
+        "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, title, date, time_start, time_end, location, category, notes, recurrence_series_id, recurrence_frequency, recurrence_interval, recurrence_count, recurrence_until, recurrence_end_mode, recurrence_index, created_by, interpreter_response, care_path_kind, is_online, portal_released_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,
                  CASE WHEN $7::uuid IS NULL OR $8 = 'internal' THEN now()
                       WHEN EXISTS (SELECT 1 FROM appointments series
                                    WHERE (series.recurrence_series_id = $16::uuid OR series.id = $16::uuid)
@@ -379,6 +383,7 @@ pub(super) async fn insert_appointment_occurrence(
     .bind(created_by)
     .bind(interpreter_response)
     .bind(care_path_kind)
+    .bind(is_online)
     .execute(&mut **tx)
     .await
     .map(|_| ())
@@ -887,6 +892,94 @@ pub(super) fn appointment_span_from_row(row: &sqlx::postgres::PgRow) -> Option<A
 }
 
 pub const APPOINTMENT_ALL_DAY_WITH_TIMES: &str = "An all-day appointment has no start or end time";
+
+pub const APPOINTMENT_ONLINE_INVALID_CODE: &str = "appointment_online_invalid";
+
+pub(super) const APPOINTMENT_ONLINE_INVALID_MESSAGE: &str =
+    "Only timed medical or non-medical appointments can be marked online";
+
+pub const ONLINE_APPOINTMENT_WINDOW_BEFORE_MINUTES: i64 = 15;
+
+pub const ONLINE_APPOINTMENT_WINDOW_AFTER_MINUTES: i64 = 60;
+
+pub(super) fn appointment_online_invalid_refused() -> axum::response::Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(serde_json::json!({
+            "error": APPOINTMENT_ONLINE_INVALID_CODE,
+            "code": APPOINTMENT_ONLINE_INVALID_CODE,
+            "message": APPOINTMENT_ONLINE_INVALID_MESSAGE,
+        })),
+    )
+        .into_response()
+}
+
+#[allow(clippy::result_large_err)]
+pub fn validate_appointment_online(
+    is_online: bool,
+    appointment_type: &str,
+    all_day: bool,
+    time_start: Option<chrono::NaiveTime>,
+    time_end: Option<chrono::NaiveTime>,
+) -> Result<(), axum::response::Response> {
+    if !is_online {
+        return Ok(());
+    }
+    if matches!(appointment_type, "medical" | "non_medical")
+        && !all_day
+        && time_start.is_some()
+        && time_end.is_some()
+    {
+        return Ok(());
+    }
+    Err(appointment_online_invalid_refused())
+}
+
+pub fn online_appointment_window_utc(
+    date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
+    time_start: Option<chrono::NaiveTime>,
+    time_end: Option<chrono::NaiveTime>,
+) -> Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> {
+    let (Some(time_start), Some(time_end)) = (time_start, time_end) else {
+        return None;
+    };
+    let start_utc = gmed_doc_engine::app_time::from_local(date.and_time(time_start));
+    let end_utc = gmed_doc_engine::app_time::from_local(
+        appointment_last_day(date, end_date).and_time(time_end),
+    );
+    Some((
+        start_utc - chrono::Duration::minutes(ONLINE_APPOINTMENT_WINDOW_BEFORE_MINUTES),
+        end_utc + chrono::Duration::minutes(ONLINE_APPOINTMENT_WINDOW_AFTER_MINUTES),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn online_appointment_call_allowed_at(
+    is_online: bool,
+    appointment_type: &str,
+    status: &str,
+    all_day: bool,
+    date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
+    time_start: Option<chrono::NaiveTime>,
+    time_end: Option<chrono::NaiveTime>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    if !is_online
+        || !matches!(appointment_type, "medical" | "non_medical")
+        || status == "cancelled"
+        || all_day
+    {
+        return false;
+    }
+    let Some((window_start, window_end)) =
+        online_appointment_window_utc(date, end_date, time_start, time_end)
+    else {
+        return false;
+    };
+    now >= window_start && now <= window_end
+}
 
 pub(super) fn all_day_with_times_refused() -> axum::response::Response {
     coded_err(

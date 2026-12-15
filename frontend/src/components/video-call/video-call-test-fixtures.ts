@@ -77,6 +77,8 @@ export function makeActions(): VideoCallStore {
     refresh: vi.fn(done),
     onRealtimeEvent: vi.fn(),
     startCall: vi.fn(done),
+    openAppointmentCall: vi.fn(done),
+    startLeadCall: vi.fn(done),
     addParticipant: vi.fn(done),
     ringAgain: vi.fn(done),
     openPrejoin: vi.fn(done),

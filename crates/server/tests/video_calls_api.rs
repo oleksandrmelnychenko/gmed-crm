@@ -1607,6 +1607,7 @@ async fn each_state_change_writes_one_audit_row_and_none_holds_the_token_or_room
         "peer_user_id",
         "invitee_user_ids",
         "patient_id",
+        "lead_id",
         "reason",
     ];
     for (_, _, context) in &rows {

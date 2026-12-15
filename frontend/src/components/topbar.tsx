@@ -56,6 +56,7 @@ import { BirthdaysHeaderPill } from "@/components/birthdays-header-pill";
 import { openCommandPalette } from "@/components/command-palette";
 import { PortalRequestsHeaderPill } from "@/components/portal-requests-header-pill";
 import { useVideoCall } from "@/components/video-call/video-call-provider";
+import type { VideoCallLang } from "@/lib/video-call/texts";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
 
 import { AnnouncementBanner } from "./topbar/announcement-banner";
@@ -178,7 +179,21 @@ export function Topbar() {
     },
   });
   const portalName = leadShell?.portalName ?? portalShellCopy.portalName;
-  const notificationsLocked = leadCabinet;
+  const announcementsLocked = leadCabinet;
+  const notificationVideoLang: VideoCallLang = leadCabinet
+    ? cabinetLang === "uk"
+      ? "ru"
+      : cabinetLang
+    : isPatientPortal
+      ? portalLang
+      : lang;
+  const notificationsLabel = leadCabinet
+    ? cabinetLang === "en"
+      ? "Notifications"
+      : t.topbar_notifications
+    : isPatientPortal
+      ? portalShellCopy.notifications
+      : t.topbar_notifications;
   const showLeadShortcut = Boolean(
     user && !isPatientPortal && canAccessStaffRoute(user.role, "/leads", user.capabilities),
   );
@@ -255,14 +270,14 @@ export function Topbar() {
     setSeenAnnouncementIds(readSeenAnnouncementIds(userId));
   }, [userId]);
   const loadAnnouncements = useCallback(() => {
-    if (notificationsLocked) {
+    if (announcementsLocked) {
       setAnnouncements([]);
       return;
     }
     void fetchActiveAnnouncements()
       .then((items) => setAnnouncements(Array.isArray(items) ? items : []))
       .catch(() => undefined);
-  }, [notificationsLocked]);
+  }, [announcementsLocked]);
   useEffect(() => {
     loadAnnouncements();
     const timer = window.setInterval(loadAnnouncements, 60_000);
@@ -275,10 +290,9 @@ export function Topbar() {
     setSeenAnnouncementIds(ids);
     writeSeenAnnouncementIds(userId, ids);
   }, [announcements, notifOpen, seenAnnouncementIds, userId]);
-  const bellCount = notificationsLocked
-    ? 0
-    : unread + unseenAnnouncementCount(announcements, seenAnnouncementIds);
-  const bannerItems = notificationsLocked ? [] : bannerAnnouncements(announcements);
+  const bellCount =
+    unread + (announcementsLocked ? 0 : unseenAnnouncementCount(announcements, seenAnnouncementIds));
+  const bannerItems = announcementsLocked ? [] : bannerAnnouncements(announcements);
   const dismissBannerAnnouncement = (id: string) => {
     setBannerDismissingId(id);
     void dismissActiveAnnouncement(id)
@@ -355,7 +369,7 @@ export function Topbar() {
     let cancelled = false;
 
     function load() {
-      if (cancelled || notificationsLocked) return;
+      if (cancelled) return;
       if (isPatientPortal) {
         void fetchUnreadNotificationCount().then((count) => {
           if (!cancelled) setUnread(count);
@@ -378,15 +392,14 @@ export function Topbar() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [isPatientPortal, notificationsLocked]);
+  }, [isPatientPortal]);
 
   useDebouncedRealtimeSubscription(TOPBAR_REALTIME_EVENTS, (_event, events) => {
-    if (events.some((event) => event.type.startsWith("announcement."))) {
+    if (!announcementsLocked && events.some((event) => event.type.startsWith("announcement."))) {
       clearApiCache("/announcements/active");
       loadAnnouncements();
     }
     if (events.every((event) => event.type.startsWith("announcement."))) return;
-    if (notificationsLocked) return;
 
     clearApiCache("/notifications");
     clearApiCache("/notifications/unread-count");
@@ -714,24 +727,22 @@ export function Topbar() {
             </TopbarIconButton>
           ) : null}
 
-          {notificationsLocked ? null : (
-            <TopbarIconButton
-              portalTouch={isPatientPortal}
-              onClick={() => {
-                const next = !notifOpen;
-                closeTopbarPanels();
-                setNotifOpen(next);
-              }}
-              title={isPatientPortal ? portalShellCopy.notifications : t.topbar_notifications}
-            >
-              <Bell aria-hidden="true" className="size-[18px] lg:size-[17px]" />
-              {bellCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-[var(--badge,var(--brand))] px-1 text-[10px] font-semibold text-[var(--badge-foreground,#fff)] lg:top-0.5 lg:right-0.5 pointer-coarse:top-1.5 pointer-coarse:right-1.5">
-                  {bellCount > 99 ? "99+" : bellCount}
-                </span>
-              )}
-            </TopbarIconButton>
-          )}
+          <TopbarIconButton
+            portalTouch={isPatientPortal}
+            onClick={() => {
+              const next = !notifOpen;
+              closeTopbarPanels();
+              setNotifOpen(next);
+            }}
+            title={notificationsLabel}
+          >
+            <Bell aria-hidden="true" className="size-[18px] lg:size-[17px]" />
+            {bellCount > 0 && (
+              <span className="absolute top-1.5 right-1.5 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-[var(--badge,var(--brand))] px-1 text-[10px] font-semibold text-[var(--badge-foreground,#fff)] lg:top-0.5 lg:right-0.5 pointer-coarse:top-1.5 pointer-coarse:right-1.5">
+                {bellCount > 99 ? "99+" : bellCount}
+              </span>
+            )}
+          </TopbarIconButton>
 
           {user ? (
             appearanceActivated ? (
@@ -902,7 +913,7 @@ export function Topbar() {
         </Suspense>
       ) : null}
 
-      {notifOpen && !notificationsLocked && !navDrawerOpen && (
+      {notifOpen && !navDrawerOpen && (
         <div data-overlay-escape-panel="" className="contents">
           <Suspense fallback={null}>
             <NotificationPanel
@@ -911,6 +922,9 @@ export function Topbar() {
               onOpenHref={(href) => navigate(href)}
               staffRole={user?.role ?? ""}
               staffCapabilities={user?.capabilities ?? null}
+              skipAnnouncements={announcementsLocked}
+              leadCabinet={leadCabinet}
+              videoCallLang={notificationVideoLang}
             />
           </Suspense>
         </div>

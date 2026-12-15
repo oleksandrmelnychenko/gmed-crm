@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { CalendarDays, CalendarPlus, LoaderCircle, MapPin, NotebookPen } from "lucide-react";
+import { CalendarDays, CalendarPlus, LoaderCircle, MapPin, NotebookPen, Video } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -15,6 +15,8 @@ import { toast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
+import { isOnlineAppointmentAllowed } from "@/lib/video-call/appointment-window";
+import { videoCallTexts } from "@/lib/video-call/texts";
 import { cn } from "@/lib/utils";
 import { getProviderDoctors } from "@/pages/appointments/data/provider-doctors";
 import type {
@@ -100,6 +102,7 @@ type FormState = {
   date: string;
   timeStart: string;
   timeEnd: string;
+  isOnline: boolean;
   location: string;
   notes: string;
 };
@@ -122,6 +125,7 @@ function blankForm(defaultOrderId = ""): FormState {
     date: appDateKey(),
     timeStart: "",
     timeEnd: "",
+    isOnline: false,
     location: "",
     notes: "",
   };
@@ -258,6 +262,7 @@ function PatientAppointmentBasicsSection({
                     appointmentType === "medical"
                       ? current.skipMedicalProviderBinding
                       : false,
+                  isOnline: appointmentType === "internal" ? false : current.isOnline,
                 };
               });
             }}
@@ -343,9 +348,20 @@ function PatientAppointmentScheduleSection({
             id="patient-appointment-time-start"
             type="time"
             value={form.timeStart}
-            onChange={(event) =>
-              setForm((current) => ({ ...current, timeStart: event.target.value }))
-            }
+            onChange={(event) => {
+              const timeStart = event.target.value;
+              setForm((current) => ({
+                ...current,
+                timeStart,
+                isOnline: isOnlineAppointmentAllowed({
+                  appointmentType: current.appointmentType,
+                  timeStart,
+                  timeEnd: current.timeEnd,
+                })
+                  ? current.isOnline
+                  : false,
+              }));
+            }}
             className={inputClass}
           />
         </FormField>
@@ -354,9 +370,20 @@ function PatientAppointmentScheduleSection({
             id="patient-appointment-time-end"
             type="time"
             value={form.timeEnd}
-            onChange={(event) =>
-              setForm((current) => ({ ...current, timeEnd: event.target.value }))
-            }
+            onChange={(event) => {
+              const timeEnd = event.target.value;
+              setForm((current) => ({
+                ...current,
+                timeEnd,
+                isOnline: isOnlineAppointmentAllowed({
+                  appointmentType: current.appointmentType,
+                  timeStart: current.timeStart,
+                  timeEnd,
+                })
+                  ? current.isOnline
+                  : false,
+              }));
+            }}
             className={inputClass}
           />
         </FormField>
@@ -458,19 +485,41 @@ function PatientAppointmentScheduleSection({
         </div>
       ) : null}
 
-      <FormField label={l("patients_location")} htmlFor="patient-appointment-location">
-        <Input
-          id="patient-appointment-location"
-          value={form.location}
-          onChange={(event) =>
-            setForm((current) => ({ ...current, location: event.target.value }))
-          }
-          placeholder={
-            selectedProvider ? providerLabel(selectedProvider) : l("patients_location")
-          }
-          className={inputClass}
-        />
-      </FormField>
+      <div className="space-y-2">
+        <FormField label={l("patients_location")} htmlFor="patient-appointment-location">
+          <Input
+            id="patient-appointment-location"
+            value={form.location}
+            onChange={(event) =>
+              setForm((current) => ({ ...current, location: event.target.value }))
+            }
+            placeholder={
+              selectedProvider ? providerLabel(selectedProvider) : l("patients_location")
+            }
+            className={inputClass}
+          />
+        </FormField>
+        <label
+          className={cn(
+            "inline-flex items-center gap-2 text-sm text-foreground",
+            !isOnlineAppointmentAllowed(form) && "opacity-50",
+          )}
+        >
+          <input
+            id="patient-appointment-is-online"
+            data-testid="patient-appointment-is-online"
+            type="checkbox"
+            checked={Boolean(form.isOnline && isOnlineAppointmentAllowed(form))}
+            disabled={!isOnlineAppointmentAllowed(form)}
+            onChange={(event) =>
+              setForm((current) => ({ ...current, isOnline: event.target.checked }))
+            }
+            className={checkboxClass}
+          />
+          <Video aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="font-medium">{videoCallTexts(lang === "de" ? "de" : "ru").online}</span>
+        </label>
+      </div>
     </FormSection>
   );
 }
@@ -656,6 +705,7 @@ function PatientAppointmentSheetContent({
       date: form.date,
       time_start: form.timeStart || null,
       time_end: form.timeEnd || null,
+      is_online: Boolean(form.isOnline && isOnlineAppointmentAllowed(form)),
       location: form.location.trim() || null,
       category: null,
       notes: form.notes.trim() || null,

@@ -4,7 +4,7 @@ import type { VideoCallSnapshot, VideoCallStore } from "@/lib/video-call/call-st
 
 import { mountElement } from "./test-react-mount";
 import { makeCall, makeSnapshot } from "./video-call-test-fixtures";
-import { VideoCallProvider } from "./video-call-provider";
+import { VideoCallProvider, useVideoCall, type VideoCallContextValue } from "./video-call-provider";
 
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
@@ -13,7 +13,7 @@ vi.mock("react", async (importOriginal) => {
 });
 
 const authState = vi.hoisted(() => ({
-  user: null as null | { id: string; role: string; video_calls_enabled: boolean },
+  user: null as null | { id: string; role: string; portal_mode?: string | null; video_calls_enabled: boolean },
   loading: false,
 }));
 
@@ -27,10 +27,6 @@ vi.mock("@/lib/realtime", () => ({
 
 vi.mock("@/lib/mobile/runtime", () => ({
   isNativeRuntime: () => false,
-}));
-
-vi.mock("@/lib/staff-route-access", () => ({
-  isLeadPortalUser: () => false,
 }));
 
 const storeHarness = vi.hoisted(() => {
@@ -47,6 +43,8 @@ const storeHarness = vi.hoisted(() => {
     sharing: false,
     canShareScreen: false,
     audioBlocked: false,
+    e2eeActive: false,
+    recordingStatus: "idle",
     devices: { cameras: [], microphones: [] },
     tiles: [],
     connectedAt: null,
@@ -67,6 +65,8 @@ const storeHarness = vi.hoisted(() => {
     refresh: vi.fn(noop),
     onRealtimeEvent: vi.fn(),
     startCall: vi.fn(noop),
+    openAppointmentCall: vi.fn(noop),
+    startLeadCall: vi.fn(noop),
     addParticipant: vi.fn(noop),
     ringAgain: vi.fn(noop),
     openPrejoin: vi.fn(noop),
@@ -79,6 +79,9 @@ const storeHarness = vi.hoisted(() => {
     switchDevice: vi.fn(noop),
     enableAudio: vi.fn(noop),
     setView: vi.fn(),
+    requestRecording: vi.fn(noop),
+    respondRecordingConsent: vi.fn(noop),
+    stopRecording: vi.fn(noop),
     leave: vi.fn(noop),
     endForAll: vi.fn(noop),
     reset: vi.fn(),
@@ -182,5 +185,33 @@ describe("VideoCallProvider call sounds lifecycle", () => {
 
     root.unmount();
     expect(soundMocks.instances[1]!.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("enables_video_calls_for_lead_cabinet_and_exposes_appointment_and_lead_call_helpers", async () => {
+    authState.user = {
+      id: "lead-portal-1",
+      role: "patient",
+      portal_mode: "lead",
+      video_calls_enabled: true,
+    };
+    let observed: VideoCallContextValue | null = null;
+    function Probe() {
+      observed = useVideoCall();
+      return null;
+    }
+
+    const root = mountElement(
+      <VideoCallProvider>
+        <Probe />
+      </VideoCallProvider>,
+    );
+
+    expect(observed!.enabled).toBe(true);
+    expect(observed!.isStaff).toBe(false);
+    await observed!.openAppointmentCall("apt-42");
+    expect(storeHarness.store.openAppointmentCall).toHaveBeenCalledWith("apt-42");
+    await observed!.startLeadCall("lead-99");
+    expect(storeHarness.store.startLeadCall).toHaveBeenCalledWith("lead-99");
+    root.unmount();
   });
 });

@@ -19,8 +19,10 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Video,
 } from "lucide-react";
 
+import { useVideoCall } from "@/components/video-call/video-call-provider";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { StaffLink } from "@/components/staff-link";
 import { StatusChip } from "@/components/ui/status-chip";
@@ -39,6 +41,12 @@ import { appDateKey } from "@/lib/app-time-zone";
 import { formatPluralCount, useLang, type Translations } from "@/lib/i18n";
 import { usePortalLang } from "@/lib/portal-i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
+import {
+  formatAppointmentVideoCallSummary,
+  isWithinAppointmentCallWindow,
+  useAppointmentWindowTick,
+} from "@/lib/video-call/appointment-window";
+import { videoCallTexts } from "@/lib/video-call/texts";
 import { localizeRequiredDocumentLabel } from "@/lib/required-document-labels";
 import {
   downloadPatientPortalExport,
@@ -125,6 +133,9 @@ const PATIENT_DASHBOARD_REALTIME_EVENTS = [
   "order.phase_changed",
   "order.followup_flow_updated",
   "order.external_invoice_overdue",
+  "video_call.ringing",
+  "video_call.updated",
+  "video_call.ended",
 ] as const;
 
 function invoiceAmountsVisible(invoice: PortalInvoiceItem) {
@@ -352,6 +363,9 @@ function usePatientDashboardPageContent() {
   } = usePortalLabels();
   const { lang, t: baseT } = useLang();
   const { portalLang, ptx } = usePortalLang();
+  const videoCall = useVideoCall();
+  const callTexts = videoCallTexts(portalLang);
+  const [joiningAppointmentId, setJoiningAppointmentId] = useState<string | null>(null);
   const t = useMemo<Translations>(() => {
     if (portalLang === "en") return { ...baseT, ...PORTAL_DASHBOARD_EN };
     if (portalLang === "es") return { ...baseT, ...PORTAL_DASHBOARD_ES };
@@ -511,6 +525,20 @@ function usePatientDashboardPageContent() {
     [recommendations],
   );
   const recentRecommendations = useMemo(() => activeRecommendations.slice(0, 4), [activeRecommendations]);
+  const hasActiveOnlineAppointment = useMemo(
+    () => upcomingAppointmentItems.some((item) => Boolean(item.is_online) && item.status !== "cancelled"),
+    [upcomingAppointmentItems],
+  );
+  const nowMs = useAppointmentWindowTick(hasActiveOnlineAppointment);
+  async function handleJoinOnlineAppointment(appointmentId: string) {
+    if (joiningAppointmentId) return;
+    setJoiningAppointmentId(appointmentId);
+    try {
+      await videoCall.openAppointmentCall(appointmentId);
+    } finally {
+      setJoiningAppointmentId(null);
+    }
+  }
   const upcomingEvents = useMemo(() => {
     const today = appDateKey();
     const visits = upcomingAppointmentItems.map((item) => ({
@@ -530,6 +558,7 @@ function usePatientDashboardPageContent() {
       kindLabel: ptx({ de: "Termin", ru: "Визит", en: "Visit", es: "Cita" }),
       href: "/appointments",
       overdue: false,
+      appointment: item,
     }));
     const instructions = activeRecommendations.filter((item) => item.due_at).map((item) => ({
       key: `recommendation-${item.recommendation_id || item.id}`,
@@ -546,6 +575,7 @@ function usePatientDashboardPageContent() {
       }),
       href: "/recommendations",
       overdue: (item.due_at ?? "").slice(0, 10) < today,
+      appointment: null as PortalAppointmentItem | null,
     }));
     return [...visits, ...instructions].toSorted((a, b) => `${a.date} ${a.time ?? ""}`.localeCompare(`${b.date} ${b.time ?? ""}`)).slice(0, 8);
   }, [activeRecommendations, ptx, upcomingAppointmentItems]);
@@ -827,7 +857,12 @@ urgentNextActionCount > 0 ? <CountBadge>{t.portal_dashboard_priority}: {urgentNe
                 })}
               </EmptyCell>
             ) : (
-              upcomingEvents.map((item) => (
+              upcomingEvents.map((item) => {
+                const appt = item.appointment;
+                const canJoinCall = Boolean(
+                  videoCall.enabled && appt && isWithinAppointmentCallWindow(appt, nowMs),
+                );
+                return (
                 <ListItem key={item.key} className={ROW}>
                   <StaffLink to={item.href} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                     <div className="min-w-0 flex-1 basis-56">
@@ -836,6 +871,12 @@ urgentNextActionCount > 0 ? <CountBadge>{t.portal_dashboard_priority}: {urgentNe
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusChip>{item.kindLabel}</StatusChip>
+                      {appt?.is_online ? (
+                        <StatusChip tone="info" data-testid="portal-dashboard-online-badge">
+                          <Video aria-hidden="true" className="size-3.5" />
+                          {callTexts.online}
+                        </StatusChip>
+                      ) : null}
                       <PortalDateChip>
                         {item.span
                           ? multiDayAppointmentLabel(item.span, formatPortalDate)
@@ -849,8 +890,39 @@ urgentNextActionCount > 0 ? <CountBadge>{t.portal_dashboard_priority}: {urgentNe
                       ) : null}
                     </div>
                   </StaffLink>
+                  {appt && (appt.video_call || canJoinCall) ? (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      {appt.video_call ? (
+                        <span
+                          data-testid="portal-dashboard-video-call-history"
+                          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums"
+                        >
+                          <Video aria-hidden="true" className="size-3.5 shrink-0" />
+                          {formatAppointmentVideoCallSummary(appt.video_call, portalLang)}
+                        </span>
+                      ) : <span />}
+                      {canJoinCall ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          data-testid="portal-dashboard-join-call"
+                          className="min-h-11 gap-1.5 rounded-lg sm:h-8 sm:min-h-0 pointer-coarse:min-h-11"
+                          disabled={joiningAppointmentId === appt.id || videoCall.snapshot.phase !== "idle"}
+                          onClick={() => void handleJoinOnlineAppointment(appt.id)}
+                        >
+                          {joiningAppointmentId === appt.id ? (
+                            <LoaderCircle className="size-3.5 animate-spin" />
+                          ) : (
+                            <Video aria-hidden="true" className="size-3.5" />
+                          )}
+                          {callTexts.join_call_short}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </ListItem>
-              ))
+                );
+              })
             )}
           </div>
         </Section>

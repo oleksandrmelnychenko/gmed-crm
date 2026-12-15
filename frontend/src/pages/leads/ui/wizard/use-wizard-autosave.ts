@@ -10,7 +10,7 @@ import {
 
 import { toast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/api";
-import type { LeadDetail } from "@/lib/api/types";
+import type { LeadDetailRecord } from "../../model/types";
 import type { Lang } from "@/lib/i18n";
 import { completeCaseIntake } from "@/pages/cases/data/case-api";
 import type { DocumentItem } from "@/pages/documents/model/types";
@@ -104,7 +104,7 @@ export interface UseWizardAutosaveParams {
   createMode: boolean;
   creationKey?: string;
   leadId: string | null;
-  lead: LeadDetail | null;
+  lead: LeadDetailRecord | null;
   draft: Draft | null;
   step: StepId;
   lines: ServiceLine[];
@@ -159,12 +159,12 @@ export interface UseWizardAutosaveParams {
     caseId: string,
   ) => Draft;
   persistMedicalDraft: (medicalDraft: Draft) => Promise<string>;
-  refreshLeadState: () => Promise<LeadDetail | null>;
+  refreshLeadState: () => Promise<LeadDetailRecord | null>;
   openValidationIssue: (issue: ValidationIssue) => void;
   showWizardError: (nextError: unknown) => void;
   clearServerValidation: () => void;
   setCreatedLeadId: Dispatch<SetStateAction<string | null>>;
-  setLead: Dispatch<SetStateAction<LeadDetail | null>>;
+  setLead: Dispatch<SetStateAction<LeadDetailRecord | null>>;
   setDraft: Dispatch<SetStateAction<Draft | null>>;
   setConvertedByServer: Dispatch<SetStateAction<boolean>>;
   setTrustedContactsBase: Dispatch<SetStateAction<TrustedContactPayload[]>>;

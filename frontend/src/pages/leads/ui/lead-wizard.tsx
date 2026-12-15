@@ -259,6 +259,8 @@ function LeadWizardOpen(props: LeadWizardProps) {
                         : tx("Оформление обращения", "Lead-Aufnahme")
                 }
                 badges={derived.wizardHeaderBadges}
+                leadId={lead?.id ?? null}
+                videoCallTargets={lead?.video_call_targets}
                 retentionChip={
                   retentionDays != null && retentionDeadline ? (
                     <StatusChip

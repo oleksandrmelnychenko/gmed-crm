@@ -322,6 +322,67 @@ BMP (план медикації): попередній перегляд і пі
 
 **Чат** (`direct_messages`): надіслано → прочитано («Прочитано»/«Gesehen»); видалено відправником; зникло за таймером (перевірка щохвилини); редаговано при видаленні даних пацієнта.
 
+## 14a. Відеодзвінки (`video_calls`, `video_call_participants`, `video_call_presence`, `video_call_recordings`)
+
+Детальний опис архітектури, матриці доступу та правил LiveKit — у [video-calls_ua.md](../video-calls_ua.md). Вид розмови (`video_calls.kind`): `direct` (двоє, повторний виклик повертає відкриту розмову), `group` (конференція до 6 людей), `appointment` (онлайн-прийом, не більше однієї відкритої розмови на `appointment_id`). Контекстні поля `appointment_id` і `lead_id` взаємовиключні.
+
+### Стан розмови (`CallView.state`)
+
+| Ключ | RU | DE | Значення |
+|---|---|---|---|
+| `ringing` | Вызов… / Идёт | Wird angerufen … / Läuft | Відкрита розмова (`ended_at IS NULL`), входило менше двох різних учасників. Для онлайн-прийому, де першим прийшов пацієнт, він бачить «Ожидаем сотрудника GMED» / «Wir warten auf GMED» (`409 video_call_waiting_for_staff` на `/join`), доки не зайде співробітник. |
+| `active` | Идёт | Läuft | Відкрита розмова (`ended_at IS NULL`), входило щонайменше двоє різних учасників. Після першої відповіді розмова не повертається в `ringing` навіть при короткому розриві. |
+| `ended` | Звонок завершён | Anruf beendet | Кінцевий стан (`ended_at IS NOT NULL`, заповнено `end_reason`). Повторного відкриття немає. |
+
+### Причини закриття (`video_calls.end_reason`)
+
+| Ключ | RU (підсумок / повідомлення) | DE (Ergebnis / Meldung) | Коли виставляється |
+|---|---|---|---|
+| `completed` | Состоялся / Звонок завершён | Stattgefunden / Anruf beendet | Усі учасники вийшли (або прийшов `room_finished` / кімната зникла на LiveKit) після того, як у розмові побувало ≥ 2 різних людей. |
+| `ended_by_staff` | Звонок завершён | Anruf beendet | Співробітник-учасник натиснув «Завершить для всех» / «Für alle beenden» (`POST /end`). |
+| `staff_left` | Сотрудник GMED вышел из звонка | GMED hat den Anruf verlassen | Останній співробітник вийшов із кімнати і спливла 60-секундна пільга (звірка `reconcile.rs`). |
+| `missed` | Пропущен / Без ответа | Verpasst / Nicht angenommen | Ніхто не відповів: ініціатор скасував перевірку до першого входу, вийшов без відповіді інших, минуло 5 хв без входу співробітника (крім онлайн-прийому у вікні), 2 хв без підключення співробітника або 2 хв без відповіді після входу співробітника (для онлайн-прийому — від `max(staff_joined_at, appointment_start_utc) + 2 хв`). |
+| `declined` | Отклонён | Abgelehnt | Запрошений відхилив прямий дзвінок або всі запрошені відхилили конференцію, не входячи. Сповіщення «Пропущенный видеозвонок» не створюється. |
+| `timeout` | Звонок завершён | Anruf beendet | Розмова відкрита довше 4 годин від створення (звірка). |
+| `appointment_changed` | Приём изменён или отменён, звонок завершён | Termin wurde geändert oder abgesagt, Anruf beendet | Онлайн-прийом скасовано, видалено, знято позначку «Онлайн», перенесено за межі берлінського вікна `[-15 хв, +60 хв]`, або звірка зафіксувала завершення вікна / зміну прийому. Сповіщення «Пропущенный видеозвонок» не створюється. |
+
+### Стан учасника (`ParticipantView.state`)
+
+| Ключ | RU | DE | Значення |
+|---|---|---|---|
+| `invited` | Вызов… (перші 2 хв) / Без ответа | Wird angerufen … / Nicht angenommen | Запрошений, ще не мав рядка присутності і не відхиляв. |
+| `present` | В звонке | Im Anruf | Має щонайменше один відкритий рядок у `video_call_presence` (`left_at IS NULL`). |
+| `left` | Вышел | Verlassen | Раніше входив (є рядок присутності), зараз відкритих підключень немає. |
+| `declined` | Отклонено | Abgelehnt | Відхилив до першого входу (`declined_at IS NOT NULL`, без присутності). Повторний виклик (`POST /participants/{user_id}/ring`) знімає `declined_at` і повертає у `invited`. |
+
+### Стан згоди на запис (§ 201 StGB / DSGVO Art. 9)
+
+Запис опціональний і клієнтський (серверного LiveKit Egress немає). На рівні розмови стан визначається парою `video_calls.recording_requested_by` / `recording_requested_at` і похідним `CallView.recording.all_present_consented`, а на рівні кожного учасника — полем `video_call_participants.recording_consent`:
+
+| Рівень / ключ | RU | DE | Значення |
+|---|---|---|---|
+| розмова: не запитувався (`recording_requested_by IS NULL`) | Запись | Aufnahme | Активного запиту на запис немає; завантаження файлу заборонене (403 `video_call_recording_consent_required`). |
+| розмова: очікує згод (`recording_requested_by IS NOT NULL`, `all_present_consented = false`) | Ожидаем согласие участников на запись… | Warte auf Einwilligung aller Teilnehmer … | Присутній співробітник подав запит (`POST /recording/request`); ініціатор отримує `granted`, іншим `recording_consent` скидається в `null`. |
+| розмова: одноголосно погоджено (`all_present_consented = true`) | Идёт запись | Aufnahme läuft | Кожен зараз присутній учасник дав `granted`; клієнт записує розшифровані потоки локально й завантажує зашифрований файл (`POST /recordings`, до 150 МіБ, пільга 300 с після `ended_at`). |
+| учасник: `null` | — | — | Ще не відповів на поточний запит або згоду скинуто. |
+| учасник: `granted` | Согласен на запись | Einwilligen | Явна згода учасника (`recording_consent_at` зафіксовано, входить у `consent_snapshot`). |
+| учасник: `declined` | Отклонить / Отозвать согласие | Ablehnen / Einwilligung widerrufen | Відмова або негайне відкликання згоди: автоматично скасовує активний запит (`recording_requested_by/at = NULL`) для всієї розмови. |
+
+### Основні переходи
+
+| Перехід | Хто / як | Умови, побічні ефекти й аудит |
+|---|---|---|
+| — → `ringing` (прямий / конференція / лід) | Персонал із `video_calls.use` (для `lead_id` додатково `leads.edit`: CEO, PM, Sales): `POST /video-calls` | До 5 запрошених (разом ≤ 6), ≤ 10 відкритих розмов на ініціатора. Аудит `video_call_created`. |
+| — → `ringing` (онлайн-прийом) | Уповноважений персонал або акаунт порталу у вікні `[-15 хв, +60 хв]` (Europe/Berlin): `POST /video-calls/appointments/{appointment_id}` | Лише `is_online = true`, не `internal`, не `all_day`, не `cancelled`. Якщо першим прийшов пацієнт — одне сповіщення `video_call_patient_waiting` власнику й не-відхиленому перекладачеві. Аудит `video_call_created`. |
+| `invited`/`left` → `present`; `ringing` → `active` | Учасник із чинним правом: `POST /video-calls/{id}/join` (+ webhook `participant_joined`) | Перший вхід співробітника (`staff_joined_at`) викликає запрошених (`video_call.ringing`, дзвіночок, 1 лист порталу) і прибирає `video_call_patient_waiting`. Вхід другого різного учасника переводить у `active`. Прив'язка до `session_family_id`, видача E2EE-ключа. Аудит `video_call_joined`. |
+| `direct` → `group` (додавання учасника) | Присутній співробітник: `POST /video-calls/{id}/participants` | Ліміт 6 не-відхилених учасників; перевірка доступу щодо всіх наявних. Аудит `video_call_participant_added`. |
+| `declined`/`invited` → `invited` (повторний виклик) | Присутній співробітник: `POST /video-calls/{id}/participants/{user_id}/ring` | Не раніше ніж через 30 с від попереднього `invited_at`, не для себе й ініціатора. Аудит `video_call_participant_rung`. |
+| `invited` → `declined` (або розмова → `ended` `declined`) | Запрошений без присутності: `POST /video-calls/{id}/decline` | У прямому дзвінку (або коли відхилили всі запрошені конференції) закриває розмову. Аудит `video_call_declined` / `video_call_ended`. |
+| `present` → `left` (або розмова → `ended`) | Учасник: `POST /video-calls/{id}/leave` (+ webhook `participant_left`); або звірка при втраті доступу / відкликанні сесії (`video_call_participant_removed`) | Вихід останнього присутнього закриває розмову (`completed` або `missed`). |
+| `ringing`/`active` → `ended` | Співробітник-учасник (`POST /end` → `ended_by_staff`), зміна/скасування/видалення онлайн-прийому (`appointment_changed`), звірка (`staff_left`, `missed`, `timeout`, `appointment_changed`) | Одне місце закриття (`close_call_in_tx`) з аудитом `video_call_ended`; після коміту видалення кімнати на LiveKit, подія `video_call.ended`, прибирання запрошень і створення `video_call_missed` (крім `declined` і `appointment_changed`). |
+| Запис: запит / згода / зупинка / завантаження / відтворення / видалення | Запит і зупинка — присутній співробітник; згода/відмова — будь-який присутній учасник; перегляд/видалення запису — співробітник-учасник із чинним доступом або CEO | Завантаження шифрується AES-256-GCM (`uploads/video-recordings/*.enc`); відтворення лише через HTTP `Range` (`inline`, `no-store`). Аудит: `video_call_recording_requested`, `video_call_recording_consent`, `video_call_recording_stopped`, `video_call_recording_uploaded`, `video_call_recording_played`, `video_call_recording_deleted`. |
+| Редагування теми/нотаток; видалення завершеного дзвінка | Співробітник-учасник із чинним доступом або CEO: `PATCH /video-calls/{id}`, `DELETE /video-calls/{id}` | Шифрування `Domain::VideoCallNotes` (в аудиті лише `changed_fields`). Видалення лише для `ended` (для відкритого — 409 `video_call_still_open`), прибирає `.enc`-файли. Аудит: `video_call_updated`, `video_call_deleted`. |
+
 ## 15. Провайдер, персонал провайдера, перекладач
 
 | Поле | Значення | RU | DE |
@@ -347,6 +408,8 @@ BMP (план медикації): попередній перегляд і пі
 | AI-воркер медикації | кожні 2 с | §8. |
 | Парсер клінічних документів (окремий сервіс) | кожні 2 с | §7. |
 | Зникаючі повідомлення | щохвилини | Видаляє прострочені повідомлення. |
+| Звірка відеодзвінків із LiveKit (`video::reconcile`) | щохвилини (перший запуск через 30 с) | Синхронізує `video_call_presence`, відключає учасників без права (`access_lost`), закриває розмови за правилами `timeout` (4 год), `missed`, `staff_left` (60 с), `appointment_changed` (вихід за вікно або зміна онлайн-прийому) і прибирає зайві кімнати `gmed-…` (§14a). |
+| Строк зберігання відеодзвінків (`video::privacy::spawn_retention`) | щодня (перший запуск через 5 хв, навіть коли відео вимкнено) | Видаляє завершені `video_calls`, старші за 12 календарних місяців від `ended_at`, разом із учасниками, присутністю, сповіщеннями, `video_call_recordings` та `.enc`-файлами на диску (§14a). |
 | Чорний список токенів | щогодини | Прибирає прострочені записи. |
 | Згоди, строки запитів DSGVO, 72 год інцидентів | — | Статуси обчислюються під час читання; нагадує дайджест вище. |
 

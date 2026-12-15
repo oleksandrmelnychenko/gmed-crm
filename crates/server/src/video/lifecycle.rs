@@ -71,7 +71,9 @@ pub struct CallRow {
     pub id: Uuid,
     pub room_name: String,
     pub kind: String,
+    pub appointment_id: Option<Uuid>,
     pub patient_id: Option<Uuid>,
+    pub lead_id: Option<Uuid>,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub staff_joined_at: Option<DateTime<Utc>>,
@@ -85,7 +87,9 @@ impl fmt::Debug for CallRow {
             .debug_struct("CallRow")
             .field("id", &self.id)
             .field("kind", &self.kind)
+            .field("appointment_id", &self.appointment_id)
             .field("patient_id", &self.patient_id)
+            .field("lead_id", &self.lead_id)
             .field("created_by", &self.created_by)
             .field("created_at", &self.created_at)
             .field("staff_joined_at", &self.staff_joined_at)
@@ -101,15 +105,17 @@ impl CallRow {
     }
 }
 
-pub(crate) const CALL_COLUMNS: &str = "id, room_name, kind, patient_id, created_by, created_at, \
-     staff_joined_at, ended_at, end_reason";
+pub(crate) const CALL_COLUMNS: &str = "id, room_name, kind, appointment_id, patient_id, lead_id, \
+     created_by, created_at, staff_joined_at, ended_at, end_reason";
 
 pub(crate) fn call_from_row(row: &PgRow) -> CallRow {
     CallRow {
         id: row.get("id"),
         room_name: row.get("room_name"),
         kind: row.get("kind"),
+        appointment_id: row.get("appointment_id"),
         patient_id: row.get("patient_id"),
+        lead_id: row.get("lead_id"),
         created_by: row.get("created_by"),
         created_at: row.get("created_at"),
         staff_joined_at: row.get("staff_joined_at"),
@@ -200,6 +206,63 @@ pub async fn close_call_in_tx(
     )
     .await?;
     Ok(Some(closed))
+}
+
+/// Closes every open video call linked to any appointment in `appointment_ids`
+/// inside `tx`, with [`EndReason::AppointmentChanged`]. Callers hand each
+/// returned [`CallRow`] to [`after_close`] after the transaction commits.
+pub async fn close_appointment_calls_in_tx(
+    tx: &mut PgConnection,
+    appointment_ids: &[Uuid],
+    actor: Option<Uuid>,
+) -> Result<Vec<CallRow>, sqlx::Error> {
+    if appointment_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let call_ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM video_calls
+         WHERE appointment_id = ANY($1) AND ended_at IS NULL
+         ORDER BY id
+         FOR UPDATE",
+    )
+    .bind(appointment_ids)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let mut closed = Vec::with_capacity(call_ids.len());
+    for call_id in call_ids {
+        if let Some(row) =
+            close_call_in_tx(&mut *tx, call_id, EndReason::AppointmentChanged, actor).await?
+        {
+            closed.push(row);
+        }
+    }
+    Ok(closed)
+}
+
+/// Loads calls for `appointment_ids` that were closed with
+/// [`EndReason::AppointmentChanged`] in the last 10 minutes, for post-commit
+/// [`after_close`] publication when the cancellation transaction did not pass
+/// the closed rows directly.
+pub async fn load_recently_closed_appointment_calls(
+    db: &sqlx::PgPool,
+    appointment_ids: &[Uuid],
+) -> Result<Vec<CallRow>, sqlx::Error> {
+    if appointment_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {CALL_COLUMNS} FROM video_calls
+         WHERE appointment_id = ANY($1)
+           AND end_reason = $2
+           AND ended_at >= now() - interval '10 minutes'
+         ORDER BY ended_at DESC, id"
+    )))
+    .bind(appointment_ids)
+    .bind(EndReason::AppointmentChanged.as_str())
+    .fetch_all(db)
+    .await?;
+    Ok(rows.iter().map(call_from_row).collect())
 }
 
 /// Closes the call in its own transaction and runs [`after_close`]; `false`
@@ -386,6 +449,16 @@ pub async fn reopen_presence(
     Ok(reopened)
 }
 
+/// Whether an un-entered call should close immediately when `user_id` calls
+/// `/leave`: only for non-appointment calls before any staff join (an online
+/// appointment waiting room stays open for other guardians/staff and preserves
+/// `video_call_patient_waiting` deduplication).
+fn initiator_cancels_before_ring(call: &CallRow, user_id: Uuid, session_id: Option<&str>) -> bool {
+    session_id.is_none()
+        && call.kind != "appointment"
+        && call.created_by == Some(user_id)
+        && call.staff_joined_at.is_none()
+}
 /// What [`record_leave`] did to the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeaveOutcome {
@@ -447,11 +520,12 @@ pub async fn record_leave(
     .await?
     .rows_affected();
 
-    // The initiator cancelling a call that never rang: no staff member ever
-    // joined, so no token was issued and nobody can be in the room; it closes
-    // at once as `missed` (no missed notices: it never rang).
-    let initiator_cancels =
-        session_id.is_none() && call.created_by == Some(user_id) && call.staff_joined_at.is_none();
+    // The initiator cancelling a non-appointment call that never rang: no
+    // staff member ever joined, so no token was issued and nobody can be in
+    // the room; it closes at once as `missed` (no missed notices: it never
+    // rang). Appointment calls stay open so closing a waiting room never
+    // breaks the call for other guardians/staff or duplicates waiting notices.
+    let initiator_cancels = initiator_cancels_before_ring(&call, user_id, session_id);
     // Otherwise only a person who was in the call ends it by leaving: a leave
     // without any presence row (an invitee cancelling, or a join whose
     // presence LiveKit has not reported yet) leaves the call to the age and
@@ -648,7 +722,9 @@ mod tests {
             id: Uuid::nil(),
             room_name: new_room_name(),
             kind: "direct".into(),
+            appointment_id: None,
             patient_id: None,
+            lead_id: None,
             created_by: None,
             created_at: Utc::now(),
             staff_joined_at: None,
@@ -656,5 +732,39 @@ mod tests {
             end_reason: None,
         };
         assert!(!format!("{call:?}").contains(&call.room_name));
+    }
+
+    #[test]
+    fn appointment_waiting_room_leave_never_cancels_the_call() {
+        let creator = Uuid::new_v4();
+        let make = |kind: &str| CallRow {
+            id: Uuid::new_v4(),
+            room_name: new_room_name(),
+            kind: kind.into(),
+            appointment_id: (kind == "appointment").then(Uuid::new_v4),
+            patient_id: Some(Uuid::new_v4()),
+            lead_id: None,
+            created_by: Some(creator),
+            created_at: Utc::now(),
+            staff_joined_at: None,
+            ended_at: None,
+            end_reason: None,
+        };
+        assert!(initiator_cancels_before_ring(
+            &make("direct"),
+            creator,
+            None
+        ));
+        assert!(initiator_cancels_before_ring(&make("group"), creator, None));
+        assert!(!initiator_cancels_before_ring(
+            &make("appointment"),
+            creator,
+            None
+        ));
+        assert!(!initiator_cancels_before_ring(
+            &make("direct"),
+            creator,
+            Some("PA_1")
+        ));
     }
 }

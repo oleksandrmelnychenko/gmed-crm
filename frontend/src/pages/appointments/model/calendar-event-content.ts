@@ -11,6 +11,7 @@ import type {
 } from "@/pages/appointments/model/types";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { getLang, t as translateCatalog, useLanguageBound } from "@/lib/i18n";
+import { videoCallTexts } from "@/lib/video-call/texts";
 import { toDateInput, toTimeInput } from "@/pages/appointments/model/date-time";
 
 type CalendarEventContentDictionary = Record<string, string>;
@@ -111,13 +112,16 @@ export function renderStaticCalendarEventContent(
 
   const durationMinutes = resolveCalendarEventDurationMinutes(arg);
   const compact = durationMinutes <= 15;
+  const onlineTag = props.isOnline
+    ? `<div class="fc-apt-event-tag">${escapeCalendarEventHtml(videoCallTexts(getLang()).online)}</div>`
+    : "";
   const card = [
       `<div class="fc-apt-event-card group relative${compact ? " fc-apt-event-card-compact" : ""}" data-event-duration-minutes="${durationMinutes}">`,
       `<div class="fc-apt-event-row-primary"${compact && timeText ? ` data-event-time="${escapeCalendarEventHtml(timeText)}"` : ""}>${escapeCalendarEventHtml(resolveCalendarEventPrimaryTitle(arg.event.title, props))}</div>`,
       secondaryLine
         ? `<div class="fc-apt-event-row-secondary">${escapeCalendarEventHtml(secondaryLine)}</div>`
         : "",
-      `<div class="mt-auto pt-1"><div class="fc-apt-event-tag">${escapeCalendarEventHtml(statusOrTypeLabel)}</div></div>`,
+      `<div class="mt-auto flex flex-wrap items-center gap-1 pt-1"><div class="fc-apt-event-tag">${escapeCalendarEventHtml(statusOrTypeLabel)}</div>${onlineTag}</div>`,
       quickActionsLabel
         ? `<button type="button" class="fc-apt-event-menu-button" ${CALENDAR_EVENT_MENU_BUTTON_ATTRIBUTE} aria-haspopup="menu" aria-label="${escapeCalendarEventHtml(quickActionsLabel)}" title="${escapeCalendarEventHtml(quickActionsLabel)}"><span aria-hidden="true">⋯</span></button>`
         : "",

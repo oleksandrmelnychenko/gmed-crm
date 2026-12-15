@@ -113,6 +113,8 @@ services:
   # GMED_LIVEKIT_NODE_IP and asks no outside STUN server (use_external_ip
   # false); no TURN, no Redis. Isolated on `video-internal` (reachable only by
   # Caddy and backend, never postgres). Media is browser-to-browser E2EE.
+  # Prometheus metrics on 6789 are bound only to GMED_METRICS_BIND_ADDR
+  # (tailnet/loopback, never 0.0.0.0).
   livekit:
     profiles: ["video"]
     image: livekit/livekit-server:v1.14.0@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2
@@ -121,6 +123,7 @@ services:
     ports:
       - "7881:7881/tcp"
       - "7882:7882/udp"
+      - "${GMED_METRICS_BIND_ADDR:-127.0.0.1}:6789:6789"
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=64m
@@ -135,6 +138,9 @@ services:
     environment:
       LIVEKIT_CONFIG: |
         port: 7880
+        # LiveKit v1.14+ non-deprecated syntax (replaces top-level prometheus_port).
+        prometheus:
+          port: 6789
         rtc:
           tcp_port: 7881
           udp_port: 7882

@@ -1,3 +1,5 @@
+import type { AppointmentVideoCallSummary } from "@/lib/video-call/api";
+
 export type PortalDocumentItem = {
   id: string;
   patient_id: string | null;
@@ -442,6 +444,9 @@ export type PortalAppointmentItem = {
   end_date?: string | null;
   time_start: string | null;
   time_end: string | null;
+  all_day?: boolean;
+  is_online?: boolean;
+  video_call?: AppointmentVideoCallSummary | null;
   appointment_type: string;
   care_path_kind: string;
   status: string;

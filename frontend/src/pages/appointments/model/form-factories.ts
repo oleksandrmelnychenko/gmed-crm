@@ -52,6 +52,7 @@ export function blankAppointmentForm(): AppointmentFormState {
     timeStart: "",
     timeEnd: "",
     allDay: false,
+    isOnline: false,
     location: "",
     category: "",
     notes: "",
@@ -150,6 +151,7 @@ export function nextAppointmentForm(
     timeStart: blank.timeStart,
     timeEnd: blank.timeEnd,
     allDay: blank.allDay,
+    isOnline: blank.isOnline,
     category: blank.category,
     notes: blank.notes,
     repeatEnabled: blank.repeatEnabled,
@@ -193,6 +195,7 @@ export function applyAppointmentCreateContext(
       additionalDoctors: [],
       skipMedicalProviderBinding: false,
       interpreterNeeded: appointmentType === "medical" ? next.interpreterNeeded : false,
+      isOnline: appointmentType === "internal" ? false : next.isOnline,
     };
   }
   if (date) {
@@ -222,6 +225,7 @@ const APPOINTMENT_FORM_DIRTY_FIELDS: Array<keyof AppointmentFormState> = [
   "timeStart",
   "timeEnd",
   "allDay",
+  "isOnline",
   "location",
   "category",
   "notes",
@@ -284,6 +288,7 @@ export function buildEditAppointmentForm(
     timeStart: detail.time_start ?? "",
     timeEnd: detail.time_end ?? "",
     allDay: Boolean(detail.all_day),
+    isOnline: Boolean(detail.is_online),
     location: detail.location ?? "",
     category: detail.category ?? "",
     notes: detail.notes ?? "",
@@ -372,6 +377,7 @@ export function buildFollowUpVisitForm(
     endDate: "",
     timeStart: start ? start.slice(11, 16) : "",
     timeEnd: end ? end.slice(11, 16) : "",
+    isOnline: Boolean(detail.is_online) && detail.type !== "internal" && Boolean(start && end),
     location: detail.location ?? "",
     category: detail.category
       ? `${detail.category} ${followUpLabel}`

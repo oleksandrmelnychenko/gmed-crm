@@ -5,6 +5,7 @@ import { clearApiCache } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
 import { useDebouncedRealtimeSubscription } from "@/lib/realtime";
 import { staffHrefIfAllowed } from "@/lib/staff-route-access";
+import type { VideoCallLang } from "@/lib/video-call/texts";
 import {
   dismissActiveAnnouncement,
   fetchNotificationPanelWorkspace,
@@ -36,15 +37,45 @@ export function NotificationPanel({
   onOpenHref,
   staffRole,
   staffCapabilities,
+  skipAnnouncements = false,
+  leadCabinet = false,
+  videoCallLang,
 }: {
   onClose: () => void;
   onUnreadChange: (n: number) => void;
   onOpenHref: (href: string) => void;
   staffRole: string;
   staffCapabilities: readonly string[] | null;
+  skipAnnouncements?: boolean;
+  leadCabinet?: boolean;
+  videoCallLang?: VideoCallLang;
 }) {
   const { localizedNotificationCopy } = useTopbarLabels();
   const { lang, t } = useLang();
+  const panelHeading =
+    videoCallLang === "en"
+      ? "Notifications"
+      : videoCallLang === "es"
+        ? "Notificaciones"
+        : t.topbar_notifications;
+  const markAllLabel =
+    videoCallLang === "en"
+      ? "Mark all read"
+      : videoCallLang === "es"
+        ? "Marcar todo como leído"
+        : t.topbar_mark_all_read;
+  const emptyLabel =
+    videoCallLang === "en"
+      ? "No notifications"
+      : videoCallLang === "es"
+        ? "No hay notificaciones"
+        : t.topbar_no_notifications;
+  const loadingLabel =
+    videoCallLang === "en"
+      ? "Loading…"
+      : videoCallLang === "es"
+        ? "Cargando…"
+        : t.common_loading;
   const [notifs, setNotifs] = useState<Notification[]>([]);
   const [announcements, setAnnouncements] = useState<ActiveAnnouncement[]>([]);
   const [selectedAnnouncement, setSelectedAnnouncement] =
@@ -56,22 +87,25 @@ export function NotificationPanel({
   const [notificationsLoaded, setNotificationsLoaded] = useState(false);
 
   const loadWorkspace = useCallback(() => {
-    fetchNotificationPanelWorkspace()
+    fetchNotificationPanelWorkspace({ skipAnnouncements })
       .then((workspace) => {
         setNotifs(Array.isArray(workspace.notifications) ? workspace.notifications : []);
         setAnnouncements(Array.isArray(workspace.announcements) ? workspace.announcements : []);
       })
       .catch(() => undefined)
       .finally(() => setNotificationsLoaded(true));
-  }, []);
+  }, [skipAnnouncements]);
 
   useEffect(() => {
     loadWorkspace();
   }, [loadWorkspace]);
 
   useDebouncedRealtimeSubscription(TOPBAR_REALTIME_EVENTS, (_event, events) => {
-    if (events.some((event) => event.type.startsWith("announcement."))) {
+    if (!skipAnnouncements && events.some((event) => event.type.startsWith("announcement."))) {
       clearApiCache("/announcements/active");
+    }
+    if (skipAnnouncements && events.every((event) => event.type.startsWith("announcement."))) {
+      return;
     }
     if (events.some((event) => !event.type.startsWith("announcement."))) {
       clearApiCache("/notifications");
@@ -136,17 +170,17 @@ export function NotificationPanel({
       />
       <div
         role="dialog"
-        aria-label={t.topbar_notifications}
+        aria-label={panelHeading}
         className="fixed left-[max(0.75rem,var(--safe-area-left))] right-[max(0.75rem,var(--safe-area-right))] top-[calc(3.5rem+var(--safe-area-top))] z-40 flex max-h-[calc(var(--vvh,100dvh)-4.5rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none sm:left-auto sm:right-[max(1rem,var(--safe-area-right))] sm:top-[calc(3.5rem+var(--safe-area-top))] sm:w-[min(24rem,calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)))]"
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2.5 sm:py-3">
-          <h3 className="text-sm font-semibold">{t.topbar_notifications}</h3>
+          <h3 className="text-sm font-semibold">{panelHeading}</h3>
           <button
             type="button"
             onClick={markAll}
             className="inline-flex min-h-11 items-center rounded-md px-2 text-xs font-medium text-primary hover:bg-muted/60 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0 sm:px-1 pointer-coarse:min-h-11"
           >
-            {t.topbar_mark_all_read}
+            {markAllLabel}
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] sm:max-h-96">
@@ -204,16 +238,16 @@ export function NotificationPanel({
               className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"
             >
               <LoaderCircle className="size-4 animate-spin" aria-hidden />
-              {t.common_loading}
+              {loadingLabel}
             </div>
           ) : notifs.length === 0 ? (
             <div className="py-10 text-center text-sm text-muted-foreground">
-              {t.topbar_no_notifications}
+              {emptyLabel}
             </div>
           ) : (
             groupNotificationEntries(notifs).map((entry) => {
               const n = entry.item;
-              const copy = localizedNotificationCopy(n, lang, staffRole);
+              const copy = localizedNotificationCopy(n, lang, staffRole, videoCallLang);
               return (
                 <button
                   key={n.id}
@@ -253,7 +287,7 @@ export function NotificationPanel({
             })
           )}
         </div>
-        {staffRole === "patient" ? (
+        {staffRole === "patient" && !leadCabinet ? (
           <button
             type="button"
             className="flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 border-t border-border px-4 py-3 text-xs font-medium text-primary transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-0 pointer-coarse:min-h-11"

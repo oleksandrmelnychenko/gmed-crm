@@ -139,6 +139,7 @@ fn basic_path(path: &str) -> bool {
             "/me/invoices",
             "/me/lead-requests",
             "/legal",
+            "/notifications",
             "/video-calls",
         ]
         .iter()
@@ -232,12 +233,26 @@ mod tests {
             "/messages/conversations",
             "/me/recommendations",
             "/me/clinical",
-            "/notifications",
             "/me/documents-extra",
             "/patients/a/clinical",
         ] {
             assert!(!basic_path(path), "{path}");
         }
+    }
+
+    #[test]
+    fn notification_paths_need_no_tariff_and_open_for_lead_cabinet() {
+        for (method, path) in [
+            (Method::GET, "/notifications"),
+            (Method::GET, "/api/v1/notifications"),
+            (Method::GET, "/notifications/unread-count"),
+            (Method::POST, "/api/v1/notifications/a/read"),
+            (Method::POST, "/notifications/read-all"),
+        ] {
+            assert!(basic_path(path), "{method} {path}");
+            assert!(!tariff_path(&method, path), "{method} {path}");
+        }
+        assert!(!basic_path("/notificationsx"));
     }
 
     #[test]

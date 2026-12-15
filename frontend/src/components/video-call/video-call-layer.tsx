@@ -3,8 +3,11 @@ import { createPortal } from "react-dom";
 
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
-import type { VideoCallNotice, VideoCallPhase } from "@/lib/video-call/call-store";
+import { isLeadPortalUser } from "@/lib/staff-route-access";
+import type { VideoCallError, VideoCallNotice, VideoCallPhase } from "@/lib/video-call/call-store";
 import type { VideoCallLang, VideoCallTexts } from "@/lib/video-call/texts";
+import type { LeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-lang-helpers";
+import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
 
 import { useVideoCall } from "./video-call-provider";
 
@@ -67,17 +70,40 @@ function noticeText(
   if (notice.kind === "declined") {
     return notice.name ? fill(texts.declined, { name: notice.name }) : texts.ended;
   }
+  if (notice.kind === "appointment_changed") return texts.appointment_changed;
   if (notice.kind === "recording_saved") return texts.recording_saved;
   if (notice.kind === "recording_failed") return texts.recording_failed;
   return notice.kind === "staff_left" ? texts.staff_left : texts.ended;
 }
 
+function errorText(error: VideoCallError, texts: VideoCallTexts): string {
+  switch (error) {
+    case "call_full":
+      return texts.call_full;
+    case "e2ee_unsupported":
+      return texts.e2ee_unsupported;
+    case "appointment_outside_window":
+      return texts.appointment_outside_window;
+    case "appointment_not_online":
+      return texts.appointment_not_online;
+    case "lead_no_portal_access":
+      return texts.lead_no_portal_access;
+    case "device_denied":
+      return texts.device_denied;
+    default:
+      return texts.connect_failed;
+  }
+}
+
 async function resolveVideoCallLang(
   portal: boolean,
+  leadCabinet: boolean,
+  leadCabinetLang: LeadCabinetLang,
   staffLang: "de" | "ru",
   preferredLanguage: string | null,
 ): Promise<VideoCallLang> {
   if (!portal) return staffLang;
+  if (leadCabinet) return leadCabinetLang === "uk" ? "ru" : leadCabinetLang;
   const portalI18n = await import("@/lib/portal-i18n");
   let stored: string | null = null;
   if (typeof window !== "undefined") {
@@ -107,6 +133,8 @@ export function VideoCallLayer() {
   const { lang } = useLang();
   const enabled = call.enabled;
   const portal = enabled && !call.isStaff;
+  const leadCabinet = isLeadPortalUser(user);
+  const leadCabinetLang = useLeadCabinetLang(user, lang);
   const preferredLanguage = user?.preferred_language ?? null;
   const snapshot = enabled ? call.snapshot : null;
   const actions = enabled ? call.actions : null;
@@ -133,15 +161,15 @@ export function VideoCallLayer() {
     void Promise.all([
       import("@/components/ui/toast"),
       import("@/lib/video-call/texts"),
-      resolveVideoCallLang(portal, lang, preferredLanguage),
+      resolveVideoCallLang(portal, leadCabinet, leadCabinetLang, lang, preferredLanguage),
     ])
       .then(([{ toast }, { fillVideoCallText, videoCallTexts }, effectiveLang]) => {
         toast.info(noticeText(notice, videoCallTexts(effectiveLang), fillVideoCallText));
       })
       .catch(() => undefined);
-  }, [enabled, lang, notice, portal, preferredLanguage]);
+  }, [enabled, lang, leadCabinet, leadCabinetLang, notice, portal, preferredLanguage]);
 
-  // A dropped call that still runs: said once; the panel offers the way back.
+  // A dropped call or start/open failure: said once as a toast.
   const idleError = phase === "idle" ? (snapshot?.error ?? null) : null;
   const shownErrorRef = useRef<string | null>(null);
   useEffect(() => {
@@ -154,13 +182,13 @@ export function VideoCallLayer() {
     void Promise.all([
       import("@/components/ui/toast"),
       import("@/lib/video-call/texts"),
-      resolveVideoCallLang(portal, lang, preferredLanguage),
+      resolveVideoCallLang(portal, leadCabinet, leadCabinetLang, lang, preferredLanguage),
     ])
       .then(([{ toast }, { videoCallTexts }, effectiveLang]) => {
-        toast.error(videoCallTexts(effectiveLang).connect_failed);
+        toast.error(errorText(idleError, videoCallTexts(effectiveLang)));
       })
       .catch(() => undefined);
-  }, [enabled, idleError, lang, portal, preferredLanguage]);
+  }, [enabled, idleError, lang, leadCabinet, leadCabinetLang, portal, preferredLanguage]);
 
   if (!enabled || !snapshot) return null;
 

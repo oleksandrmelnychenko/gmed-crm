@@ -13,7 +13,6 @@ import { useAuth } from "@/lib/auth";
 import { markUserActivity } from "@/lib/idle-logout";
 import { isNativeRuntime } from "@/lib/mobile/runtime";
 import { useRealtimeSubscription } from "@/lib/realtime";
-import { isLeadPortalUser } from "@/lib/staff-route-access";
 import * as videoCallApi from "@/lib/video-call/api";
 import { callSoundFor, type CallSound } from "@/lib/video-call/call-sound-decision";
 import type { CallSounds } from "@/lib/video-call/call-sounds";
@@ -47,6 +46,8 @@ export interface VideoCallContextValue {
   attach: Attach;
   meId: string | null;
   isStaff: boolean;
+  openAppointmentCall: (appointmentId: string) => Promise<void>;
+  startLeadCall: (leadId: string) => Promise<void>;
 }
 
 const VIDEO_CALL_EVENTS = ["video_call.ringing", "video_call.updated", "video_call.ended"] as const;
@@ -83,6 +84,8 @@ const NOOP_ACTIONS: VideoCallStore = {
   refresh: done,
   onRealtimeEvent: () => undefined,
   startCall: done,
+  openAppointmentCall: done,
+  startLeadCall: done,
   addParticipant: done,
   ringAgain: done,
   openPrejoin: done,
@@ -113,6 +116,8 @@ const DISABLED: VideoCallContextValue = {
   attach: NOOP_ATTACH,
   meId: null,
   isStaff: false,
+  openAppointmentCall: done,
+  startLeadCall: done,
 };
 
 const VideoCallContext = createContext<VideoCallContextValue>(DISABLED);
@@ -181,8 +186,7 @@ function subscribeNothing() {
 
 export function VideoCallProvider({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
-  const enabled =
-    Boolean(user?.video_calls_enabled) && !isNativeRuntime() && !isLeadPortalUser(user);
+  const enabled = Boolean(user?.video_calls_enabled) && !isNativeRuntime();
   // Created once, on the first enabled render; kept for a later sign-in.
   const holder = enabled ? sharedStore() : shared;
   const store = holder?.store ?? null;
@@ -286,12 +290,30 @@ export function VideoCallProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const openAppointmentCall = useCallback(
+    (appointmentId: string) => (enabled && store ? store.openAppointmentCall(appointmentId) : done()),
+    [enabled, store],
+  );
+  const startLeadCall = useCallback(
+    (leadId: string) => (enabled && store ? store.startLeadCall(leadId) : done()),
+    [enabled, store],
+  );
+
   const value = useMemo<VideoCallContextValue>(
     () =>
       enabled && store
-        ? { snapshot: live, actions: store, enabled: true, attach, meId: userId, isStaff }
+        ? {
+            snapshot: live,
+            actions: store,
+            enabled: true,
+            attach,
+            meId: userId,
+            isStaff,
+            openAppointmentCall,
+            startLeadCall,
+          }
         : DISABLED,
-    [attach, enabled, isStaff, live, store, userId],
+    [attach, enabled, isStaff, live, openAppointmentCall, startLeadCall, store, userId],
   );
 
   return <VideoCallContext.Provider value={value}>{children}</VideoCallContext.Provider>;

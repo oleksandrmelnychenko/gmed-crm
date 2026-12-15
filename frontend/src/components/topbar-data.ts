@@ -7,7 +7,7 @@ import { formatUiText, t as translationsFor, uiText, useLanguageBound } from "@/
 import { notificationCopyFromFacts } from "@/lib/notification-copy";
 import { patientEventHref, patientEventNotificationCopy } from "@/lib/patient-event-notifications";
 import { localizeTaskTitle } from "@/lib/task-labels";
-import { fillVideoCallText, videoCallTexts } from "@/lib/video-call/texts";
+import { fillVideoCallText, videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
 
 export interface Notification {
   id: string;
@@ -25,17 +25,21 @@ export function localizedNotificationCopy(
   item: Notification,
   lang: "ru" | "de",
   viewerRole?: string,
+  videoLang?: VideoCallLang,
 ): Pick<Notification, "title" | "body"> {
   if (item.kind === "video_call_invite" || item.kind === "video_call_missed") {
     // The caller's name is a fact of the notice; without one (as in the
-    // server's e-mail) the call came from GMED. The portal's EN/ES come from
-    // its screen translation of the German wording.
+    // server's e-mail) the call came from GMED.
     const caller = typeof item.params?.caller_name === "string" && item.params.caller_name.trim()
       ? item.params.caller_name.trim()
       : "GMED";
-    const texts = videoCallTexts(lang);
+    const texts = videoCallTexts(videoLang ?? lang);
     const template = item.kind === "video_call_invite" ? texts.notif_invite : texts.notif_missed;
     return { title: fillVideoCallText(template, { caller }), body: null };
+  }
+  if (item.kind === "video_call_patient_waiting") {
+    const texts = videoCallTexts(videoLang ?? lang);
+    return { title: texts.notif_patient_waiting, body: null };
   }
   if (item.kind === "mollie_payment_attention") {
     const params = item.params ?? {};
@@ -1083,10 +1087,14 @@ export function fetchActiveAnnouncements() {
   });
 }
 
-export async function fetchNotificationPanelWorkspace() {
+export async function fetchNotificationPanelWorkspace(
+  options: { skipAnnouncements?: boolean } = {},
+) {
   const [notifications, announcements] = await Promise.all([
     fetchUserNotifications().catch(() => []),
-    fetchActiveAnnouncements().catch(() => []),
+    options.skipAnnouncements
+      ? Promise.resolve<ActiveAnnouncement[]>([])
+      : fetchActiveAnnouncements().catch(() => []),
   ]);
   return { notifications, announcements };
 }

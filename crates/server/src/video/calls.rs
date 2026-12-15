@@ -38,6 +38,10 @@ use gmed_domain::role::Role;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/video-calls", post(create_call))
+        .route(
+            "/video-calls/appointments/{appointment_id}",
+            post(open_appointment_call),
+        )
         .route("/video-calls/active", get(active_calls))
         .route("/video-calls/recent", get(recent_calls))
         .route("/video-calls/callable", get(callable_people))
@@ -94,7 +98,9 @@ pub struct CallView {
     pub created_at: DateTime<Utc>,
     pub staff_joined_at: Option<DateTime<Utc>>,
     pub ended_at: Option<DateTime<Utc>>,
+    pub appointment_id: Option<Uuid>,
     pub patient_id: Option<Uuid>,
+    pub lead_id: Option<Uuid>,
     pub initiator_user_id: Option<Uuid>,
     pub participants: Vec<ParticipantView>,
     /// Whether the viewer may end the call for everyone.
@@ -102,9 +108,10 @@ pub struct CallView {
     pub recording: RecordingStateView,
 }
 
-/// `POST /video-calls` body: `user_ids` (new) or `peer_user_id` (the chat
-/// button of plan 1, read as a list of one). Ids are read as text so an
-/// unreadable one gets `video_call_invalid_invitees`, not a bare rejection.
+/// `POST /video-calls` body: `user_ids` (new), `peer_user_id` (the chat
+/// button of plan 1, read as a list of one), or `lead_id` (plan 4 lead video
+/// call). Ids are read as text so an unreadable one gets
+/// `video_call_invalid_invitees`, not a bare rejection.
 #[derive(Debug, Deserialize)]
 struct CreateCall {
     #[serde(default)]
@@ -113,6 +120,8 @@ struct CreateCall {
     peer_user_id: Option<String>,
     #[serde(default)]
     patient_id: Option<Uuid>,
+    #[serde(default)]
+    lead_id: Option<Uuid>,
 }
 
 const INVALID_INVITEES: &str = "video_call_invalid_invitees";
@@ -322,7 +331,9 @@ where
         created_at: call.created_at,
         staff_joined_at: call.staff_joined_at,
         ended_at: call.ended_at,
+        appointment_id: call.appointment_id,
         patient_id: call.patient_id,
+        lead_id: call.lead_id,
         initiator_user_id: call.created_by,
         participants,
         can_end: call.is_open() && viewer_takes_part && counts_as_staff(viewer_role),
@@ -364,25 +375,42 @@ fn invitees_not_allowed(refused: &[Uuid]) -> Response {
         .into_response()
 }
 
-/// The invitee list and requested patient of a create body, or the answer
-/// refusing its shape.
+/// Parses optional `user_ids` / `peer_user_id` fields without requiring them
+/// to be non-empty (used for lead calls where omitting both invites all active
+/// portal logins of the lead).
 #[allow(clippy::result_large_err)]
-fn read_invitees(
-    body: Result<Json<CreateCall>, JsonRejection>,
+fn parse_optional_invitees(
+    raw_user_ids: Option<&[String]>,
+    raw_peer_user_id: Option<&str>,
     caller: Uuid,
-) -> Result<(Vec<Uuid>, Option<Uuid>), Response> {
-    let Ok(Json(body)) = body else {
-        return Err(invalid(INVALID_INVITEES));
-    };
+) -> Result<Option<Vec<Uuid>>, Response> {
     let parse = |raw: &str| Uuid::parse_str(raw).map_err(|_| invalid(INVALID_INVITEES));
-    let user_ids = body
-        .user_ids
+    let user_ids = raw_user_ids
         .unwrap_or_default()
         .iter()
         .map(|raw| parse(raw.as_str()))
         .collect::<Result<Vec<_>, _>>()?;
-    let peer_user_id = body.peer_user_id.as_deref().map(parse).transpose()?;
+    let peer_user_id = raw_peer_user_id.map(parse).transpose()?;
+    if user_ids.is_empty() && peer_user_id.is_none() {
+        return Ok(None);
+    }
     let invitees = invitees_of(&user_ids, peer_user_id, caller).map_err(invalid)?;
+    Ok(Some(invitees))
+}
+
+/// The invitee list and requested patient of a non-lead create body, or the
+/// answer refusing its shape.
+#[allow(clippy::result_large_err)]
+fn read_non_lead_invitees(
+    body: CreateCall,
+    caller: Uuid,
+) -> Result<(Vec<Uuid>, Option<Uuid>), Response> {
+    let invitees = parse_optional_invitees(
+        body.user_ids.as_deref(),
+        body.peer_user_id.as_deref(),
+        caller,
+    )?
+    .ok_or_else(|| invalid(INVALID_INVITEES))?;
     Ok((invitees, body.patient_id))
 }
 
@@ -490,8 +518,11 @@ async fn check_invitees(
             .map(|(id, _)| *id),
     );
     let parties = access::CallParties {
+        appointment_id: None,
         patient_id,
+        lead_id: None,
         portal_user_id: portal,
+        portal_users: portal.into_iter().collect(),
         initiator: Some(auth.user_id),
         staff,
     };
@@ -518,11 +549,11 @@ async fn check_invitees(
     Ok(patient_id)
 }
 
-/// `POST /video-calls`: a staff member calls one to five people. One
-/// invitee makes a `direct` call, and the open direct call of the same two
-/// people about the same patient is returned (200) instead of a second one;
-/// several make a new `group` call every time. A request with one person
-/// who may not take part creates nothing.
+/// `POST /video-calls`: a staff member calls one to five people, or starts a
+/// lead video call (`lead_id`). One invitee makes a `direct` call, and the
+/// open direct call of the same two people about the same patient/lead is
+/// returned (200) instead of a second one; several make a new `group` call
+/// every time. A request with one person who may not take part creates nothing.
 async fn create_call(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -530,8 +561,17 @@ async fn create_call(
 ) -> Result<Response, Response> {
     configured(&state)?;
     auth.require_capability(Capability::VideoCallsUse)?;
-    let (invitees, requested_patient) = read_invitees(body, auth.user_id)?;
-    let patient_id = check_invitees(&state, &auth, &invitees, requested_patient).await?;
+    let Ok(Json(body)) = body else {
+        return Err(invalid(INVALID_INVITEES));
+    };
+    let (invitees, patient_id, lead_id) = if let Some(lead_id) = body.lead_id {
+        let invitees = resolve_lead_call_invitees(&state, &auth, lead_id, &body).await?;
+        (invitees, None, Some(lead_id))
+    } else {
+        let (invitees, requested_patient) = read_non_lead_invitees(body, auth.user_id)?;
+        let patient_id = check_invitees(&state, &auth, &invitees, requested_patient).await?;
+        (invitees, patient_id, None)
+    };
     let peer = match invitees.as_slice() {
         [peer] => Some(*peer),
         _ => None,
@@ -543,7 +583,8 @@ async fn create_call(
         .await
         .map_err(|error| failed(error, "begin video call"))?;
     if let Some(peer) = peer
-        && let Some(row) = open_direct_call(&mut tx, auth.user_id, peer, patient_id).await?
+        && let Some(row) =
+            open_direct_call(&mut tx, auth.user_id, peer, patient_id, lead_id).await?
     {
         tx.commit()
             .await
@@ -571,13 +612,14 @@ async fn create_call(
     }
 
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO video_calls (room_name, kind, patient_id, created_by)
-         VALUES ($1, $2, $3, $4)
+        "INSERT INTO video_calls (room_name, kind, patient_id, lead_id, created_by)
+         VALUES ($1, $2, $3, $4, $5)
          RETURNING {CALL_COLUMNS}"
     )))
     .bind(lifecycle::new_room_name())
     .bind(if peer.is_some() { "direct" } else { "group" })
     .bind(patient_id)
+    .bind(lead_id)
     .bind(auth.user_id)
     .fetch_one(&mut *tx)
     .await
@@ -599,6 +641,7 @@ async fn create_call(
         "call_id": call.id,
         "invitee_user_ids": invitees,
         "patient_id": patient_id,
+        "lead_id": lead_id,
     });
     if let Some(peer) = peer {
         // For readers of plan 1's audit rows.
@@ -624,13 +667,357 @@ async fn create_call(
     Ok((StatusCode::CREATED, Json(view)).into_response())
 }
 
-/// The open direct call of `caller` and `peer` about `patient_id`, under a
-/// transaction lock on the pair, so a double click still makes one call.
+/// Validates a lead video call creation request (`lead_id` set) and resolves
+/// its invitees: active portal logins of `lead_id` (all of them when omitted)
+/// plus optional active staff with `LeadsView` + `VideoCallsUse`.
+async fn resolve_lead_call_invitees(
+    state: &AppState,
+    auth: &AuthUser,
+    lead_id: Uuid,
+    body: &CreateCall,
+) -> Result<Vec<Uuid>, Response> {
+    auth.require_capability(Capability::LeadsEdit)?;
+    if body.patient_id.is_some() {
+        return Err(invalid(INVALID_INVITEES));
+    }
+    let explicit_invitees = parse_optional_invitees(
+        body.user_ids.as_deref(),
+        body.peer_user_id.as_deref(),
+        auth.user_id,
+    )?;
+    let lead_exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM leads WHERE id = $1)")
+        .bind(lead_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|error| failed(error, "check lead exists for video call"))?;
+    if !lead_exists {
+        return Err(coded(StatusCode::NOT_FOUND, "not_found", "Lead not found"));
+    }
+    let targets = crate::routes::lead_portal_intake::active_lead_portal_targets(&state.db, lead_id)
+        .await
+        .map_err(|error| failed(error, "load active lead portal targets"))?;
+    if targets.is_empty() {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "video_call_lead_no_portal_access",
+            "This lead has no active cabinet login to call",
+        ));
+    }
+    let lead_portal_ids: HashSet<Uuid> = targets.iter().map(|target| target.user_id).collect();
+    let Some(requested) = explicit_invitees else {
+        let mut seen = HashSet::new();
+        let invitees: Vec<Uuid> = targets
+            .into_iter()
+            .map(|target| target.user_id)
+            .filter(|id| *id != auth.user_id && seen.insert(*id))
+            .take(access::MAX_INVITEES)
+            .collect();
+        if invitees.is_empty() {
+            return Err(coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "video_call_lead_no_portal_access",
+                "This lead has no active cabinet login to call",
+            ));
+        }
+        return Ok(invitees);
+    };
+
+    let mut refused = Vec::new();
+    for &id in &requested {
+        let allowed = match messages::load_active_peer(state, id).await? {
+            Some((_, Role::Patient)) => lead_portal_ids.contains(&id),
+            Some((_, role)) => {
+                access::staff_role_may_take_part(role, Role::can) && role.can(Capability::LeadsView)
+            }
+            None => false,
+        };
+        if !allowed {
+            refused.push(id);
+        }
+    }
+    if !refused.is_empty() {
+        return Err(invitees_not_allowed(&refused));
+    }
+    Ok(requested)
+}
+
+fn appointment_not_found() -> Response {
+    coded(StatusCode::NOT_FOUND, "not_found", "Appointment not found")
+}
+
+/// `POST /video-calls/appointments/{appointment_id}`: gets or creates the one
+/// open online-appointment video call for `appointment_id` (accessible to both
+/// eligible staff and eligible portal logins inside the Berlin `[-15m, +60m]`
+/// join window). When a patient opens the call before staff joins, a one-time
+/// `video_call_patient_waiting` bell notification is sent to the appointment's
+/// owner and non-declined interpreter.
+async fn open_appointment_call(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(appointment_id): Path<Uuid>,
+) -> Result<Response, Response> {
+    configured(&state)?;
+    ensure_role_may_take_part(&auth)?;
+    let Some(appt) = access::load_online_appointment(&state.db, appointment_id)
+        .await
+        .map_err(|error| failed(error, "load online appointment"))?
+    else {
+        return Err(appointment_not_found());
+    };
+    if !access::person_may_take_part_in_appointment(&state, &appt, auth.user_id, auth.role).await? {
+        return Err(appointment_not_found());
+    }
+    if !appt.is_callable_online() {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "appointment_not_online",
+            "This appointment is not an active online appointment",
+        ));
+    }
+    if !appt.is_within_join_window(Utc::now()) {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "appointment_outside_window",
+            "This online appointment is outside its joinable time window",
+        ));
+    }
+
+    let mut staff_targets = Vec::new();
+    for candidate in [appt.owner_user_id, appt.non_declined_interpreter_id()]
+        .into_iter()
+        .flatten()
+    {
+        if staff_targets.contains(&candidate) {
+            continue;
+        }
+        if let Some((_, role)) = messages::load_active_peer(&state, candidate).await?
+            && access::person_may_take_part_in_appointment_active(&state, &appt, candidate, role)
+                .await?
+        {
+            staff_targets.push(candidate);
+        }
+    }
+    let portal_targets = if appt.portal_released_at.is_some() {
+        access::eligible_appointment_portal_users(&state.db, appt.patient_id)
+            .await
+            .map_err(|error| failed(error, "load eligible appointment portal users"))?
+    } else {
+        Vec::new()
+    };
+
+    let mut initial_participants = Vec::with_capacity(access::MAX_PEOPLE_PER_CALL);
+    let mut seen = HashSet::new();
+    for user_id in std::iter::once(auth.user_id)
+        .chain(staff_targets.iter().copied())
+        .chain(portal_targets.iter().copied())
+    {
+        if seen.insert(user_id) {
+            initial_participants.push(user_id);
+            if initial_participants.len() >= access::MAX_PEOPLE_PER_CALL {
+                break;
+            }
+        }
+    }
+    let waiting_targets: Vec<Uuid> = staff_targets
+        .into_iter()
+        .filter(|id| *id != auth.user_id)
+        .collect();
+
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| failed(error, "begin appointment video call"))?;
+    let lock_key = format!("video_call:appointment:{appointment_id}");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(&lock_key)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| failed(error, "lock appointment video call"))?;
+
+    let existing = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {CALL_COLUMNS} FROM video_calls
+         WHERE appointment_id = $1 AND ended_at IS NULL
+         ORDER BY created_at DESC
+         LIMIT 1
+         FOR UPDATE"
+    )))
+    .bind(appointment_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "find open appointment video call"))?;
+
+    if let Some(row) = existing {
+        let call = call_from_row(&row);
+        let already_participant: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM video_call_participants
+                            WHERE call_id = $1 AND user_id = $2)",
+        )
+        .bind(call.id)
+        .bind(auth.user_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|error| failed(error, "check appointment call participant"))?;
+        let mut added_self = false;
+        if !already_participant {
+            let taken: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM video_call_participants
+                 WHERE call_id = $1 AND declined_at IS NULL",
+            )
+            .bind(call.id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|error| failed(error, "count appointment call participants"))?;
+            if usize::try_from(taken).unwrap_or(usize::MAX) >= access::MAX_PEOPLE_PER_CALL {
+                return Err(coded(
+                    StatusCode::CONFLICT,
+                    "video_call_full",
+                    "The video call is full",
+                ));
+            }
+            sqlx::query(
+                "INSERT INTO video_call_participants (call_id, user_id, invited_by)
+                 VALUES ($1, $2, $2)
+                 ON CONFLICT (call_id, user_id) DO NOTHING",
+            )
+            .bind(call.id)
+            .bind(auth.user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| failed(error, "add caller to appointment video call"))?;
+            audit::write_in_transaction(
+                &mut tx,
+                &audit::domain_event(
+                    "video_call_participant_added",
+                    Some(auth.user_id),
+                    "video_call",
+                    Some(call.id),
+                    json!({
+                        "call_id": call.id,
+                        "user_id": auth.user_id,
+                        "patient_id": call.patient_id,
+                        "appointment_id": appointment_id,
+                    }),
+                ),
+            )
+            .await
+            .map_err(|error| failed(error, "audit appointment video call participant added"))?;
+            added_self = true;
+        }
+        tx.commit()
+            .await
+            .map_err(|error| failed(error, "commit appointment video call lookup"))?;
+        if added_self {
+            spawn_changed(&state, call.id);
+        }
+        if !counts_as_staff(auth.role)
+            && call.staff_joined_at.is_none()
+            && !waiting_targets.is_empty()
+        {
+            notify::notify_patient_waiting(
+                &state,
+                &call,
+                appointment_id,
+                &waiting_targets,
+                appt.patient_name.as_deref(),
+            )
+            .await;
+        }
+        let view = view_for(&state, &call, &auth).await?;
+        return Ok((StatusCode::OK, Json(view)).into_response());
+    }
+
+    const MAX_OPEN_CALLS_PER_USER: i64 = 10;
+    let open_by_caller: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM video_calls
+         WHERE created_by = $1 AND ended_at IS NULL",
+    )
+    .bind(auth.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "count open video calls for creator"))?;
+    if open_by_caller >= MAX_OPEN_CALLS_PER_USER {
+        return Err(coded(
+            StatusCode::TOO_MANY_REQUESTS,
+            "video_call_too_many_open_calls",
+            "Too many open video calls at once",
+        ));
+    }
+
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO video_calls (room_name, kind, appointment_id, patient_id, created_by)
+         VALUES ($1, 'appointment', $2, $3, $4)
+         RETURNING {CALL_COLUMNS}"
+    )))
+    .bind(lifecycle::new_room_name())
+    .bind(appointment_id)
+    .bind(appt.patient_id)
+    .bind(auth.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "create appointment video call"))?;
+    let call = call_from_row(&row);
+    sqlx::query(
+        r#"INSERT INTO video_call_participants (call_id, user_id, invited_by)
+           SELECT $1, person, $2 FROM UNNEST($3::uuid[]) AS person
+           ON CONFLICT (call_id, user_id) DO NOTHING"#,
+    )
+    .bind(call.id)
+    .bind(auth.user_id)
+    .bind(&initial_participants)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "invite appointment video call participants"))?;
+    let invitees_without_caller: Vec<Uuid> = initial_participants
+        .iter()
+        .copied()
+        .filter(|id| *id != auth.user_id)
+        .collect();
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_created",
+            Some(auth.user_id),
+            "video_call",
+            Some(call.id),
+            json!({
+                "call_id": call.id,
+                "kind": "appointment",
+                "appointment_id": appointment_id,
+                "patient_id": appt.patient_id,
+                "invitee_user_ids": invitees_without_caller,
+            }),
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit appointment video call created"))?;
+    tx.commit()
+        .await
+        .map_err(|error| failed(error, "commit appointment video call"))?;
+
+    if !counts_as_staff(auth.role) && !waiting_targets.is_empty() {
+        notify::notify_patient_waiting(
+            &state,
+            &call,
+            appointment_id,
+            &waiting_targets,
+            appt.patient_name.as_deref(),
+        )
+        .await;
+    }
+
+    let view = view_for(&state, &call, &auth).await?;
+    Ok((StatusCode::CREATED, Json(view)).into_response())
+}
+
+/// The open direct call of `caller` and `peer` about `patient_id` / `lead_id`,
+/// under a transaction lock on the pair, so a double click still makes one call.
 async fn open_direct_call(
     tx: &mut sqlx::PgConnection,
     caller: Uuid,
     peer: Uuid,
     patient_id: Option<Uuid>,
+    lead_id: Option<Uuid>,
 ) -> Result<Option<sqlx::postgres::PgRow>, Response> {
     let (low, high) = if caller < peer {
         (caller, peer)
@@ -638,8 +1025,9 @@ async fn open_direct_call(
         (peer, caller)
     };
     let lock_key = format!(
-        "video_call:{low}:{high}:{}",
-        patient_id.map(|id| id.to_string()).unwrap_or_default()
+        "video_call:{low}:{high}:{}:{}",
+        patient_id.map(|id| id.to_string()).unwrap_or_default(),
+        lead_id.map(|id| id.to_string()).unwrap_or_default(),
     );
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(&lock_key)
@@ -652,6 +1040,7 @@ async fn open_direct_call(
          WHERE c.kind = 'direct'
            AND c.ended_at IS NULL
            AND c.patient_id IS NOT DISTINCT FROM $3
+           AND c.lead_id IS NOT DISTINCT FROM $4
            AND EXISTS (SELECT 1 FROM video_call_participants p
                        WHERE p.call_id = c.id AND p.user_id = $1)
            AND EXISTS (SELECT 1 FROM video_call_participants p
@@ -662,13 +1051,15 @@ async fn open_direct_call(
     .bind(caller)
     .bind(peer)
     .bind(patient_id)
+    .bind(lead_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|error| failed(error, "find open video call"))
 }
 
 /// `GET /video-calls/active`: the open calls I take part in. A portal login
-/// sees a call only once a staff member has joined it.
+/// sees a call once a staff member has joined it, or an online-appointment
+/// waiting room they opened themselves.
 async fn active_calls(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -678,7 +1069,7 @@ async fn active_calls(
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {CALL_COLUMNS} FROM video_calls c
          WHERE c.ended_at IS NULL
-           AND ($2 OR c.staff_joined_at IS NOT NULL)
+           AND ($2 OR c.staff_joined_at IS NOT NULL OR (c.kind = 'appointment' AND c.created_by = $1))
            AND EXISTS (SELECT 1 FROM video_call_participants p
                        WHERE p.call_id = c.id AND p.user_id = $1)
          ORDER BY c.created_at DESC, c.id"
@@ -793,7 +1184,9 @@ struct RecentCall {
     title: Option<String>,
     has_notes: bool,
     recording_count: i64,
+    appointment_id: Option<Uuid>,
     patient_id: Option<Uuid>,
+    lead_id: Option<Uuid>,
     can_edit: bool,
     can_delete: bool,
 }
@@ -1069,7 +1462,9 @@ async fn recent_calls(
                 title,
                 has_notes: row.get("has_notes"),
                 recording_count: row.get("recording_count"),
+                appointment_id: call.appointment_id,
                 patient_id: call.patient_id,
+                lead_id: call.lead_id,
                 can_edit: true,
                 can_delete: !facts.open,
             })
@@ -1469,6 +1864,15 @@ async fn check_added(
     let Some((_, role)) = messages::load_active_peer(state, user_id).await? else {
         return Err(invitees_not_allowed(&[user_id]));
     };
+    if call.appointment_id.is_some() || call.lead_id.is_some() {
+        return if access::person_may_take_part(state, &parties, user_id, role, Some(auth.user_id))
+            .await?
+        {
+            Ok(call.patient_id)
+        } else {
+            Err(invitees_not_allowed(&[user_id]))
+        };
+    }
     if counts_as_staff(role) {
         return if access::person_may_take_part(state, &parties, user_id, role, Some(auth.user_id))
             .await?
@@ -1496,6 +1900,9 @@ async fn check_added(
     }
     parties.patient_id = Some(resolved);
     parties.portal_user_id = Some(user_id);
+    if !parties.portal_users.contains(&user_id) {
+        parties.portal_users.push(user_id);
+    }
 
     let mut refused = Vec::new();
     if !access::person_may_take_part(state, &parties, user_id, role, Some(auth.user_id)).await? {
@@ -1634,6 +2041,8 @@ async fn add_participant(
             check_add_participant_invariants(&mut *tx, locked_call.id, auth.user_id, body.user_id)
                 .await?;
         if locked_call.patient_id != call.patient_id
+            || locked_call.lead_id != call.lead_id
+            || locked_call.appointment_id != call.appointment_id
             || current_participants != snapshot_participants
         {
             let _ = tx.rollback().await;
@@ -1760,7 +2169,7 @@ where
     }
     if !row.get::<bool, _>("listed")
         || user_id == caller_id
-        || call.created_by == Some(user_id)
+        || (call.kind != "appointment" && call.created_by == Some(user_id))
         || row.get::<bool, _>("target_entered")
     {
         return Err(coded(
@@ -1858,6 +2267,8 @@ async fn ring_again(
         let current_participants =
             check_ring_again_invariants(&mut *tx, &locked_call, auth.user_id, user_id).await?;
         if locked_call.patient_id != call.patient_id
+            || locked_call.lead_id != call.lead_id
+            || locked_call.appointment_id != call.appointment_id
             || current_participants != snapshot_participants
         {
             let _ = tx.rollback().await;
@@ -1967,7 +2378,7 @@ async fn decline_call(
             "Only an invited person who is not in the call can decline it",
         )
     };
-    if call.created_by == Some(auth.user_id) {
+    if call.kind != "appointment" && call.created_by == Some(auth.user_id) {
         return Err(not_declinable());
     }
 
@@ -2007,6 +2418,9 @@ async fn decline_call(
     .map_err(|error| failed(error, "record video call decline"))?;
     // The call ends as `declined` once everybody but the initiator declined
     // and none of them was ever in it (in a direct call: this decline).
+    let exclude_initiator = (call.kind != "appointment")
+        .then_some(call.created_by)
+        .flatten();
     let everybody_declined: bool = sqlx::query_scalar(
         r#"SELECT NOT EXISTS (
                SELECT 1 FROM video_call_participants p
@@ -2018,7 +2432,7 @@ async fn decline_call(
            )"#,
     )
     .bind(call.id)
-    .bind(call.created_by)
+    .bind(exclude_initiator)
     .fetch_one(&mut *tx)
     .await
     .map_err(|error| failed(error, "check video call declines"))?;
@@ -2094,8 +2508,8 @@ mod tests {
     fn call_columns_are_qualified_with_the_alias() {
         assert_eq!(
             qualified_call_columns("c"),
-            "c.id, c.room_name, c.kind, c.patient_id, c.created_by, c.created_at, \
-             c.staff_joined_at, c.ended_at, c.end_reason"
+            "c.id, c.room_name, c.kind, c.appointment_id, c.patient_id, c.lead_id, \
+             c.created_by, c.created_at, c.staff_joined_at, c.ended_at, c.end_reason"
         );
     }
 

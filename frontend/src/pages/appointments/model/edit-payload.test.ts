@@ -506,4 +506,33 @@ describe("editing a visit that ends on a later day", () => {
     });
     expect(cleared.payload.additional_doctors).toEqual([]);
   });
+
+  it("serializes is_online on update and clears it for internal or all-day edits", () => {
+    const enabled = buildEditAppointmentUpdatePayload({
+      detail,
+      form: { ...form, isOnline: true },
+      recurrenceScope: "single",
+      canEditAppointmentType: true,
+      canManageChecklist: false,
+    });
+    expect(enabled.payload.is_online).toBe(true);
+
+    const switchedInternal = buildEditAppointmentUpdatePayload({
+      detail: { ...detail, is_online: true },
+      form: { ...form, appointmentType: "internal", isOnline: true },
+      recurrenceScope: "single",
+      canEditAppointmentType: true,
+      canManageChecklist: false,
+    });
+    expect(switchedInternal.payload.is_online).toBe(false);
+
+    const switchedAllDay = buildEditAppointmentUpdatePayload({
+      detail: { ...detail, is_online: true },
+      form: { ...form, allDay: true, timeStart: "", timeEnd: "", isOnline: true },
+      recurrenceScope: "single",
+      canEditAppointmentType: false,
+      canManageChecklist: false,
+    });
+    expect(switchedAllDay.payload.is_online).toBe(false);
+  });
 });

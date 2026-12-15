@@ -139,6 +139,16 @@ pub(super) async fn create_appointment<D: AppointmentsDeps>(
     if let Err(resp) = ensure_all_day_without_times(all_day, time_start, time_end) {
         return resp;
     }
+    let is_online = body.is_online;
+    if let Err(resp) = validate_appointment_online(
+        is_online,
+        &body.appointment_type,
+        all_day,
+        time_start,
+        time_end,
+    ) {
+        return resp;
+    }
 
     let recurrence = match parse_appointment_recurrence(&body, date) {
         Ok(value) => value,
@@ -174,6 +184,7 @@ pub(super) async fn create_appointment<D: AppointmentsDeps>(
         time_start: _,
         time_end: _,
         all_day: _,
+        is_online: _,
         location,
         category,
         notes,
@@ -252,9 +263,9 @@ pub(super) async fn create_appointment<D: AppointmentsDeps>(
         };
 
         let insert_result = sqlx::query(
-            "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, care_path_kind, title, date, time_start, time_end, location, category, notes, recurrence_series_id, recurrence_frequency, recurrence_interval, recurrence_count, recurrence_until, recurrence_end_mode, recurrence_index, created_by, interpreter_response, portal_released_at, end_date, all_day)
+            "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, care_path_kind, title, date, time_start, time_end, location, category, notes, recurrence_series_id, recurrence_frequency, recurrence_interval, recurrence_count, recurrence_until, recurrence_end_mode, recurrence_index, created_by, interpreter_response, portal_released_at, end_date, all_day, is_online)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,
-                     CASE WHEN $7::uuid IS NULL OR $8 = 'internal' THEN now() END, $26, $27)
+                     CASE WHEN $7::uuid IS NULL OR $8 = 'internal' THEN now() END, $26, $27, $28)
              RETURNING created_at",
         )
         .bind(appointment_id)
@@ -284,6 +295,7 @@ pub(super) async fn create_appointment<D: AppointmentsDeps>(
         .bind(initial_interpreter_response(&auth, interpreter_id))
         .bind(end_date)
         .bind(all_day)
+        .bind(is_online)
         .fetch_one(&mut *tx)
         .await;
 
@@ -510,6 +522,7 @@ pub(super) async fn create_appointment<D: AppointmentsDeps>(
             "interpreter_needed": interpreter_needed,
             "care_path_kind": care_path_kind,
             "end_date": end_date,
+            "is_online": is_online,
             "series_created_count": created_appointments.len(),
             "recurrence_frequency": recurrence.as_ref().map(|value| value.frequency.as_str()),
             "recurrence_interval": recurrence.as_ref().map(|value| value.interval),
@@ -553,7 +566,7 @@ pub(super) async fn get_appointment<D: AppointmentsDeps>(
     match sqlx::query(
         r#"SELECT a.id, a.patient_id, a.provider_id, a.doctor_id, a.order_id, o.order_number, a.interpreter_id,
                   a.owner_user_id,
-                  a.appointment_type, a.care_path_kind, a.followup_milestone, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.location,
+                  a.appointment_type, a.care_path_kind, a.followup_milestone, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.is_online, a.location,
                   a.category, a.status, a.interpreter_response, a.interpreter_response_comment,
                   a.checklist_phase,
                   a.preparation_notes, a.followup_notes, a.notes, a.patient_plan_text, a.patient_preparation_note, a.created_at,
@@ -695,7 +708,7 @@ pub(super) async fn get_appointment<D: AppointmentsDeps>(
             let expose_series_siblings = !is_blocked_slot(&auth, &appointment_type)
                 && auth.role != Role::Interpreter
                 && (auth.role != Role::TeamleadInterpreter || can_edit);
-            let (recurring_scope_preview, recurring_lineage_history, can_open_patient) =
+            let (recurring_scope_preview, recurring_lineage_history, can_open_patient, video_call) =
                 match tokio::try_join!(
                     Box::pin(async {
                         match (expose_series_siblings, recurrence_series_id) {
@@ -720,6 +733,15 @@ pub(super) async fn get_appointment<D: AppointmentsDeps>(
                             Ok(false)
                         }
                     }),
+                    Box::pin(async {
+                        if is_blocked_slot(&auth, &appointment_type) {
+                            Ok(None)
+                        } else {
+                            load_latest_appointment_video_calls(&state, &[appointment_id])
+                                .await
+                                .map(|mut calls| calls.remove(&appointment_id))
+                        }
+                    }),
                 ) {
                     Ok(values) => values,
                     Err(resp) => return resp,
@@ -734,6 +756,7 @@ pub(super) async fn get_appointment<D: AppointmentsDeps>(
                 recurring_scope_preview,
                 recurring_lineage_history,
                 can_edit,
+                video_call.as_ref(),
             );
             detail["can_open_patient"] = serde_json::json!(can_open_patient);
             Json(detail).into_response()
@@ -1244,6 +1267,22 @@ pub(super) async fn delete_appointment<D: AppointmentsDeps>(
         }
     }
 
+    // Close any open appointment video call BEFORE deleting the appointment
+    // row, because `video_calls.appointment_id` uses `ON DELETE SET NULL`.
+    let closed_video_calls = match deps
+        .close_appointment_video_calls_in_tx(&mut tx, &[apt_id], Some(auth.user_id))
+        .await
+    {
+        Ok(closed) => closed,
+        Err(error) => {
+            tracing::error!(error = %error, appointment_id = %apt_id, "close open video calls before appointment delete");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to delete appointment",
+            );
+        }
+    };
+
     let deleted = match sqlx::query("DELETE FROM appointments WHERE id = $1")
         .bind(apt_id)
         .execute(&mut *tx)
@@ -1293,6 +1332,8 @@ pub(super) async fn delete_appointment<D: AppointmentsDeps>(
             "Failed to delete appointment",
         );
     }
+    deps.publish_closed_video_calls(&state, closed_video_calls)
+        .await;
     closed_artifacts
         .publish(&state, auth.user_id, "appointment_deleted")
         .await;

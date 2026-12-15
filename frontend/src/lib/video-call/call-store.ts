@@ -49,9 +49,16 @@ export const RING_START_LIMIT_MS = 120_000;
 
 export type VideoCallPhase = "idle" | "prejoin" | "connecting" | "connected" | "reconnecting";
 export type VideoCallView = "panel" | "expanded";
-export type VideoCallError = "device_denied" | "connect_failed" | "call_full" | "e2ee_unsupported";
+export type VideoCallError =
+  | "device_denied"
+  | "connect_failed"
+  | "call_full"
+  | "e2ee_unsupported"
+  | "appointment_outside_window"
+  | "appointment_not_online"
+  | "lead_no_portal_access";
 export type VideoCallNotice = {
-  kind: "declined" | "ended" | "staff_left" | "recording_saved" | "recording_failed";
+  kind: "declined" | "ended" | "staff_left" | "appointment_changed" | "recording_saved" | "recording_failed";
   name?: string;
 };
 export type VideoCallRecordingStatus = "idle" | "requesting" | "recording" | "uploading";
@@ -96,6 +103,8 @@ export interface VideoCallApi {
   fetchActiveVideoCalls(): Promise<VideoCall[]>;
   fetchVideoCall(id: string): Promise<VideoCall>;
   createVideoCall(input: { userIds: string[]; patientId?: string | null }): Promise<VideoCall>;
+  openAppointmentCall(appointmentId: string): Promise<VideoCall>;
+  createLeadVideoCall(leadId: string): Promise<VideoCall>;
   addVideoCallParticipant(callId: string, input: { userId: string; patientId?: string | null }): Promise<VideoCall>;
   ringVideoCallParticipant(callId: string, userId: string): Promise<VideoCall>;
   joinVideoCall(id: string): Promise<{ token: string; e2ee_key?: string; call: VideoCall }>;
@@ -139,6 +148,10 @@ export interface VideoCallStore {
   onRealtimeEvent(callId: string): void;
   /** Creates (or reuses) the call and opens the pre-join; API errors are rethrown. */
   startCall(input: { userIds: string[]; patientId?: string | null }): Promise<void>;
+  /** Opens (or creates) the call for an online appointment and opens pre-join. */
+  openAppointmentCall(appointmentId: string): Promise<void>;
+  /** Creates (or reuses) a call to a lead's active cabinet login(s) and opens pre-join. */
+  startLeadCall(leadId: string): Promise<void>;
   /** Adds one person to the call I am in; API errors (e.g. the 403 with `refused_user_ids`) are rethrown. */
   addParticipant(input: { userId: string; patientId?: string | null }): Promise<void>;
   /** «Позвонить ещё раз» in the call I am in; API errors are rethrown. */
@@ -177,6 +190,16 @@ function errorStatus(error: unknown): number | null {
   return typeof status === "number" ? status : null;
 }
 
+/** Maps a server video-call error to a store error code. */
+export function mapCallApiError(error: unknown): VideoCallError {
+  const code = errorCode(error);
+  if (code === "appointment_outside_window") return "appointment_outside_window";
+  if (code === "appointment_not_online") return "appointment_not_online";
+  if (code === "video_call_lead_no_portal_access") return "lead_no_portal_access";
+  if (code === "video_call_full") return "call_full";
+  return "connect_failed";
+}
+
 /** The call is gone for me: ended, unknown, or no longer allowed. */
 function isGone(error: unknown): boolean {
   const status = errorStatus(error);
@@ -206,6 +229,7 @@ export function noticeFor(call: VideoCall | null, meId: string | null): VideoCal
     return name ? { kind: "declined", name } : { kind: "declined" };
   }
   if (call?.end_reason === "staff_left") return { kind: "staff_left" };
+  if (call?.end_reason === "appointment_changed") return { kind: "appointment_changed" };
   return { kind: "ended" };
 }
 
@@ -382,12 +406,14 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
    * Whether the call can ring for me: my own state is `invited` (in a
    * conference the call is already `active` once two others answered, and a
    * person added later is rung in a running call) and a staff member is in.
+   * For an online appointment opened early by a patient, the patient is still
+   * rung once staff enters if they are not already on the pre-join screen.
    */
   const mayRingFor = (call: VideoCall, meId: string) =>
     call.state !== "ended" &&
     // The server rings only once a staff member is in.
     call.staff_joined_at !== null &&
-    call.initiator_user_id !== meId &&
+    (call.kind === "appointment" || call.initiator_user_id !== meId) &&
     myState(call, meId) === "invited";
 
   const ringingForMe = (meId: string, now: number) =>
@@ -800,10 +826,13 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         base = { ...base, call: fresh };
         syncRecorderWithCall(fresh);
       }
-      if (base.waitingForStaff && base.phase === "prejoin" && fresh?.staff_joined_at && pendingChoice && !entering) {
-        publish();
-        void runEnter(pendingChoice);
-        return;
+      if (base.waitingForStaff && base.phase === "prejoin" && fresh?.staff_joined_at) {
+        if (pendingChoice && !entering) {
+          publish();
+          void runEnter(pendingChoice);
+          return;
+        }
+        base = { ...base, waitingForStaff: false };
       }
     }
     publish();
@@ -881,7 +910,11 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         const code = errorCode(error);
         if (code === "video_call_waiting_for_staff") publish({ ...back, waitingForStaff: true });
         else if (code === "video_call_full") publish({ ...back, waitingForStaff: false, error: "call_full" });
-        else if (isGone(error)) endedOnServer(null, call.id);
+        else if (code === "appointment_outside_window") {
+          publish({ ...back, waitingForStaff: false, error: "appointment_outside_window" });
+        } else if (code === "appointment_not_online") {
+          publish({ ...back, waitingForStaff: false, error: "appointment_not_online" });
+        } else if (isGone(error)) endedOnServer(null, call.id);
         else publish({ ...back, waitingForStaff: false, error: "connect_failed" });
         return;
       }
@@ -927,11 +960,19 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     // Closing the pre-join of a call I was rung for and never entered says
     // no, so the caller is not left ringing. Cancelling my own call that never
     // rang (no staff member entered) is a leave: the server closes it at once.
-    const meId = deps.me()?.id ?? null;
+    const me = deps.me();
+    const meId = me?.id ?? null;
+    const isAppointmentPatientWaiting =
+      call.kind === "appointment" &&
+      !me?.isStaff &&
+      base.phase === "prejoin" &&
+      !wasJoined &&
+      call.staff_joined_at === null;
     const declines =
       how === "leave" &&
       base.phase === "prejoin" &&
       !wasJoined &&
+      !isAppointmentPatientWaiting &&
       meId !== null &&
       call.initiator_user_id !== meId &&
       myState(call, meId) === "invited";
@@ -939,6 +980,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       how === "leave" &&
       base.phase === "prejoin" &&
       !wasJoined &&
+      !isAppointmentPatientWaiting &&
       meId !== null &&
       call.initiator_user_id === meId &&
       call.staff_joined_at === null;
@@ -953,8 +995,10 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     const disconnecting = releaseRoom();
     leaving.add(call.id);
     const key = ringKey(call, meId);
-    handled.add(key);
-    deps.claim.release(call.id, key);
+    if (!isAppointmentPatientWaiting) {
+      handled.add(key);
+      deps.claim.release(call.id, key);
+    }
     forget();
     publish({ ...outOfCall, error: null, notice: null });
     await disconnecting;
@@ -1008,6 +1052,61 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       publish({ phase: "prejoin", call, waitingForStaff: false, error: null, notice: null });
     },
 
+    async openAppointmentCall(appointmentId) {
+      const me = deps.me();
+      if (!me || entering || (base.phase !== "idle" && base.phase !== "prejoin")) return;
+      pendingChoice = null;
+      publish({ error: null, notice: null });
+      const at = ++epoch;
+      let call: VideoCall;
+      try {
+        call = await deps.api.openAppointmentCall(appointmentId);
+      } catch (error) {
+        if (at !== epoch) return;
+        publish({ error: mapCallApiError(error) });
+        return;
+      }
+      if (at !== epoch) return;
+      const key = ringKey(call, me.id);
+      const waitingForStaff = !me.isStaff && call.staff_joined_at === null;
+      if (!waitingForStaff) {
+        handled.add(key);
+        if (call.initiator_user_id !== me.id) deps.claim.claim(call.id, key);
+      }
+      noResume.delete(call.id);
+      if (call.state === "ended") {
+        publish({ notice: noticeFor(call, me.id) });
+        return;
+      }
+      publish({ phase: "prejoin", call, waitingForStaff, error: null, notice: null });
+    },
+
+    async startLeadCall(leadId) {
+      const me = deps.me();
+      if (!me?.isStaff || entering || (base.phase !== "idle" && base.phase !== "prejoin")) return;
+      pendingChoice = null;
+      publish({ error: null, notice: null });
+      const at = ++epoch;
+      let call: VideoCall;
+      try {
+        call = await deps.api.createLeadVideoCall(leadId);
+      } catch (error) {
+        if (at !== epoch) return;
+        publish({ error: mapCallApiError(error) });
+        return;
+      }
+      if (at !== epoch) return;
+      const key = ringKey(call, me.id);
+      handled.add(key);
+      if (call.initiator_user_id !== me.id) deps.claim.claim(call.id, key);
+      noResume.delete(call.id);
+      if (call.state === "ended") {
+        publish({ notice: noticeFor(call, me.id) });
+        return;
+      }
+      publish({ phase: "prejoin", call, waitingForStaff: false, error: null, notice: null });
+    },
+
     async addParticipant(input) {
       const call = base.call;
       if (!call) return;
@@ -1054,7 +1153,11 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         publish({ notice: noticeFor(call, deps.me()?.id ?? null) });
         return;
       }
-      publish({ phase: "prejoin", call, waitingForStaff: false, error: null, notice: null });
+      const me = deps.me();
+      const waitingForStaff = Boolean(
+        me && !me.isStaff && call.kind === "appointment" && call.staff_joined_at === null,
+      );
+      publish({ phase: "prejoin", call, waitingForStaff, error: null, notice: null });
     },
 
     async enter(choice) {

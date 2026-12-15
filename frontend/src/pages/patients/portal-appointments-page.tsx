@@ -21,6 +21,7 @@ import {
   Plus,
   RefreshCw,
   UserRound,
+  Video,
 } from "lucide-react";
 
 import {
@@ -28,7 +29,9 @@ import {
   ScreenTranslationDisclaimer,
   useScreenTranslation,
 } from "@/components/screen-translation";
+import { useVideoCall } from "@/components/video-call/video-call-provider";
 import { Button } from "@/components/ui/button";
+import { StatusChip } from "@/components/ui/status-chip";
 import {
   Banner,
   CountBadge,
@@ -51,6 +54,12 @@ import { isPortalSubscriptionPaused } from "@/lib/portal-subscription";
 import { formatPluralCount, uiText, useLang, useLanguageBound, type Translations } from "@/lib/i18n";
 import { usePortalLang, type PortalLang } from "@/lib/portal-i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
+import {
+  formatAppointmentVideoCallSummary,
+  isWithinAppointmentCallWindow,
+  useAppointmentWindowTick,
+} from "@/lib/video-call/appointment-window";
+import { videoCallTexts } from "@/lib/video-call/texts";
 import {
   fetchPortalAppointmentsWorkspace,
   runWithFinally,
@@ -134,6 +143,9 @@ const PORTAL_APPOINTMENT_REALTIME_EVENTS = [
   "order.phase_changed",
   "order.followup_flow_updated",
   "order.external_invoice_overdue",
+  "video_call.ringing",
+  "video_call.updated",
+  "video_call.ended",
 ] as const;
 
 function portalOrderPhaseLabel(
@@ -430,6 +442,9 @@ function usePatientAppointmentsPageContent() {
     return baseT;
   }, [baseT, portalLang]);
   const { user } = useAuth();
+  const videoCall = useVideoCall();
+  const callTexts = videoCallTexts(portalLang);
+  const [joiningAppointmentId, setJoiningAppointmentId] = useState<string | null>(null);
   // A paused subscription shows what is agreed, read-only: no new request
   // and no change to an open one (owner decision 2026-11-10).
   const subscriptionPaused = isPortalSubscriptionPaused(user ?? null, usePortalPatientId(user?.id));
@@ -527,6 +542,20 @@ function usePatientAppointmentsPageContent() {
     () => orderPortalVisits(appointments),
     [appointments],
   );
+  const hasActiveOnlineAppointment = useMemo(
+    () => appointments.some((item) => Boolean(item.is_online) && item.status !== "cancelled"),
+    [appointments],
+  );
+  const nowMs = useAppointmentWindowTick(hasActiveOnlineAppointment);
+  async function handleJoinOnlineAppointment(appointmentId: string) {
+    if (joiningAppointmentId) return;
+    setJoiningAppointmentId(appointmentId);
+    try {
+      await videoCall.openAppointmentCall(appointmentId);
+    } finally {
+      setJoiningAppointmentId(null);
+    }
+  }
   const nextAppointment = useMemo(
     () => {
       let next: PortalAppointmentItem | null = null;
@@ -659,6 +688,12 @@ function usePatientAppointmentsPageContent() {
                         <StatusBadge status={item.status} className={appointmentStatusTone(item.status)}>
                           {portalStatusLabel(item.status)}
                         </StatusBadge>
+                        {item.is_online ? (
+                          <StatusChip tone="info" data-testid="portal-appointment-online-badge">
+                            <Video aria-hidden="true" className="size-3.5" />
+                            {callTexts.online}
+                          </StatusChip>
+                        ) : null}
                       </div>
                     </div>
                     <div className="flex flex-wrap items-start gap-x-4 gap-y-2 text-sm text-foreground">
@@ -673,6 +708,36 @@ function usePatientAppointmentsPageContent() {
                         </span>
                       ) : null}
                     </div>
+                    {item.video_call || (videoCall.enabled && isWithinAppointmentCallWindow(item, nowMs)) ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        {item.video_call ? (
+                          <span
+                            data-testid="portal-appointment-video-call-history"
+                            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums"
+                          >
+                            <Video aria-hidden="true" className="size-3.5 shrink-0" />
+                            {formatAppointmentVideoCallSummary(item.video_call, portalLang)}
+                          </span>
+                        ) : <span />}
+                        {videoCall.enabled && isWithinAppointmentCallWindow(item, nowMs) ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            data-testid="portal-appointment-join-call"
+                            className="min-h-11 gap-1.5 rounded-lg sm:h-8 sm:min-h-0 pointer-coarse:min-h-11"
+                            disabled={joiningAppointmentId === item.id || videoCall.snapshot.phase !== "idle"}
+                            onClick={() => void handleJoinOnlineAppointment(item.id)}
+                          >
+                            {joiningAppointmentId === item.id ? (
+                              <LoaderCircle className="size-3.5 animate-spin" />
+                            ) : (
+                              <Video aria-hidden="true" className="size-3.5" />
+                            )}
+                            {callTexts.join_call_short}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </ListItem>
                   </Fragment>
                 ))}

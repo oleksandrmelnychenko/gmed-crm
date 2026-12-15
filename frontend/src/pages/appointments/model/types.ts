@@ -1,3 +1,4 @@
+import type { AppointmentVideoCallSummary } from "@/lib/video-call/api";
 import type { SpecializationItem } from "@/pages/providers/model/types";
 
 export type AppointmentWorkspaceTab =
@@ -109,6 +110,8 @@ export type AppointmentListItem = {
   time_start: string | null;
   time_end: string | null;
   all_day?: boolean;
+  is_online?: boolean;
+  video_call?: AppointmentVideoCallSummary | null;
   type: AppointmentKind;
   care_path_kind: AppointmentCarePathKind | null;
   status: AppointmentStatus;
@@ -508,6 +511,7 @@ export type CalendarEventExtendedProps = {
   appointmentStatus: AppointmentStatus;
   recurrenceFrequency: AppointmentRecurrenceFrequency | null;
   isBlocked: boolean;
+  isOnline?: boolean;
 };
 
 export type CalendarQuickActionMenuState = {
@@ -622,6 +626,7 @@ export type AppointmentFormState = {
   timeStart: string;
   timeEnd: string;
   allDay?: boolean;
+  isOnline?: boolean;
   location: string;
   category: string;
   notes: string;

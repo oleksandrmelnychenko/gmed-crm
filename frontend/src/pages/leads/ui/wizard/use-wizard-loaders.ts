@@ -10,7 +10,7 @@ import {
 } from "react";
 
 import { ApiRequestError, apiFetch, clearApiCache } from "@/lib/api";
-import type { LeadDetail } from "@/lib/api/types";
+import type { LeadDetailRecord } from "../../model/types";
 import { moneyInputText } from "@/lib/money";
 import {
   useDebouncedRealtimeSubscription,
@@ -85,7 +85,7 @@ import { useLeadPayerDeclaration } from "../../model/use-lead-payer-declaration"
 export interface UseWizardLoadersParams {
   open: boolean;
   leadId: string | null;
-  lead: LeadDetail | null;
+  lead: LeadDetailRecord | null;
   existingPatient: PatientDetail | null;
   isRepeatIntake: boolean;
   repeatPatientId: string | null;
@@ -118,7 +118,7 @@ export interface UseWizardLoadersParams {
   clinicalLoadFailedRef: MutableRefObject<boolean>;
   replaceDocumentPreview: (nextPreview: WizardDocumentPreview | null) => void;
   showWizardError: (nextError: unknown) => void;
-  setLead: Dispatch<SetStateAction<LeadDetail | null>>;
+  setLead: Dispatch<SetStateAction<LeadDetailRecord | null>>;
   setDraft: Dispatch<SetStateAction<Draft | null>>;
   setDocuments: Dispatch<SetStateAction<DocumentItem[]>>;
   setAttachmentImportRefused: Dispatch<

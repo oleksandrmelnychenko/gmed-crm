@@ -385,6 +385,65 @@ where
         .collect())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct LeadVideoCallTarget {
+    pub user_id: Uuid,
+    pub name: String,
+    pub kind: &'static str,
+}
+
+pub async fn active_lead_portal_targets<'e, E>(
+    executor: E,
+    lead_id: Uuid,
+) -> Result<Vec<LeadVideoCallTarget>, sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"SELECT u.id AS user_id, COALESCE(u.name, '') AS name, 'self' AS kind, l.created_at
+           FROM leads l
+           JOIN users u ON u.id = l.portal_user_id
+           WHERE l.id = $1
+             AND u.role = 'patient'
+             AND u.is_active = true
+             AND {PORTAL_LEAD_SQL}
+             AND NOT {OWN_LOGIN_CLOSED_SQL}
+           UNION ALL
+           SELECT u.id AS user_id, COALESCE(u.name, '') AS name, 'guardian' AS kind, a.created_at
+           FROM lead_portal_access a
+           JOIN leads l ON l.id = a.lead_id
+           JOIN users u ON u.id = a.user_id
+           WHERE a.lead_id = $1
+             AND a.kind = 'guardian'
+             AND a.revoked_at IS NULL
+             AND u.role = 'patient'
+             AND u.is_active = true
+             AND {PORTAL_LEAD_SQL}
+             AND {OWN_LOGIN_CLOSED_SQL}
+           ORDER BY 4, 1"#
+    )))
+    .bind(lead_id)
+    .fetch_all(executor)
+    .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let user_id = row.try_get::<Uuid, _>("user_id").ok()?;
+            let name = row.try_get::<String, _>("name").ok()?;
+            let kind = match row.try_get::<String, _>("kind").ok()?.as_str() {
+                "self" => "self",
+                "guardian" => "guardian",
+                _ => return None,
+            };
+            Some(LeadVideoCallTarget {
+                user_id,
+                name,
+                kind,
+            })
+        })
+        .collect())
+}
+
 pub(crate) const ARCHIVED_LEAD_SQL: &str = r#"(
     l.converted_patient_id IS NULL
     AND l.qualification_status <> 'deleted'
@@ -451,6 +510,12 @@ pub(crate) async fn me_portal(state: &AppState, auth: &AuthUser) -> (Value, Valu
 
 pub(crate) fn lead_portal_allows_path(path: &str) -> bool {
     let path = path.strip_prefix("/api/v1").unwrap_or(path);
+    let within = |root: &str| {
+        path == root
+            || path
+                .strip_prefix(root)
+                .is_some_and(|tail| tail.starts_with('/'))
+    };
     matches!(
         path,
         "/me"
@@ -464,6 +529,8 @@ pub(crate) fn lead_portal_allows_path(path: &str) -> bool {
         || path.starts_with("/auth/")
         || path.starts_with("/legal")
         || path.starts_with("/public/")
+        || within("/video-calls")
+        || within("/notifications")
 }
 
 pub async fn lead_portal_guard(

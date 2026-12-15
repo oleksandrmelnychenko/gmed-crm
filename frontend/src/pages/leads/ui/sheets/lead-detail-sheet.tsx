@@ -76,7 +76,8 @@ import {
   type LeadTranslator,
   type LoadedFailedLeadFields,
 } from "../../model/leads-page-helpers";
-import type { LeadGateForm, LeadPermissions } from "../../model/types";
+import type { LeadDetailRecord, LeadGateForm, LeadPermissions } from "../../model/types";
+import { LeadVideoCallButton } from "../lead-video-call-button";
 import { OverlayDirtyBaseline } from "../overlay-dirty-baseline";
 import { LeadBanner } from "../sections/lead-detail-primitives";
 import { LeadOverviewTabSection } from "../sections/lead-overview-tab-section";
@@ -123,7 +124,7 @@ function LeadDetailTabFallback({ label }: { label: string }) {
 
 type DetailLoadState = {
   leadId: string;
-  detail: LeadDetail | null;
+  detail: LeadDetailRecord | null;
   loading: boolean;
   error: string;
 };
@@ -133,7 +134,7 @@ function dateFromKey(dateKey: string): Date {
   return new Date(Date.UTC(year || 1970, (month || 1) - 1, day || 1, 12, 0, 0));
 }
 
-const LeadDetailHeader = memo(function LeadDetailHeader({
+export const LeadDetailHeader = memo(function LeadDetailHeader({
   open,
   isConciergeReadOnly,
   detail,
@@ -154,7 +155,7 @@ const LeadDetailHeader = memo(function LeadDetailHeader({
 }: {
   open: boolean;
   isConciergeReadOnly: boolean;
-  detail: LeadDetail | null;
+  detail: LeadDetailRecord | null;
   paneTab: LeadPaneTab;
   derived: LeadDetailDerivedState;
   permissions: LeadPermissions;
@@ -241,11 +242,19 @@ const LeadDetailHeader = memo(function LeadDetailHeader({
         <h2 className="min-w-0 text-base font-medium text-foreground">
           {detail ? leadDisplayName(detail, tx) : t.leads_title}
         </h2>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {isConciergeReadOnly ? (
             <StatusBadge tone="neutral">
               {lang === "de" ? "Nur ansehen" : "Только просмотр"}
             </StatusBadge>
+          ) : null}
+          {detail && permissions.canEdit ? (
+            <LeadVideoCallButton
+              leadId={detail.id}
+              videoCallTargets={detail.video_call_targets}
+              disabled={Boolean(actionBusy)}
+              tx={tx}
+            />
           ) : null}
           {detail && detailIsConverted && detail.converted_patient_id && canViewPatients ? (
             <Button

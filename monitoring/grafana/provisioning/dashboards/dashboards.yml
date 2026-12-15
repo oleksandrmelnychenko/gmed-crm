@@ -1,0 +1,21 @@
+# Grafana dashboard provisioning.
+#
+# Mounted read-only at /etc/grafana/provisioning/dashboards via
+# monitoring/docker-compose.yml. Drop dashboard JSON files alongside this
+# provider file to provision them automatically on Grafana startup.
+
+apiVersion: 1
+
+providers:
+  - name: GMed Dashboards
+    orgId: 1
+    folder: GMed
+    folderUid: gmed
+    type: file
+    disableDeletion: false
+    editable: false
+    updateIntervalSeconds: 60
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning/dashboards
+      foldersFromFilesStructure: false

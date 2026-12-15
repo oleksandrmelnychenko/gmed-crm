@@ -8,6 +8,7 @@ import {
   MapPin,
   SlidersHorizontal,
   UsersRound,
+  Video,
   type LucideIcon,
 } from "lucide-react";
 
@@ -16,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLang } from "@/lib/i18n";
 import { formatCount, type PluralWords } from "@/lib/i18n/plural";
+import { videoCallTexts } from "@/lib/video-call/texts";
 import { cn } from "@/lib/utils";
 import {
   appointmentMobileAgendaCardClassName,
@@ -171,6 +173,7 @@ function MobileAgendaCard({
   onOpen: () => void;
 }) {
   const { appointmentText, responseLabel, statusLabel } = useAppointmentLabels();
+  const { lang } = useLang();
   const { formatAppointmentDaySlotLabel: daySlotLabel } = useAppointmentFormatters();
   const { recurrenceCadenceLabel } = useRecurrenceLabels();
   const summary =
@@ -229,8 +232,14 @@ function MobileAgendaCard({
 
       <p className="mt-2.5 text-xs font-medium text-muted-foreground">{summary}</p>
 
-      {interpreterResponse || item.recurrence_frequency || item.is_blocked ? (
+      {item.is_online || interpreterResponse || item.recurrence_frequency || item.is_blocked ? (
         <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {item.is_online ? (
+            <span className={cn(appointmentMobileAgendaInfoBadgeClassName, "inline-flex items-center gap-1")}>
+              <Video aria-hidden="true" className="size-3" />
+              {videoCallTexts(lang).online}
+            </span>
+          ) : null}
           {interpreterResponse ? (
             <span className={appointmentMobileAgendaInfoBadgeClassName}>
               {appointmentText("appointments_interpreter")} {responseLabel(interpreterResponse)}

@@ -1,3 +1,5 @@
+import { isOnlineAppointmentAllowed } from "@/lib/video-call/appointment-window";
+
 import { normalizeCarePathKindForAppointmentType } from "./labels";
 import {
   appointmentEndDateProblem,
@@ -128,6 +130,8 @@ export function buildCreateAppointmentPayload(
       ? repeatCount
       : null;
 
+  const canBeOnline = isOnlineAppointmentAllowed(form);
+
   return {
     patient_id: form.patientId,
     provider_id: form.providerId || null,
@@ -153,6 +157,7 @@ export function buildCreateAppointmentPayload(
     date: form.date,
     end_date: normalizeAppointmentEndDate(form.date, form.endDate),
     ...appointmentCreateTimes(form.allDay, form.timeStart, form.timeEnd),
+    is_online: Boolean(form.isOnline && canBeOnline),
     location: form.location.trim() || null,
     category: form.category.trim() || null,
     notes: form.notes.trim() || null,

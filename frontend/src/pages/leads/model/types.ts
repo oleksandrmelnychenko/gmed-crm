@@ -1,6 +1,16 @@
-import type { Lead } from "@/lib/api/types";
+import type { Lead, LeadDetail } from "@/lib/api/types";
 
 export type LeadListItem = Lead;
+
+export interface LeadVideoCallTarget {
+  user_id: string;
+  name: string;
+  kind: "self" | "guardian";
+}
+
+export interface LeadDetailRecord extends LeadDetail {
+  video_call_targets?: LeadVideoCallTarget[];
+}
 
 export type LeadFilters = {
   search: string;

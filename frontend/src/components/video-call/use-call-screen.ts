@@ -1,23 +1,32 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { usePortalLang } from "@/lib/portal-i18n";
+import { isLeadPortalUser } from "@/lib/staff-route-access";
 import { videoCallStaffTexts, videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
 import type { CallScreen } from "@/lib/video-call/view-model";
+import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
 
 import { useVideoCall } from "./video-call-provider";
 
-/** The language of the call's words: the console's ru/de, the portal's de/ru/en/es. */
+/** The language of the call's words: console ru/de, portal de/ru/en/es, lead cabinet de/ru/en (never Ukrainian). */
 function useVideoCallLang(portal: boolean): VideoCallLang {
+  const { user } = useAuth();
   const { lang } = useLang();
   const { portalLang } = usePortalLang();
-  return portal ? portalLang : lang;
+  const leadCabinetLang = useLeadCabinetLang(user, lang);
+  if (!portal) return lang;
+  if (isLeadPortalUser(user)) {
+    return leadCabinetLang === "uk" ? "ru" : leadCabinetLang;
+  }
+  return portalLang;
 }
 
 /** Props for the call views, or `null` while video calls are off. */
 export function useCallScreen(): CallScreen | null {
   const call = useVideoCall();
-  // Only a patient login is not staff; the lead cabinet never has calls.
+  // Both patient portal and lead cabinet logins are non-staff.
   const portal = call.enabled && !call.isStaff;
   const lang = useVideoCallLang(portal);
   return useMemo(

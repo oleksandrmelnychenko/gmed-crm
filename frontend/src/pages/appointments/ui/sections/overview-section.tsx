@@ -11,10 +11,12 @@ import {
   Stethoscope,
   Trash2,
   UserRound,
+  Video,
   type LucideIcon,
 } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
+import { useVideoCall } from "@/components/video-call/video-call-provider";
 import { Banner } from "@/components/ui-shell";
 import { Button } from "@/components/ui/button";
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
@@ -25,6 +27,12 @@ import { formatAppDate } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { hasCapability } from "@/lib/permissions";
+import {
+  formatAppointmentVideoCallSummary,
+  isWithinAppointmentCallWindow,
+  useAppointmentWindowTick,
+} from "@/lib/video-call/appointment-window";
+import { videoCallStaffTexts, videoCallTexts } from "@/lib/video-call/texts";
 import { cn } from "@/lib/utils";
 import { updateAppointmentStatus } from "@/pages/appointments/data/appointment-mutations";
 import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
@@ -90,8 +98,13 @@ function AppointmentOverviewSection({
   } = useAppointmentLabels();
   const { formatAppointmentDateLabel, formatAppointmentSlotLabel } = useAppointmentFormatters();
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const { user } = useAuth();
+  const videoCall = useVideoCall();
+  const callTexts = videoCallTexts(lang);
+  const staffCallTexts = videoCallStaffTexts(lang);
+  const nowMs = useAppointmentWindowTick(Boolean(detail.is_online && detail.status !== "cancelled"));
+  const [callBusy, setCallBusy] = useState(false);
   const canSeeOrder = hasCapability(user, "orders.view");
   const canSeePatients = hasCapability(user, "patients.view");
   const tr = t as unknown as Record<string, string>;
@@ -153,6 +166,27 @@ function AppointmentOverviewSection({
   );
   const canEditNow = Boolean(canEdit && onEdit && !isClosedAppointmentStatus(detail.status));
   const canCancelNow = canCancel && !detail.is_blocked && !isClosedAppointmentStatus(detail.status);
+  const canOpenVideoCall =
+    videoCall.enabled &&
+    hasCapability(user, "video_calls.use") &&
+    !detail.is_blocked &&
+    isWithinAppointmentCallWindow(detail, nowMs);
+  const hasRunningVideoCall =
+    detail.video_call?.state === "ringing" ||
+    detail.video_call?.state === "active" ||
+    videoCall.snapshot.open.some((call) => call.appointment_id === detail.id);
+  const videoCallButtonLabel = hasRunningVideoCall
+    ? staffCallTexts.join
+    : staffCallTexts.start_video_call;
+  async function handleOpenVideoCall() {
+    if (callBusy) return;
+    setCallBusy(true);
+    try {
+      await videoCall.openAppointmentCall(detail.id);
+    } finally {
+      setCallBusy(false);
+    }
+  }
   const menuItems: OverflowMenuItem[] = [];
   if (canCancelNow) {
     menuItems.push({
@@ -201,6 +235,12 @@ function AppointmentOverviewSection({
               <span className={cn(chipClassName, appointmentTypeBadgeClassName(detail.type))}>
                 {appointmentTypeLabel(detail.type, tr)}
               </span>
+              {detail.is_online ? (
+                <StatusChip tone="info" data-testid="appointment-online-badge">
+                  <Video aria-hidden="true" className="size-3.5" />
+                  {callTexts.online}
+                </StatusChip>
+              ) : null}
               {detail.care_path_kind ? (
                 <StatusChip>{carePathKindLabel(detail.care_path_kind)}</StatusChip>
               ) : null}
@@ -252,8 +292,25 @@ function AppointmentOverviewSection({
               ) : null}
             </div>
           </div>
-          {canEditNow || menuItems.length > 0 ? (
-            <div className="flex shrink-0 items-center gap-2">
+          {canOpenVideoCall || canEditNow || menuItems.length > 0 ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {canOpenVideoCall ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="appointment-video-call-button"
+                  className="h-8 gap-1.5 rounded-lg"
+                  disabled={callBusy || videoCall.snapshot.phase !== "idle"}
+                  onClick={() => void handleOpenVideoCall()}
+                >
+                  {callBusy ? (
+                    <LoaderCircle className="size-3.5 animate-spin" />
+                  ) : (
+                    <Video aria-hidden="true" className="size-3.5" />
+                  )}
+                  {videoCallButtonLabel}
+                </Button>
+              ) : null}
               {canEditNow ? (
                 <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 rounded-lg" onClick={onEdit}>
                   <Pencil className="size-3.5" />
@@ -302,6 +359,15 @@ function AppointmentOverviewSection({
             </OverviewFact>
           ) : null}
         </dl>
+        {detail.video_call ? (
+          <div
+            data-testid="appointment-video-call-history"
+            className="flex items-center gap-2 border-t border-border/60 pt-2.5 text-xs text-muted-foreground tabular-nums"
+          >
+            <Video aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>{formatAppointmentVideoCallSummary(detail.video_call, lang)}</span>
+          </div>
+        ) : null}
         {detail.is_blocked ? (
           <Banner tone="warning">{t.appointments_overview_concierge_limited_warning}</Banner>
         ) : null}

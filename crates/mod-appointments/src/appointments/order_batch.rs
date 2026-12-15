@@ -18,7 +18,7 @@ use super::{
     ensure_provider_accepts_new_work, err, err_with_details,
     insert_interpreter_booking_notifications, load_active_interpreter_role,
     parse_optional_end_date, parse_optional_time, publish_appointment_notifications,
-    validate_appointment_time_range, validate_provider_doctor_context,
+    validate_appointment_online, validate_appointment_time_range, validate_provider_doctor_context,
 };
 use crate::interpreter_booking_links as booking_links;
 use gmed_domain::role::Role;
@@ -44,6 +44,8 @@ pub(super) struct BatchVisit {
     time_end: Option<String>,
     #[serde(default)]
     all_day: bool,
+    #[serde(default)]
+    is_online: bool,
     interpreter_needed: Option<bool>,
     interpreter_id: Option<Uuid>,
     location: Option<String>,
@@ -66,6 +68,7 @@ pub(super) struct PlannedSlot {
     pub(super) time_start: Option<chrono::NaiveTime>,
     pub(super) time_end: Option<chrono::NaiveTime>,
     pub(super) all_day: bool,
+    pub(super) is_online: bool,
     pub(super) doctor_ids: Vec<Uuid>,
     pub(super) additional_doctors: Vec<super::AdditionalAppointmentDoctorInput>,
     pub(super) interpreter_id: Option<Uuid>,
@@ -311,6 +314,16 @@ pub(super) async fn create_order_appointments<D: AppointmentsDeps>(
             failures.push(coded_failure(index, resp).await);
             continue;
         }
+        if let Err(resp) = validate_appointment_online(
+            item.is_online,
+            "medical",
+            item.all_day,
+            time_start,
+            time_end,
+        ) {
+            failures.push(coded_failure(index, resp).await);
+            continue;
+        }
         if !item.all_day && (time_start.is_none() || time_end.is_none()) {
             failures.push(failure(
                 index,
@@ -431,6 +444,7 @@ pub(super) async fn create_order_appointments<D: AppointmentsDeps>(
                 time_start,
                 time_end,
                 all_day: item.all_day,
+                is_online: item.is_online,
                 doctor_ids,
                 additional_doctors,
                 interpreter_id: item.interpreter_id,
@@ -548,8 +562,8 @@ pub(super) async fn create_order_appointments<D: AppointmentsDeps>(
             item.interpreter_needed
         };
         let inserted = sqlx::query(
-            "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, title, date, time_start, time_end, location, notes, created_by, interpreter_response, interpreter_needed, portal_released_at, patient_plan_text, patient_preparation_note, end_date, all_day)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,'medical',$8,$9,$10,$11,$12,$13,$14,$15,$16,NULL,$17,$18,$19,$20)",
+            "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, title, date, time_start, time_end, location, notes, created_by, interpreter_response, interpreter_needed, portal_released_at, patient_plan_text, patient_preparation_note, end_date, all_day, is_online)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,'medical',$8,$9,$10,$11,$12,$13,$14,$15,$16,NULL,$17,$18,$19,$20,$21)",
         )
         .bind(appointment_id)
         .bind(patient_id)
@@ -571,6 +585,7 @@ pub(super) async fn create_order_appointments<D: AppointmentsDeps>(
         .bind(trimmed(item.patient_preparation_note.as_deref()))
         .bind(slot.end_date)
         .bind(slot.all_day)
+        .bind(slot.is_online)
         .execute(&mut *tx)
         .await;
         if let Err(e) = inserted {
@@ -611,6 +626,7 @@ pub(super) async fn create_order_appointments<D: AppointmentsDeps>(
                     "interpreter_needed": interpreter_needed,
                     "end_date": slot.end_date,
                     "all_day": slot.all_day,
+                    "is_online": slot.is_online,
                     "batch": true,
                     "batch_size": batch_size,
                 }),
@@ -908,6 +924,7 @@ mod tests {
             time_start: chrono::NaiveTime::parse_from_str(start, "%H:%M").ok(),
             time_end: chrono::NaiveTime::parse_from_str(end, "%H:%M").ok(),
             all_day: false,
+            is_online: false,
             doctor_ids: doctor.into_iter().collect(),
             additional_doctors: Vec::new(),
             interpreter_id: interpreter,

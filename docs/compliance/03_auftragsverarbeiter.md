@@ -17,7 +17,8 @@ Weitergabe nicht privilegiert.
 
 Selbst betrieben, daher keine Weitergabe: OCR und Dokumentenanalyse,
 maschinelle Übersetzungsentwürfe (TranslateGemma 4B lokal über llama.cpp mit OPUS-MT-Fallback, ohne Internetzugang; DeepL wird nicht mehr genutzt),
-Rechnungserkennung, Monitoring (Prometheus, Loki), Virenscanner.
+Rechnungserkennung, Videokommunikation (LiveKit-Server als selbst gehosteter Container auf demselben Hetzner-Host ohne externe STUN-/TURN-Server, mit Ende-zu-Ende-Verschlüsselung der Medien; kein neuer Auftragsverarbeiter),
+Monitoring (Prometheus, Loki, Grafana), Virenscanner.
 
 Das System versendet selbst keine E-Mails, SMS oder Messenger-Nachrichten; ein
 Versand über das Postfach eines Beschäftigten läuft über dessen E-Mail-Anbieter,

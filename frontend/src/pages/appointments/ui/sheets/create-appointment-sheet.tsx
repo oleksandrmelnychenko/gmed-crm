@@ -10,12 +10,14 @@ import {
 } from "react";
 
 import { AllDayToggle } from "../shared/all-day-toggle";
-import { CalendarClock, CalendarPlus, Hospital, LoaderCircle, NotebookPen, Plus } from "lucide-react";
+import { CalendarClock, CalendarPlus, Hospital, LoaderCircle, NotebookPen, Plus, Video } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { apiFetch } from "@/lib/api";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
+import { isOnlineAppointmentAllowed } from "@/lib/video-call/appointment-window";
+import { videoCallTexts } from "@/lib/video-call/texts";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { FieldAudienceBadge, fieldAudienceInputClass } from "@/components/ui/field-audience-badge";
@@ -279,6 +281,7 @@ function useCreateAppointmentSheetContent({
           providerTaxonomyNodeId: "",
           additionalDoctors: nextType === "medical" ? current.form.additionalDoctors : [],
           skipMedicalProviderBinding: false,
+          isOnline: nextType === "internal" ? false : current.form.isOnline,
         },
       };
     });
@@ -746,6 +749,8 @@ function useCreateAppointmentSheetContent({
                             event.target.value === "medical"
                               ? current.skipMedicalProviderBinding
                               : false,
+                          isOnline:
+                            event.target.value === "internal" ? false : current.isOnline,
                         }))
                       }
                       className={createSheetSelectClassName}
@@ -918,7 +923,13 @@ function useCreateAppointmentSheetContent({
                           }
                           onChange={(event) => {
                             const next = endAutofill.changeStart(form, event.target.value);
-                            setForm((current) => ({ ...current, ...next }));
+                            setForm((current) => {
+                              const updated = { ...current, ...next };
+                              return {
+                                ...updated,
+                                isOnline: isOnlineAppointmentAllowed(updated) ? updated.isOnline : false,
+                              };
+                            });
                           }}
                           className={createSheetInputClassName}
                         />
@@ -937,7 +948,13 @@ function useCreateAppointmentSheetContent({
                           }
                           onChange={(event) => {
                             const next = endAutofill.changeEnd(form, event.target.value);
-                            setForm((current) => ({ ...current, ...next }));
+                            setForm((current) => {
+                              const updated = { ...current, ...next };
+                              return {
+                                ...updated,
+                                isOnline: isOnlineAppointmentAllowed(updated) ? updated.isOnline : false,
+                              };
+                            });
                           }}
                           className={createSheetInputClassName}
                         />
@@ -1351,23 +1368,47 @@ function useCreateAppointmentSheetContent({
                   </label>
                 ) : null}
                 <div className="grid grid-cols-1 gap-4 @sm:grid-cols-2">
-                  <Field compact label={t.appointments_location}>
-                    <Input
-                      value={form.location}
-                      onChange={(event) =>
-                        setForm((current) => ({
-                          ...current,
-                          location: event.target.value,
-                        }))
-                      }
-                      placeholder={
-                        selectedProvider
-                          ? providerLabel(selectedProvider)
-                          : appointmentText("appointments_location")
-                      }
-                      className={createSheetInputClassName}
-                    />
-                  </Field>
+                  <div className="space-y-2">
+                    <Field compact label={t.appointments_location}>
+                      <Input
+                        value={form.location}
+                        onChange={(event) =>
+                          setForm((current) => ({
+                            ...current,
+                            location: event.target.value,
+                          }))
+                        }
+                        placeholder={
+                          selectedProvider
+                            ? providerLabel(selectedProvider)
+                            : appointmentText("appointments_location")
+                        }
+                        className={createSheetInputClassName}
+                      />
+                    </Field>
+                    <label
+                      className={cn(
+                        "inline-flex items-center gap-2 text-sm text-foreground",
+                        !isOnlineAppointmentAllowed(form) && "opacity-50",
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        data-testid="appointment-is-online"
+                        checked={Boolean(form.isOnline && isOnlineAppointmentAllowed(form))}
+                        disabled={!isOnlineAppointmentAllowed(form)}
+                        onChange={(event) =>
+                          setForm((current) => ({
+                            ...current,
+                            isOnline: event.target.checked,
+                          }))
+                        }
+                        className={checkboxClass}
+                      />
+                      <Video aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="font-medium">{videoCallTexts(lang).online}</span>
+                    </label>
+                  </div>
                   <Field compact label={tr.documents_category}>
                     <Input
                       value={form.category}

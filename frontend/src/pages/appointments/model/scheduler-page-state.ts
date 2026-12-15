@@ -67,6 +67,9 @@ export const APPOINTMENT_REALTIME_EVENTS = [
   "workflow_checklist_item.created",
   "workflow_checklist_item.completed",
   "workflow_checklist_item.updated",
+  "video_call.ringing",
+  "video_call.updated",
+  "video_call.ended",
 ] as const;
 
 export type StaffAppointmentsPageState = {

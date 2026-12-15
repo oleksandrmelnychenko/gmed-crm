@@ -18,7 +18,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { useCan } from "@/lib/permissions";
-import type { LeadDetail } from "@/lib/api/types";
+import type { LeadDetailRecord } from "../../model/types";
 import type { ContractItem, QuoteItem } from "@/pages/contracts/model/types";
 import { revokeDocumentPreviewObjectUrl } from "@/pages/documents/data/document-api";
 import type { DocumentItem } from "@/pages/documents/model/types";
@@ -164,7 +164,7 @@ export function useLeadWizardState({
     activePayerLeadIdRef.current = leadId;
   }, [leadId]);
 
-  const [lead, setLead] = useState<LeadDetail | null>(null);
+  const [lead, setLead] = useState<LeadDetailRecord | null>(null);
   const [convertedByServerState, setConvertedByServerState] = useState<{
     leadId: string | null;
     value: boolean;
@@ -272,7 +272,7 @@ export function useLeadWizardState({
   const reloadEnhancedCheck = enhancedCheckState.reload;
   const prevEnhancedSyncRef = useRef<{
     leadId: string;
-    lead: LeadDetail | null;
+    lead: LeadDetailRecord | null;
     payerData: typeof payer.data;
     payerSettled: boolean;
   } | null>(null);

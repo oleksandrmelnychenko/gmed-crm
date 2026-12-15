@@ -116,11 +116,19 @@ async fn the_kind_check_allows_a_group_call() {
     .fetch_all(&test.pool)
     .await
     .unwrap();
-    assert_eq!(checks.len(), 1, "{checks:?}");
-    assert_eq!(checks[0].0, "video_calls_kind_check", "{checks:?}");
+    let kind_check = checks
+        .iter()
+        .find(|(name, _)| name == "video_calls_kind_check")
+        .unwrap_or_else(|| panic!("video_calls_kind_check missing: {checks:?}"));
     for kind in ["'direct'", "'appointment'", "'group'"] {
-        assert!(checks[0].1.contains(kind), "{checks:?}");
+        assert!(kind_check.1.contains(kind), "{checks:?}");
     }
+    assert!(
+        checks
+            .iter()
+            .any(|(name, _)| name == "video_calls_appointment_kind_chk"),
+        "expected video_calls_appointment_kind_chk in {checks:?}"
+    );
 }
 
 #[tokio::test]
@@ -3246,13 +3254,15 @@ async fn a_lead_only_login_is_refused_by_video_calls_and_cannot_be_called() {
     .await;
     let other_call = started_call(&test, &manager_bearer, &[ceo]).await;
 
-    for path in [
-        "/active".to_string(),
-        format!("/{other_call}"),
-        format!("/{}", Uuid::new_v4()),
-    ] {
+    // Plan 4: lead-only logins pass lead_portal_guard on /video-calls/* so they
+    // can receive lead video calls, but still see no calls they are not part of
+    // and cannot be called without an explicit lead_id.
+    let (status, active) = call_api(&test.app, "GET", "/active", &lead_bearer, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{active}");
+    assert_eq!(active["calls"], json!([]), "{active}");
+    for path in [format!("/{other_call}"), format!("/{}", Uuid::new_v4())] {
         let (status, body) = call_api(&test.app, "GET", &path, &lead_bearer, None, None).await;
-        assert_code(status, &body, StatusCode::FORBIDDEN, "lead_portal_only");
+        assert_code(status, &body, StatusCode::NOT_FOUND, "not_found");
     }
 
     let (status, refused) = create_with(&test.app, &manager_bearer, &[lead_user], None).await;

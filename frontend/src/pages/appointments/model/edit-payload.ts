@@ -1,3 +1,5 @@
+import { isOnlineAppointmentAllowed } from "@/lib/video-call/appointment-window";
+
 import { normalizeCarePathKindForAppointmentType } from "./labels";
 import {
   hasValidAppointmentSpanTimes,
@@ -135,6 +137,12 @@ export function buildEditAppointmentUpdatePayload({
   const repeatInterval = parsePositiveIntegerInput(form.repeatInterval);
   const repeatCount = parsePositiveIntegerInput(form.repeatCount);
   const times = serializeAppointmentTimes(form.timeStart, form.timeEnd);
+  const canBeOnline = isOnlineAppointmentAllowed({
+    appointmentType: form.appointmentType,
+    allDay: form.allDay,
+    timeStart: times.timeStart,
+    timeEnd: times.timeEnd,
+  });
   const payload: Record<string, unknown> = {
     provider_id: form.providerId || null,
     doctor_id: form.doctorId || null,
@@ -150,6 +158,7 @@ export function buildEditAppointmentUpdatePayload({
     date: form.date,
     end_date: normalizeAppointmentEndDate(form.date, form.endDate),
     ...appointmentUpdateTimes(form.allDay, times.timeStart, times.timeEnd),
+    is_online: Boolean(form.isOnline && canBeOnline),
     location: form.location.trim() || null,
     category: form.category.trim() || null,
     notes: form.notes.trim() || null,

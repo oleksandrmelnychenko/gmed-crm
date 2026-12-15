@@ -43,6 +43,8 @@ pub(super) struct PreparedAppointmentUpdate {
     pub(super) time_end: Option<chrono::NaiveTime>,
     pub(super) end_date: Option<chrono::NaiveDate>,
     pub(super) all_day: bool,
+    pub(super) current_is_online: bool,
+    pub(super) is_online: bool,
 }
 
 pub(super) async fn prepare_appointment_update<D: AppointmentsDeps>(
@@ -57,7 +59,7 @@ pub(super) async fn prepare_appointment_update<D: AppointmentsDeps>(
     let current = match sqlx::query(
         r#"SELECT patient_id, appointment_type, care_path_kind, status, checklist_phase, provider_id, doctor_id, owner_user_id,
                   interpreter_id, interpreter_needed, interpreter_response, title, date, end_date, time_start, time_end,
-                  all_day, location, order_id, followup_milestone, category, notes, recurrence_series_id, recurrence_index,
+                  all_day, is_online, location, order_id, followup_milestone, category, notes, recurrence_series_id, recurrence_index,
                   recurrence_frequency, recurrence_interval, recurrence_count, recurrence_until,
                   recurrence_end_mode, updated_at
            FROM appointments
@@ -458,6 +460,18 @@ pub(super) async fn prepare_appointment_update<D: AppointmentsDeps>(
     {
         return Err(all_day_recurrence_refused());
     }
+    let current_is_online: bool = current.try_get("is_online").unwrap_or(false);
+    let online_eligible = matches!(appointment_type.as_str(), "medical" | "non_medical")
+        && !all_day
+        && time_start.is_some()
+        && time_end.is_some();
+    let is_online = match body.is_online {
+        Some(value) => {
+            validate_appointment_online(value, &appointment_type, all_day, time_start, time_end)?;
+            value
+        }
+        None => current_is_online && online_eligible,
+    };
 
     Ok(PreparedAppointmentUpdate {
         patient_id,
@@ -502,6 +516,8 @@ pub(super) async fn prepare_appointment_update<D: AppointmentsDeps>(
         time_end,
         end_date,
         all_day,
+        current_is_online,
+        is_online,
     })
 }
 
@@ -524,6 +540,7 @@ pub(super) struct AppointmentUpdateFinalization {
     pub(super) current_time_start: Option<chrono::NaiveTime>,
     pub(super) current_time_end: Option<chrono::NaiveTime>,
     pub(super) current_location: Option<String>,
+    pub(super) current_is_online: bool,
     pub(super) current_category: Option<String>,
     pub(super) current_notes: Option<String>,
     pub(super) current_recurrence_series_id: Option<Uuid>,
@@ -538,6 +555,7 @@ pub(super) struct AppointmentUpdateFinalization {
     pub(super) time_start: Option<chrono::NaiveTime>,
     pub(super) time_end: Option<chrono::NaiveTime>,
     pub(super) end_date: Option<chrono::NaiveDate>,
+    pub(super) is_online: bool,
     pub(super) location: Option<String>,
     pub(super) category: Option<String>,
     pub(super) notes: Option<String>,
@@ -586,6 +604,7 @@ pub(super) async fn finalize_appointment_update<D: AppointmentsDeps>(
         current_time_start,
         current_time_end,
         current_location,
+        current_is_online,
         current_category,
         current_notes,
         current_recurrence_series_id,
@@ -600,6 +619,7 @@ pub(super) async fn finalize_appointment_update<D: AppointmentsDeps>(
         time_start,
         time_end,
         end_date,
+        is_online,
         location,
         category,
         notes,
@@ -754,6 +774,7 @@ pub(super) async fn finalize_appointment_update<D: AppointmentsDeps>(
             "previous_time_start": current_time_start,
             "previous_time_end": current_time_end,
             "previous_location": current_location,
+            "previous_is_online": current_is_online,
             "previous_category": current_category,
             "previous_notes": current_notes,
             "previous_title": current_title,
@@ -780,6 +801,7 @@ pub(super) async fn finalize_appointment_update<D: AppointmentsDeps>(
             "time_start": time_start,
             "time_end": time_end,
             "location": location,
+            "is_online": is_online,
             "category": category,
             "notes": notes,
             "title": title,

@@ -626,10 +626,23 @@ pub(super) async fn anonymize_patient_record_in_tx(
     .await
     .map_err(|e| failed(e, "remove patient notifications"))?
     .rows_affected();
-    let erased_video_calls =
+    let mut erased_video_calls =
         crate::video::privacy::delete_patient_calls_detailed_in_tx(tx, patient_id)
             .await
             .map_err(|e| failed(e, "remove video calls"))?;
+    for lead_id in &source_lead_ids {
+        let erased_lead_calls =
+            crate::video::privacy::delete_lead_calls_detailed_in_tx(tx, *lead_id)
+                .await
+                .map_err(|e| failed(e, "remove source lead video calls"))?;
+        erased_video_calls.deleted_calls += erased_lead_calls.deleted_calls;
+        erased_video_calls
+            .open_rooms
+            .extend(erased_lead_calls.open_rooms);
+        erased_video_calls
+            .recording_storage_keys
+            .extend(erased_lead_calls.recording_storage_keys);
+    }
     let removed_video_calls = erased_video_calls.deleted_calls;
 
     let disabled_portal_accounts =

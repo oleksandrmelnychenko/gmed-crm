@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CalendarDays, CircleAlert, MapPin, Pencil } from "lucide-react";
+import { CalendarDays, CircleAlert, MapPin, Pencil, Video } from "lucide-react";
 
 import { tokens } from "@/components/ui-shell";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { StatusChip } from "@/components/ui/status-chip";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
+import { videoCallTexts } from "@/lib/video-call/texts";
 import {
   isMultiDayAppointment,
   multiDayAppointmentLabel,
@@ -171,9 +172,17 @@ export function EditAppointmentSummaryCard({
         </div>
 
         <div className="space-y-3">
-          <h3 className={tokens.text.sectionTitle}>
-            <SectionHeading icon={MapPin}>{t.appointments_location}</SectionHeading>
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className={tokens.text.sectionTitle}>
+              <SectionHeading icon={MapPin}>{t.appointments_location}</SectionHeading>
+            </h3>
+            {form.isOnline || detail.is_online ? (
+              <StatusChip tone="info" data-testid="edit-appointment-online-badge">
+                <Video aria-hidden="true" className="size-3.5" />
+                {videoCallTexts(lang).online}
+              </StatusChip>
+            ) : null}
+          </div>
           <div className="rounded-xl border border-border bg-background/60 p-4 text-sm font-medium leading-snug text-foreground">
             {form.location.trim() || t.common_not_set}
           </div>

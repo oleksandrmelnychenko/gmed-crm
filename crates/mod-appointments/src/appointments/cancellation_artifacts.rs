@@ -992,6 +992,13 @@ pub async fn cancel_open_appointments_in_tx_with_deps<D: AppointmentsDeps>(
         deps,
     )
     .await?;
+    let _closed_video_calls = deps
+        .close_appointment_video_calls_in_tx(tx, &cancelled_ids, Some(cancelled_by))
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "close video calls of cancelled appointments");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+        })?;
     Ok(cancelled_ids)
 }
 
@@ -1093,46 +1100,51 @@ pub async fn cancel_slot_of_cancelled_service_in_tx_with_deps<D: AppointmentsDep
     Ok((!cancelled.is_empty()).then_some((appointment_id, order_id)))
 }
 
-pub async fn publish_cancelled_service_slot(
+pub async fn publish_cancelled_service_slot_with_deps<D: AppointmentsDeps>(
     state: &AppState,
     actor_user_id: Uuid,
     slot: Option<(Uuid, Option<Uuid>)>,
+    deps: &D,
 ) {
     if let Some((appointment_id, order_id)) = slot {
-        publish_cancelled_appointments(
+        publish_cancelled_appointments_with_deps(
             state,
             actor_user_id,
             order_id,
             &[appointment_id],
             "concierge_service_cancelled",
+            deps,
         )
         .await;
     }
 }
 
-pub async fn publish_cancelled_order_appointments(
+pub async fn publish_cancelled_order_appointments_with_deps<D: AppointmentsDeps>(
     state: &AppState,
     actor_user_id: Uuid,
     order_id: Uuid,
     appointment_ids: &[Uuid],
     reason: &'static str,
+    deps: &D,
 ) {
-    publish_cancelled_appointments(
+    publish_cancelled_appointments_with_deps(
         state,
         actor_user_id,
         Some(order_id),
         appointment_ids,
         reason,
+        deps,
     )
     .await;
 }
 
-pub(super) async fn publish_cancelled_appointments(
+pub(super) async fn publish_cancelled_appointments_with_deps<D: AppointmentsDeps>(
     state: &AppState,
     actor_user_id: Uuid,
     order_id: Option<Uuid>,
     appointment_ids: &[Uuid],
     reason: &'static str,
+    deps: &D,
 ) {
     if !appointment_ids.is_empty() {
         match sqlx::query_as::<_, (Uuid, Uuid, Option<Uuid>)>(
@@ -1269,6 +1281,8 @@ pub(super) async fn publish_cancelled_appointments(
                 .await;
             }
         }
+        deps.publish_recently_closed_appointment_video_calls(state, appointment_ids)
+            .await;
     }
     for appointment_id in appointment_ids {
         state.audit_sender.try_send(audit::domain_event(

@@ -619,7 +619,13 @@ pub(super) async fn resolve_failed_lead(
                 audit::write_in_transaction(&mut tx, &lead_audit).await?;
                 crate::routes::workflow_lifecycle::insert_event(&mut tx, lifecycle).await?;
             }
-            Ok::<_, sqlx::Error>((result, Vec::new()))
+            Ok::<_, sqlx::Error>(LeadPurgeOutcome {
+                result,
+                purged_prospect: None,
+                removed_blobs: Vec::new(),
+                open_video_rooms: Vec::new(),
+                removed_video_recordings: Vec::new(),
+            })
         }
         .await
     } else {
@@ -636,10 +642,9 @@ pub(super) async fn resolve_failed_lead(
             },
         )
         .await
-        .map(|purged| (purged.result, purged.removed_blobs))
     };
     let update_result = match update_result {
-        Ok((result, removed_blobs)) if result.rows_affected() > 0 => {
+        Ok(purged) if purged.result.rows_affected() > 0 => {
             if let Err(e) = tx.commit().await {
                 tracing::error!(error = %e, lead_id = %lead_id, "commit failed-lead resolution");
                 return err(
@@ -647,18 +652,19 @@ pub(super) async fn resolve_failed_lead(
                     "Failed to resolve failed lead",
                 );
             }
-            for storage_key in &removed_blobs {
+            for storage_key in &purged.removed_blobs {
                 crate::routes::documents::remove_document_blob(storage_key).await;
             }
+            cleanup_purged_lead_video_artifacts(&state, &purged).await;
             crate::routes::orders::publish_withdrawn_lead_orders(
                 &state,
                 auth.user_id,
                 &withdrawn_orders,
             )
             .await;
-            Ok(result)
+            Ok(purged.result)
         }
-        Ok((result, _)) => Ok(result),
+        Ok(purged) => Ok(purged.result),
         Err(error) => Err(error),
     };
 

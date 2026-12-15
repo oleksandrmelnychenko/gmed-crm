@@ -59,6 +59,50 @@ pub async fn delete_patient_calls_detailed_in_tx(
     })
 }
 
+/// Deletes every call about the lead in the deletion/purge transaction:
+/// participants, presence rows and recording rows cascade with the call, and
+/// notifications pointing at the calls are deleted first. Returns the deleted
+/// call count plus open room names (to delete on LiveKit right after commit)
+/// and recording storage keys (to delete encrypted files from disk).
+pub async fn delete_lead_calls_detailed_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    lead_id: Uuid,
+) -> Result<ErasedPatientCalls, sqlx::Error> {
+    let open_rooms: Vec<String> = sqlx::query_scalar(
+        "SELECT room_name FROM video_calls WHERE lead_id = $1 AND ended_at IS NULL",
+    )
+    .bind(lead_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let recording_storage_keys: Vec<String> = sqlx::query_scalar(
+        r#"SELECT r.storage_key
+           FROM video_call_recordings r
+           JOIN video_calls c ON c.id = r.call_id
+           WHERE c.lead_id = $1"#,
+    )
+    .bind(lead_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    sqlx::query(
+        r#"DELETE FROM user_notifications
+           WHERE entity_type = 'video_call'
+             AND entity_id IN (SELECT id FROM video_calls WHERE lead_id = $1)"#,
+    )
+    .bind(lead_id)
+    .execute(&mut **tx)
+    .await?;
+    let deleted_calls = sqlx::query("DELETE FROM video_calls WHERE lead_id = $1")
+        .bind(lead_id)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+    Ok(ErasedPatientCalls {
+        deleted_calls,
+        open_rooms,
+        recording_storage_keys,
+    })
+}
+
 /// Convenience wrapper returning only the deleted call count.
 pub async fn delete_patient_calls_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,

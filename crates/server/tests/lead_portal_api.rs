@@ -476,12 +476,14 @@ async fn a_lead_login_gets_only_the_lead_cabinet_until_it_is_a_patient() {
         "/api/v1/me/appointments",
         "/api/v1/me/invoices",
         "/api/v1/me/next-actions",
-        "/api/v1/notifications",
     ] {
         let (status, body) = json_request(router, "GET", path, &patient, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
         assert_eq!(body["code"], "lead_portal_only", "{path}: {body}");
     }
+    // Plan 4: lead-only logins can read bell notifications (e.g., video call invites/missed).
+    let (status, _) = json_request(router, "GET", "/api/v1/notifications", &patient, None).await;
+    assert_eq!(status, StatusCode::OK);
     let (status, _) = json_request(router, "GET", "/api/v1/me/profile", &patient, None).await;
     assert_eq!(status, StatusCode::OK);
 

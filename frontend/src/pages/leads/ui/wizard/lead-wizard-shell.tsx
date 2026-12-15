@@ -26,6 +26,8 @@ import {
   type WizardStepId,
 } from "../../model/lead-wizard-steps";
 import type { LeadNextAction, WizardStepStatus } from "../../model/lead-wizard-next-action";
+import type { LeadVideoCallTarget } from "../../model/types";
+import { LeadVideoCallButton } from "../lead-video-call-button";
 import { preloadWizardStep } from "./wizard-step-loaders";
 
 const STEP_ICONS: Record<WizardStepId, typeof UserRound> = {
@@ -49,6 +51,8 @@ export const LeadWizardHeader = memo(function LeadWizardHeader({
   subtitle,
   badges: badgesProp,
   retentionChip,
+  leadId,
+  videoCallTargets,
   canMarkNotQualified,
   canReopen,
   canArchive,
@@ -67,6 +71,8 @@ export const LeadWizardHeader = memo(function LeadWizardHeader({
   subtitle?: string | null;
   badges?: readonly WizardHeaderBadge[];
   retentionChip?: ReactNode;
+  leadId?: string | null;
+  videoCallTargets?: readonly LeadVideoCallTarget[] | null;
   canMarkNotQualified: boolean;
   canReopen: boolean;
   canArchive: boolean;
@@ -98,7 +104,16 @@ export const LeadWizardHeader = memo(function LeadWizardHeader({
           <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 flex-wrap items-center gap-1">
+        {leadId ? (
+          <LeadVideoCallButton
+            leadId={leadId}
+            videoCallTargets={videoCallTargets}
+            disabled={loading || disabled}
+            tx={tx}
+            className="h-8 text-xs"
+          />
+        ) : null}
         {canMarkNotQualified ? (
           <Button
             type="button"

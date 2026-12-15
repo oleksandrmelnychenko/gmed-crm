@@ -14,6 +14,7 @@ struct ServerAppointmentsDeps;
 
 impl AppointmentsDeps for ServerAppointmentsDeps {
     type ServiceReversal = service_reversal::ServiceReversal;
+    type ClosedVideoCalls = Vec<crate::video::lifecycle::CallRow>;
 
     fn ensure_assigned_patient_access(
         &self,
@@ -184,6 +185,46 @@ impl AppointmentsDeps for ServerAppointmentsDeps {
     ) -> impl std::future::Future<Output = Result<Uuid, axum::response::Response>> + Send {
         super::me::resolve_self_patient_id(state, auth)
     }
+
+    async fn close_appointment_video_calls_in_tx(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        appointment_ids: &[Uuid],
+        actor: Option<Uuid>,
+    ) -> Result<Self::ClosedVideoCalls, sqlx::Error> {
+        crate::video::lifecycle::close_appointment_calls_in_tx(tx, appointment_ids, actor).await
+    }
+
+    async fn publish_closed_video_calls(&self, state: &AppState, closed: Self::ClosedVideoCalls) {
+        for call in &closed {
+            crate::video::lifecycle::after_close(state, call).await;
+        }
+    }
+
+    async fn publish_recently_closed_appointment_video_calls(
+        &self,
+        state: &AppState,
+        appointment_ids: &[Uuid],
+    ) {
+        match crate::video::lifecycle::load_recently_closed_appointment_calls(
+            &state.db,
+            appointment_ids,
+        )
+        .await
+        {
+            Ok(closed) => {
+                for call in &closed {
+                    crate::video::lifecycle::after_close(state, call).await;
+                }
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "load recently closed appointment video calls for post-commit publish"
+                );
+            }
+        }
+    }
 }
 
 pub fn router() -> Router<AppState> {
@@ -240,6 +281,33 @@ pub(crate) async fn cancel_slot_of_cancelled_service_in_tx(
         &ServerAppointmentsDeps,
     )
     .await
+}
+
+pub async fn publish_cancelled_service_slot(
+    state: &AppState,
+    actor_user_id: Uuid,
+    slot: Option<(Uuid, Option<Uuid>)>,
+) {
+    publish_cancelled_service_slot_with_deps(state, actor_user_id, slot, &ServerAppointmentsDeps)
+        .await;
+}
+
+pub async fn publish_cancelled_order_appointments(
+    state: &AppState,
+    actor_user_id: Uuid,
+    order_id: Uuid,
+    appointment_ids: &[Uuid],
+    reason: &'static str,
+) {
+    publish_cancelled_order_appointments_with_deps(
+        state,
+        actor_user_id,
+        order_id,
+        appointment_ids,
+        reason,
+        &ServerAppointmentsDeps,
+    )
+    .await;
 }
 
 pub(crate) async fn cancel_open_appointment_request(

@@ -495,3 +495,253 @@ fn normalize_additional_doctors_dedupes_strips_primary_and_guards_type() {
         vec![primary, co_a, co_b]
     );
 }
+
+#[tokio::test]
+async fn online_appointments_require_timed_medical_or_non_medical_visits() {
+    assert!(
+        validate_appointment_online(false, "internal", true, None, None).is_ok(),
+        "offline appointments are unaffected"
+    );
+    assert!(
+        validate_appointment_online(true, "medical", false, Some(time(10, 0)), Some(time(11, 0)))
+            .is_ok()
+    );
+    assert!(
+        validate_appointment_online(
+            true,
+            "non_medical",
+            false,
+            Some(time(14, 0)),
+            Some(time(15, 0))
+        )
+        .is_ok()
+    );
+
+    let invalid_cases = [
+        ("internal", false, Some(time(10, 0)), Some(time(11, 0))),
+        ("medical", true, None, None),
+        ("medical", true, Some(time(10, 0)), Some(time(11, 0))),
+        ("medical", false, None, None),
+        ("medical", false, Some(time(10, 0)), None),
+        ("non_medical", false, None, Some(time(11, 0))),
+    ];
+    for (appointment_type, all_day, start, end) in invalid_cases {
+        let resp = validate_appointment_online(true, appointment_type, all_day, start, end)
+            .expect_err("invalid online appointment must fail");
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bytes = axum::body::to_bytes(resp.into_body(), 16 * 1024)
+            .await
+            .expect("body bytes");
+        let payload: serde_json::Value = serde_json::from_slice(&bytes).expect("json error body");
+        assert_eq!(payload["error"], APPOINTMENT_ONLINE_INVALID_CODE);
+        assert_eq!(payload["code"], APPOINTMENT_ONLINE_INVALID_CODE);
+    }
+}
+
+#[test]
+fn online_appointment_window_respects_berlin_dst_and_bounds() {
+    let parse_utc = |raw: &str| {
+        chrono::DateTime::parse_from_rfc3339(raw)
+            .expect("rfc3339")
+            .with_timezone(&chrono::Utc)
+    };
+
+    // Summer (CEST, UTC+2): 10:00-11:00 Berlin -> 08:00-09:00 UTC -> window [07:45, 10:00] UTC.
+    let summer = chrono::NaiveDate::from_ymd_opt(2026, 7, 17).expect("valid date");
+    let (start, end) =
+        online_appointment_window_utc(summer, None, Some(time(10, 0)), Some(time(11, 0)))
+            .expect("window");
+    assert_eq!(start, parse_utc("2026-07-17T07:45:00Z"));
+    assert_eq!(end, parse_utc("2026-07-17T10:00:00Z"));
+
+    assert!(!online_appointment_call_allowed_at(
+        true,
+        "medical",
+        "planned",
+        false,
+        summer,
+        None,
+        Some(time(10, 0)),
+        Some(time(11, 0)),
+        parse_utc("2026-07-17T07:44:59Z"),
+    ));
+    assert!(online_appointment_call_allowed_at(
+        true,
+        "medical",
+        "planned",
+        false,
+        summer,
+        None,
+        Some(time(10, 0)),
+        Some(time(11, 0)),
+        parse_utc("2026-07-17T07:45:00Z"),
+    ));
+    assert!(online_appointment_call_allowed_at(
+        true,
+        "non_medical",
+        "confirmed",
+        false,
+        summer,
+        None,
+        Some(time(10, 0)),
+        Some(time(11, 0)),
+        parse_utc("2026-07-17T10:00:00Z"),
+    ));
+    assert!(!online_appointment_call_allowed_at(
+        true,
+        "medical",
+        "planned",
+        false,
+        summer,
+        None,
+        Some(time(10, 0)),
+        Some(time(11, 0)),
+        parse_utc("2026-07-17T10:00:01Z"),
+    ));
+
+    // Disallowed when not online, internal, cancelled, or all-day.
+    assert!(!online_appointment_call_allowed_at(
+        false,
+        "medical",
+        "planned",
+        false,
+        summer,
+        None,
+        Some(time(10, 0)),
+        Some(time(11, 0)),
+        parse_utc("2026-07-17T08:30:00Z"),
+    ));
+    assert!(!online_appointment_call_allowed_at(
+        true,
+        "internal",
+        "planned",
+        false,
+        summer,
+        None,
+        Some(time(10, 0)),
+        Some(time(11, 0)),
+        parse_utc("2026-07-17T08:30:00Z"),
+    ));
+    assert!(!online_appointment_call_allowed_at(
+        true,
+        "medical",
+        "cancelled",
+        false,
+        summer,
+        None,
+        Some(time(10, 0)),
+        Some(time(11, 0)),
+        parse_utc("2026-07-17T08:30:00Z"),
+    ));
+    assert!(!online_appointment_call_allowed_at(
+        true,
+        "medical",
+        "planned",
+        true,
+        summer,
+        None,
+        Some(time(10, 0)),
+        Some(time(11, 0)),
+        parse_utc("2026-07-17T08:30:00Z"),
+    ));
+
+    // Winter (CET, UTC+1): 10:00-11:00 Berlin -> 09:00-10:00 UTC -> window [08:45, 11:00] UTC.
+    let winter = chrono::NaiveDate::from_ymd_opt(2026, 1, 17).expect("valid date");
+    let (w_start, w_end) =
+        online_appointment_window_utc(winter, None, Some(time(10, 0)), Some(time(11, 0)))
+            .expect("winter window");
+    assert_eq!(w_start, parse_utc("2026-01-17T08:45:00Z"));
+    assert_eq!(w_end, parse_utc("2026-01-17T11:00:00Z"));
+}
+
+#[test]
+fn video_call_summary_computes_state_and_duration() {
+    let call_id = Uuid::new_v4();
+    let ended_at = chrono::DateTime::parse_from_rfc3339("2026-12-15T10:30:00Z")
+        .expect("rfc3339")
+        .with_timezone(&chrono::Utc);
+
+    let ringing = build_video_call_summary(call_id, None, None, 1, None);
+    assert_eq!(ringing.state, "ringing");
+    assert_eq!(ringing.ended_at, None);
+    assert_eq!(ringing.end_reason, None);
+    assert_eq!(ringing.duration_seconds, None);
+
+    let active = build_video_call_summary(call_id, None, None, 2, Some(42));
+    assert_eq!(active.state, "active");
+    assert_eq!(active.duration_seconds, None);
+
+    let missed = build_video_call_summary(
+        call_id,
+        Some(ended_at),
+        Some("missed".to_string()),
+        1,
+        Some(10),
+    );
+    assert_eq!(missed.state, "ended");
+    assert_eq!(missed.end_reason.as_deref(), Some("missed"));
+    assert_eq!(missed.duration_seconds, None);
+
+    let answered = build_video_call_summary(
+        call_id,
+        Some(ended_at),
+        Some("completed".to_string()),
+        2,
+        Some(315),
+    );
+    assert_eq!(answered.state, "ended");
+    assert_eq!(answered.ended_at, Some(ended_at.to_rfc3339()));
+    assert_eq!(answered.end_reason.as_deref(), Some("completed"));
+    assert_eq!(answered.duration_seconds, Some(315));
+
+    let clamped = build_video_call_summary(
+        call_id,
+        Some(ended_at),
+        Some("completed".to_string()),
+        2,
+        Some(-5),
+    );
+    assert_eq!(clamped.duration_seconds, Some(0));
+}
+
+#[test]
+fn appointment_payloads_default_is_online_safely() {
+    let patient_id = Uuid::new_v4();
+    let created: CreateAppointment = serde_json::from_value(serde_json::json!({
+        "patient_id": patient_id,
+        "appointment_type": "medical",
+        "title": "Video consult",
+        "date": "2026-12-20",
+        "time_start": "10:00",
+        "time_end": "10:30"
+    }))
+    .expect("deserialize CreateAppointment without is_online");
+    assert!(!created.is_online);
+
+    let created_online: CreateAppointment = serde_json::from_value(serde_json::json!({
+        "patient_id": patient_id,
+        "appointment_type": "medical",
+        "title": "Video consult",
+        "date": "2026-12-20",
+        "time_start": "10:00",
+        "time_end": "10:30",
+        "is_online": true
+    }))
+    .expect("deserialize CreateAppointment with is_online");
+    assert!(created_online.is_online);
+
+    let updated_omitted: UpdateAppointment = serde_json::from_value(serde_json::json!({
+        "title": "Video consult",
+        "date": "2026-12-20"
+    }))
+    .expect("deserialize UpdateAppointment without is_online");
+    assert_eq!(updated_omitted.is_online, None);
+
+    let updated_online: UpdateAppointment = serde_json::from_value(serde_json::json!({
+        "title": "Video consult",
+        "date": "2026-12-20",
+        "is_online": true
+    }))
+    .expect("deserialize UpdateAppointment with is_online");
+    assert_eq!(updated_online.is_online, Some(true));
+}
