@@ -386,12 +386,14 @@ test("notes of a running call go into the medical record and are read later with
   const pt = patient.page;
   const complaint = `Synthetische Beschwerde ${Date.now()}`;
   const diagnosis = `Synthetische Diagnose ${Date.now()}`;
+  const byHand = `Von Hand ${Date.now()}`;
 
   try {
     await pt.goto("/");
     await connectCall(pm, pt);
-    const [call] = (await activeCalls(pm)) as { id: string }[];
+    const [call] = (await activeCalls(pm)) as { id: string; patient_id: string }[];
     expect(call, "the running call").toBeTruthy();
+    const patientId = call.patient_id;
 
     // The patient has no notes button.
     await expect(panel(pt).getByRole("button", { name: "Заметки", exact: true })).toHaveCount(0);
@@ -414,6 +416,34 @@ test("notes of a running call go into the medical record and are read later with
     await expect(pm.getByText("Добавлено в карту: Жалобы")).toBeVisible();
     await shot(pm, "notes-window.png");
 
+    // The card opened next to the running call takes over what is sent from the notes, and
+    // its own save (it replaces the whole list) keeps it.
+    await pm.getByRole("link", { name: RU_STAFF.patient_card }).click();
+    await expect(pm.getByText(complaint).first()).toBeVisible({ timeout: 30_000 });
+    await pm.getByRole("textbox", { name: "Заметки" }).press("Control+End");
+    await pm.keyboard.press("Shift+Home");
+    await record.getByRole("button", { name: RU_STAFF.record_complaints }).click();
+    const listed = async () =>
+      pm.evaluate(async (id) => {
+        const token = window.localStorage.getItem("gmed_access_token");
+        const response = await fetch(`/api/v1/patients/${id}/symptoms`, { headers: { authorization: `Bearer ${token}` } });
+        return JSON.stringify(await response.json());
+      }, patientId);
+    // Once as the diagnosis, once as the complaint that has just arrived.
+    await expect(pm.getByRole("main").getByText(diagnosis, { exact: true })).toHaveCount(2, { timeout: 15_000 });
+    await pm.getByRole("button", { name: "Добавить", exact: true }).nth(2).click();
+    const editor = pm.getByRole("dialog", { name: /симптом/i });
+    await editor.getByRole("textbox").first().fill(byHand);
+    // The notes are usable while a dialog of the app is open, and do not close it.
+    await notes.press("Control+End");
+    await pm.keyboard.type(" offen");
+    await expect(notes).toHaveValue(`${complaint}\n${diagnosis} offen`);
+    await expect(editor.getByRole("textbox").first()).toHaveValue(byHand);
+    await editor.getByRole("button", { name: /Сохранить|Добавить|Создать/ }).last().click();
+    await expect(editor).toHaveCount(0);
+    for (const text of [complaint, diagnosis, byHand]) await expect.poll(listed).toContain(text);
+    await shot(pm, "notes-card-live.png");
+
     // The same notes inside the expanded call, still typed into.
     await miniWindow(pm).getByRole("button", { name: RU.expand }).click();
     const overlay = pm.getByTestId("video-call-overlay");
@@ -422,7 +452,7 @@ test("notes of a running call go into the medical record and are read later with
     await expect(inCall).toBeEditable();
     await inCall.press("Control+End");
     await pm.keyboard.type(" weiter");
-    await expect(inCall).toHaveValue(`${complaint}\n${diagnosis} weiter`);
+    await expect(inCall).toHaveValue(`${complaint}\n${diagnosis} offen weiter`);
     await shot(pm, "notes-expanded.png");
     await pm.setViewportSize({ width: 390, height: 780 });
     await expect(inCall).toBeVisible();
@@ -447,6 +477,7 @@ test("notes of a running call go into the medical record and are read later with
     expect(details.clinical_entries.map(({ target, text }) => ({ target, text }))).toEqual([
       { target: "diagnosis", text: diagnosis },
       { target: "complaints", text: complaint },
+      { target: "complaints", text: diagnosis },
     ]);
     await expect
       .poll(async () =>
@@ -455,7 +486,7 @@ test("notes of a running call go into the medical record and are read later with
           const response = await fetch(`/api/v1/video-calls/${id}/details`, { headers: { authorization: `Bearer ${token}` } });
           return ((await response.json()) as { notes: string | null }).notes;
         }, call.id), { timeout: 15_000, intervals: [5_000] })
-      .toBe(`${complaint}\n${diagnosis} weiter Ende`);
+      .toBe(`${complaint}\n${diagnosis} offen weiter Ende`);
 
     await pm.goto(`/patients/${details.patient_id}?tab=clinical`);
     await expect(pm.getByText(complaint).first()).toBeVisible({ timeout: 30_000 });
@@ -467,7 +498,7 @@ test("notes of a running call go into the medical record and are read later with
     const history = pm.getByRole("dialog");
     await expect(history.getByRole("heading", { name: RU_STAFF.record_entries })).toBeVisible();
     await expect(history.getByText(complaint, { exact: true })).toBeVisible();
-    await expect(history.getByText(diagnosis, { exact: true })).toBeVisible();
+    await expect(history.getByText(diagnosis, { exact: true }).first()).toBeVisible();
     await history.getByRole("heading", { name: RU_STAFF.record_entries }).scrollIntoViewIfNeeded();
     await shot(pm, "notes-history.png");
   } finally {

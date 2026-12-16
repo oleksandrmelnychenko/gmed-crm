@@ -148,8 +148,8 @@ pub(crate) async fn append_clinical_text(
         append_to_narrative(tx, patient_id, column, text.trim()).await?;
     } else {
         sqlx::query(
-            r#"INSERT INTO patient_diagnoses (patient_id, kind, label, certainty, note, sort_order)
-               SELECT $1, 'secondary', line, 'verdacht', $3,
+            r#"INSERT INTO patient_diagnoses (patient_id, kind, label, certainty, treating_none, note, sort_order)
+               SELECT $1, 'secondary', line, 'verdacht', true, $3,
                       (SELECT COALESCE(max(sort_order), -1) FROM patient_diagnoses WHERE patient_id = $1)
                           + ordinality::int4
                FROM UNNEST($2::text[]) WITH ORDINALITY AS added(line, ordinality)"#,

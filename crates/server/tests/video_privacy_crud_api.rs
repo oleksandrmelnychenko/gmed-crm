@@ -1023,6 +1023,32 @@ async fn call_notes_go_into_the_medical_record_and_stay_linked_to_the_call() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
+    // Without an active anamnesis the text starts a new one.
+    sqlx::query("UPDATE patient_clinical_narrative SET is_active = false WHERE patient_id = $1")
+        .bind(case.patient)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    let (status, body) = call_api(
+        &test.app,
+        "POST",
+        &path,
+        &case.manager_bearer,
+        Some(json!({ "target": "anamnese_familie", "text": "Vater: Hypertonie" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let family: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT anamnese_familie FROM patient_clinical_narrative
+         WHERE patient_id = $1 AND is_active",
+    )
+    .bind(case.patient)
+    .fetch_all(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(family, [Some("Vater: Hypertonie".to_string())]);
+
     // An interpreter in the call neither writes into the record nor sees the entries.
     let tag = unique_tag("clinical-entry-int");
     let interpreter = seed_user(&test.pool, &tag, "interpreter").await;

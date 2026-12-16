@@ -69,7 +69,7 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
       role="group"
       aria-label={texts.call}
       data-testid="video-call-panel"
-      className="flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-border bg-background pl-2 pr-0.5 2xl:gap-1"
+      className="flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-border bg-background pl-2 pr-0.5 min-[1536px]:gap-1"
     >
       <span
         aria-hidden="true"
