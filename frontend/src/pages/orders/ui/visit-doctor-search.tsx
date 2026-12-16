@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { hasCapability } from "@/lib/permissions";
 import { appointmentSelectControlClassName } from "@/pages/appointments/appearance/surface-appearance";
 import { fetchAllDoctors, type AllDoctorOption } from "@/pages/patients/data/patient-clinical";
 import { doctorSpecialtyLabel } from "@/pages/providers/model/specialization-labels";
@@ -62,7 +64,10 @@ export function visitDoctorOptions(
 export function useVisitDoctorOptions(lang: string) {
   const [loaded, setLoaded] = useState<{ doctors: AllDoctorOption[]; providers: VisitProvider[] } | null>(null);
   const [failed, setFailed] = useState(false);
+  const { user } = useAuth();
+  const allowed = hasCapability(user, "patients.medical.view");
   useEffect(() => {
+    if (!allowed) return;
     let cancelled = false;
     Promise.all([
       fetchAllDoctors(),
@@ -77,12 +82,12 @@ export function useVisitDoctorOptions(lang: string) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [allowed]);
   const options = useMemo(
     () => (loaded ? visitDoctorOptions(loaded.doctors, loaded.providers, lang) : null),
     [lang, loaded],
   );
-  return { options, failed };
+  return { options, failed: failed || !allowed };
 }
 
 /** Finds a doctor by name, clinic, city or specialty in one list; the pick is the whole action. */
