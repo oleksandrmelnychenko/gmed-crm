@@ -2,6 +2,7 @@ import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Activity, ArrowUpRight, ClipboardCheck, FlaskConical, Gauge, RefreshCw, ShieldAlert, Droplet, Flower2, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
 
+import { CollapsibleList } from "@/components/collapsible-list";
 import { ScreenTranslateButton, ScreenTranslationDisclaimer, useScreenTranslation } from "@/components/screen-translation";
 import { StaffLink } from "@/components/staff-link";
 import { Badge } from "@/components/ui/badge";
@@ -442,6 +443,11 @@ export function PatientMedicalRecordPage() {
     [ptx({ ru: "Электронная почта", de: "E-Mail", en: "Email", es: "Correo electrónico" }), record?.patient?.email ?? null],
   ];
   const dash = <span className="text-xs text-muted-foreground">—</span>;
+  const listLabels = {
+    more: (hidden: number) =>
+      ptx({ ru: `Показать ещё ${hidden}`, de: `${hidden} weitere anzeigen`, en: `Show ${hidden} more`, es: `Mostrar ${hidden} más` }),
+    less: ptx({ ru: "Свернуть", de: "Weniger anzeigen", en: "Show less", es: "Mostrar menos" }),
+  };
   const columnTitle = (icon: LucideIcon, heading: string, count: number) => (
     <div className="mb-1.5 flex items-baseline gap-1.5">
       <h2 className="text-xs font-semibold text-muted-foreground sm:text-[11px]"><SectionHeading icon={icon}>{heading}</SectionHeading></h2>
@@ -587,59 +593,61 @@ export function PatientMedicalRecordPage() {
                     )}
                   </div>
                   <div className="min-w-0 [overflow-wrap:anywhere]" data-testid="portal-medical-diagnoses">
-                    {columnTitle(Stethoscope, copy.diagnoses, diagnoses.length)}
-                    {diagnoses.length === 0 ? dash : (
-                      <ul className="relative space-y-1.5 border-l border-border/70 pl-3 sm:space-y-1">
-                        {diagnoses.map((item) => (
-                          <li key={item.id} className={cn("leading-snug", item.parent_id && "ml-3")}>
-                            <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                              {item.certainty === "verdacht" ? <span className="text-sm font-medium text-amber-700 dark:text-amber-400 sm:text-[13px]">{ptx({ de: "V.a.", ru: "Подозрение:", en: "Suspected:", es: "Sospecha:" })}</span> : null}
-                              {item.certainty === "zustand_nach" ? <span className="text-sm font-medium text-foreground sm:text-[13px]">{ptx({ de: "Z.n.", ru: "Состояние после:", en: "Status post:", es: "Estado tras:" })}</span> : null}
-                              <span className="text-sm font-medium text-foreground sm:text-[13px]">{tr(item.label)}</span>
-                              {item.icd_code ? <span className="font-mono text-xs text-muted-foreground sm:text-[11px]">{item.icd_code}</span> : null}
-                              {item.status && diagnosisStatus[item.status] ? <span className="text-xs text-muted-foreground sm:text-[11px]">{diagnosisStatus[item.status]}</span> : null}
-                              {[item.grade, item.laterality ? (lateralityLabel[item.laterality] ?? item.laterality) : null].filter((part) => part?.trim()).map((part) => (
-                                <span key={part} className="text-xs text-muted-foreground sm:text-[11px]">{part}</span>
-                              ))}
+                    <CollapsibleList
+                      title={columnTitle(Stethoscope, copy.diagnoses, diagnoses.length)}
+                      items={diagnoses}
+                      renderItem={(item) => (
+                        <li key={item.id} className={cn("leading-snug", item.parent_id && "ml-3")}>
+                          <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                            {item.certainty === "verdacht" ? <span className="text-sm font-medium text-amber-700 dark:text-amber-400 sm:text-[13px]">{ptx({ de: "V.a.", ru: "Подозрение:", en: "Suspected:", es: "Sospecha:" })}</span> : null}
+                            {item.certainty === "zustand_nach" ? <span className="text-sm font-medium text-foreground sm:text-[13px]">{ptx({ de: "Z.n.", ru: "Состояние после:", en: "Status post:", es: "Estado tras:" })}</span> : null}
+                            <span className="text-sm font-medium text-foreground sm:text-[13px]">{tr(item.label)}</span>
+                            {item.icd_code ? <span className="font-mono text-xs text-muted-foreground sm:text-[11px]">{item.icd_code}</span> : null}
+                            {item.status && diagnosisStatus[item.status] ? <span className="text-xs text-muted-foreground sm:text-[11px]">{diagnosisStatus[item.status]}</span> : null}
+                            {[item.grade, item.laterality ? (lateralityLabel[item.laterality] ?? item.laterality) : null].filter((part) => part?.trim()).map((part) => (
+                              <span key={part} className="text-xs text-muted-foreground sm:text-[11px]">{part}</span>
+                            ))}
+                          </span>
+                          {item.diagnosed_on ? (
+                            <span className="mt-0.5 block text-xs text-muted-foreground sm:text-[11px]">
+                              {ptx({ ru: "Впервые выявлен", de: "Erstdiagnose", en: "First diagnosed", es: "Diagnóstico inicial" })} {clinicalDate(item.diagnosed_on)}
                             </span>
-                            {item.diagnosed_on ? (
-                              <span className="mt-0.5 block text-xs text-muted-foreground sm:text-[11px]">
-                                {ptx({ ru: "Впервые выявлен", de: "Erstdiagnose", en: "First diagnosed", es: "Diagnóstico inicial" })} {clinicalDate(item.diagnosed_on)}
-                              </span>
-                            ) : null}
-                            {item.note?.trim() ? (
-                              <span data-testid="portal-medical-diagnosis-note" className="mt-0.5 block whitespace-pre-line text-xs text-foreground sm:text-[11px]">
-                                {tr(item.note)}
-                              </span>
-                            ) : null}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                          ) : null}
+                          {item.note?.trim() ? (
+                            <span data-testid="portal-medical-diagnosis-note" className="mt-0.5 block whitespace-pre-line text-xs text-foreground sm:text-[11px]">
+                              {tr(item.note)}
+                            </span>
+                          ) : null}
+                        </li>
+                      )}
+                      className="relative space-y-1.5 border-l border-border/70 pl-3 sm:space-y-1"
+                      labels={listLabels}
+                    />
                   </div>
                   <div className="min-w-0 [overflow-wrap:anywhere] sm:col-span-2 lg:col-span-1" data-testid="portal-medical-recommendations">
-                    {columnTitle(ClipboardCheck, copy.recommendations, activeRecommendations.length)}
-                    {activeRecommendations.length === 0 ? dash : (
-                      <ul className="space-y-2 sm:space-y-1.5">
-                        {activeRecommendations.map((item) => {
-                          const hasMeta = Boolean(item.source_doctor_name || item.description?.trim());
-                          return (
-                            <li key={item.recommendation_id || item.id} className="relative pl-3 leading-snug before:absolute before:top-2 before:left-0 before:size-1.5 before:rounded-full before:bg-muted-foreground/45">
-                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                                <StaffLink to="/recommendations" className="inline-flex items-center text-sm font-medium text-foreground hover:underline sm:text-[13px] pointer-coarse:min-h-10 pointer-coarse:py-1">{tr(item.title)}</StaffLink>
-                                {item.due_at ? <StatusChip>{clinicalDate(item.due_at)}</StatusChip> : null}
-                              </div>
-                              {hasMeta ? (
-                                <ul className="mt-0.5 ml-3 list-disc text-xs leading-snug text-muted-foreground marker:text-muted-foreground/40 sm:text-[11px]">
-                                  {item.source_doctor_name ? <li>{ptx({ ru: "Назначил", de: "Verordnet von", en: "Recommended by", es: "Indicado por" })}: {portalRecommendationDoctor(item)}</li> : null}
-                                  {item.description?.trim() ? <li className="whitespace-pre-line">{tr(item.description)}</li> : null}
-                                </ul>
-                              ) : null}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
+                    <CollapsibleList
+                      title={columnTitle(ClipboardCheck, copy.recommendations, activeRecommendations.length)}
+                      items={activeRecommendations}
+                      renderItem={(item) => {
+                        const hasMeta = Boolean(item.source_doctor_name || item.description?.trim());
+                        return (
+                          <li key={item.recommendation_id || item.id} className="relative pl-3 leading-snug before:absolute before:top-2 before:left-0 before:size-1.5 before:rounded-full before:bg-muted-foreground/45">
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                              <StaffLink to="/recommendations" className="inline-flex items-center text-sm font-medium text-foreground hover:underline sm:text-[13px] pointer-coarse:min-h-10 pointer-coarse:py-1">{tr(item.title)}</StaffLink>
+                              {item.due_at ? <StatusChip>{clinicalDate(item.due_at)}</StatusChip> : null}
+                            </div>
+                            {hasMeta ? (
+                              <ul className="mt-0.5 ml-3 list-disc text-xs leading-snug text-muted-foreground marker:text-muted-foreground/40 sm:text-[11px]">
+                                {item.source_doctor_name ? <li>{ptx({ ru: "Назначил", de: "Verordnet von", en: "Recommended by", es: "Indicado por" })}: {portalRecommendationDoctor(item)}</li> : null}
+                                {item.description?.trim() ? <li className="whitespace-pre-line">{tr(item.description)}</li> : null}
+                              </ul>
+                            ) : null}
+                          </li>
+                        );
+                      }}
+                      className="space-y-2 sm:space-y-1.5"
+                      labels={listLabels}
+                    />
                   </div>
                 </div>
                 {/* Table or cards by the column's own width: beside the menu and the side column a
@@ -808,30 +816,31 @@ export function PatientMedicalRecordPage() {
                 </div>
               </div>
               <aside data-testid="portal-medical-doctors" className="min-w-0 border-t border-border/60 pt-3 [overflow-wrap:anywhere] lg:-my-3 lg:-mr-3 lg:self-stretch lg:rounded-r-2xl lg:border-l lg:border-t-0 lg:bg-muted/30 lg:p-3">
-                {columnTitle(UsersRound, copy.doctors, doctors.length)}
-                {doctors.length === 0 ? dash : (
-                  <ul className="space-y-2 sm:space-y-1.5">
-                    {doctors.map((doctor) => {
-                      const specialty =
-                        portalLang === "de"
-                          ? (doctor.fachbereich_de ?? doctor.fachbereich)
-                          : portalLang === "ru"
-                            ? (doctor.fachbereich_ru ?? doctor.fachbereich)
-                            : tr(doctor.fachbereich_de ?? doctor.fachbereich);
-                      return (
-                        <li key={doctor.id} className="leading-snug">
-                          {doctor.fachbereich ? <p className="text-xs font-semibold text-sky-700 dark:text-sky-400 sm:text-[11px]">{specialty}</p> : null}
-                          <p className="text-sm text-foreground sm:text-[13px]">{doctorNameWithTitle(doctor.title, doctor.name)}</p>
-                          {doctor.treating ? (
-                            <span className="mt-1 inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-200 sm:px-1.5 sm:text-[10px]">
-                              {ptx({ ru: "Лечащий", de: "Behandelnd", en: "Treating", es: "Médico tratante" })}
-                            </span>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
+                <CollapsibleList
+                  title={columnTitle(UsersRound, copy.doctors, doctors.length)}
+                  items={doctors}
+                  renderItem={(doctor) => {
+                    const specialty =
+                      portalLang === "de"
+                        ? (doctor.fachbereich_de ?? doctor.fachbereich)
+                        : portalLang === "ru"
+                          ? (doctor.fachbereich_ru ?? doctor.fachbereich)
+                          : tr(doctor.fachbereich_de ?? doctor.fachbereich);
+                    return (
+                      <li key={doctor.id} className="leading-snug">
+                        {doctor.fachbereich ? <p className="text-xs font-semibold text-sky-700 dark:text-sky-400 sm:text-[11px]">{specialty}</p> : null}
+                        <p className="text-sm text-foreground sm:text-[13px]">{doctorNameWithTitle(doctor.title, doctor.name)}</p>
+                        {doctor.treating ? (
+                          <span className="mt-1 inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-200 sm:px-1.5 sm:text-[10px]">
+                            {ptx({ ru: "Лечащий", de: "Behandelnd", en: "Treating", es: "Médico tratante" })}
+                          </span>
+                        ) : null}
+                      </li>
+                    );
+                  }}
+                  className="space-y-2 sm:space-y-1.5"
+                  labels={listLabels}
+                />
               </aside>
             </div>
           </section>

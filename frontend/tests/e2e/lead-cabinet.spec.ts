@@ -868,6 +868,26 @@ test.describe("lead cabinet", () => {
     await expect(section.getByRole("button")).toHaveCount(0);
   });
 
+  test("a long diagnosis list in the patient's medical record opens on request", async ({ page }, testInfo) => {
+    await setup(page, "patient");
+    const diagnosis = (index: number, kind: string) => ({ id: `d-${index}`, parent_id: null, kind, label: `Befund ${index}`, status: "active" });
+    await page.route("**/api/v1/me/clinical", (route) => route.fulfill({ json: {
+      diagnoses: [...Array.from({ length: 68 }, (_, index) => diagnosis(index + 1, "secondary")), diagnosis(99, "main")],
+      allergies: Array.from({ length: 12 }, (_, index) => ({ id: `a-${index}`, label: `Allergie ${index}`, reaction: null, severity: null })),
+      medications: [], procedures: [], examinations: [], vaccination: null, vitals_history: [], lab_results: [], doctors: [], medication_list: [],
+    } }));
+    await page.goto("/medical-record");
+    const diagnoses = page.getByTestId("portal-medical-diagnoses");
+    await expect(diagnoses.getByRole("listitem")).toHaveCount(5);
+    await expect(diagnoses.getByText("Befund 99", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("portal-medical-allergies").getByRole("listitem")).toHaveCount(12);
+    await page.screenshot({ path: testInfo.outputPath("record.png") });
+    await diagnoses.getByRole("button", { name: "64 weitere anzeigen", exact: true }).click();
+    await expect(diagnoses.getByRole("listitem")).toHaveCount(69);
+    await diagnoses.getByRole("button", { name: "Weniger anzeigen", exact: true }).first().click();
+    await expect(diagnoses.getByRole("listitem")).toHaveCount(5);
+  });
+
   test("an inherited portal theme follows the server until the user chooses their own", async ({ page }) => {
     await setup(page, "lead");
     let defaultId = "gmed-orange";
