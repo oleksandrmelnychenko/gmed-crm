@@ -1,10 +1,10 @@
 import { memo } from "react";
-import { LoaderCircle } from "lucide-react";
+import { CircleCheck, LoaderCircle, TriangleAlert } from "lucide-react";
 
 import { plannedVisitsDeltaGross } from "@/components/order-budget/order-budget";
 import { OrderBudgetLine, type useOrderBudget } from "@/components/order-budget/order-budget-indicator";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { StatusChip } from "@/components/ui/status-chip";
 
 type PlannerFooterProps = {
   lang: string;
@@ -36,23 +36,26 @@ function PlannerConflictSummary({
   tx: (ru: string, german: string) => string;
 }) {
   return (
-    <div className="min-w-0 flex-1 text-xs" data-testid="order-visit-planner-conflicts" aria-live="polite">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5" data-testid="order-visit-planner-conflicts" aria-live="polite">
       {conflictCount > 0 ? (
-        <span className="text-rose-700 dark:text-rose-400">
+        <StatusChip tone="error" className="whitespace-normal">
+          <TriangleAlert aria-hidden="true" />
           {tx(
             `Накладки: ${conflictCount}. Перетащите блок или измените время.`,
             `Überschneidungen: ${conflictCount}. Block verschieben oder Zeit ändern.`,
           )}
-        </span>
+        </StatusChip>
       ) : draftCount > 0 && !checking ? (
-        <span className="text-emerald-700 dark:text-emerald-400">
+        <StatusChip tone="success">
+          <CircleCheck aria-hidden="true" />
           {tx("Накладок нет", "Keine Überschneidungen")}
-        </span>
+        </StatusChip>
       ) : null}
       {missingTitle ? (
-        <span className="ml-2 text-rose-700">
+        <StatusChip tone="error">
+          <TriangleAlert aria-hidden="true" />
           {tx("У приёма нет названия", "Ein Termin hat keine Bezeichnung")}
-        </span>
+        </StatusChip>
       ) : null}
     </div>
   );
@@ -79,10 +82,7 @@ export const PlannerFooter = memo(function PlannerFooter({
   return (
     <div
       data-testid="order-visit-planner-footer"
-      className={cn(
-        "flex flex-wrap items-center justify-between gap-3",
-        draftCount > 0 && "rounded-lg border border-orange-300 px-3 py-2",
-      )}
+      className="flex flex-wrap items-center justify-between gap-3"
     >
       <PlannerConflictSummary
         conflictCount={conflictCount}

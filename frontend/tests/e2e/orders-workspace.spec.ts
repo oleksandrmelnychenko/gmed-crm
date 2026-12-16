@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { chooseComboboxOption, pickerSection } from "./helpers";
 
 const orderId = "00000000-0000-0000-0000-000000000901";
@@ -492,7 +492,7 @@ test("planning lists the order's appointments by day (plan stage 2)", async ({pa
 
 test("planning adds a doctor outside the order on the grid and books the visit with him (plan stage 3)", async ({page}) => {
   // The add rows under each doctor gave way to the grid (21d721298, 2026-12-01):
-  // a clicked time offers the order's doctors and «Добавить врача» for another one.
+  // a clicked time offers the order's doctors and a search for another one.
   await page.clock.setFixedTime(new Date("2026-11-13T09:00:00+01:00"));
   await prepare(page);
   const batches: Array<{dry_run: boolean; items: Array<Record<string, unknown>>}> = [];
@@ -535,8 +535,8 @@ test("planning adds a doctor outside the order on the grid and books the visit w
   // The order's doctors; the hotel of the care team is no doctor.
   await expect(choose.getByTestId("order-visit-planner-doctor")).toHaveText([/Dr. Weber/, /Dr. Klein/]);
 
-  // A doctor outside the order joins from «Добавить врача»; non-medical providers are not offered.
-  await choose.getByRole("button", {name: "Добавить врача"}).click();
+  // A clinic outside the order is picked by specialty; non-medical providers are not offered.
+  await choose.getByRole("button", {name: "Подобрать по клинике"}).click();
   const picker = page.getByTestId("order-planning-doctor-picker");
   await picker.getByRole("combobox", {name: "Клиника / провайдер"}).click();
   await expect(page.getByRole("option", {name: /Hotel Mitte/})).toHaveCount(0);
@@ -554,7 +554,7 @@ test("planning adds a doctor outside the order on the grid and books the visit w
   // He stays among the doctors for the next clicked time.
   await planner.locator('[data-testid="order-visit-planner-day"][data-date="2026-11-18"] [data-slot-time="10:00"]').click();
   await expect(choose.getByTestId("order-visit-planner-doctor")).toHaveText([/Dr. Weber/, /Dr. Klein/, /Dr. Roth/]);
-  await choose.getByRole("button", {name: "Отмена"}).click();
+  await choose.getByRole("button", {name: "Закрыть"}).click();
 
   await planner.getByTestId("order-visit-planner-create").click();
   await expect(planner.getByTestId("order-visit-planner-notice")).toContainText("Создано приёмов: 1");
@@ -714,7 +714,7 @@ test("planning lays doctors out on the grid and creates every visit at once (pla
   await expect(page.getByTestId("order-visit-planner-choose")).toHaveCount(0);
   await slot("2026-11-16", "08:00").click();
   await expect(page.getByTestId("order-visit-planner-choose-warning")).toContainText("Kardiologie");
-  await page.getByTestId("order-visit-planner-choose").getByRole("button", {name: "Отмена"}).click();
+  await page.getByTestId("order-visit-planner-choose").getByRole("button", {name: "Закрыть"}).click();
 
   const choose = page.getByTestId("order-visit-planner-choose");
   const editor = page.getByTestId("order-visit-planner-editor");
@@ -906,6 +906,88 @@ test("the planning grid shows the server's refusal per visit and creates nothing
   expect(saves).toBe(0);
 });
 
+test("the order grid finds a doctor in one field, takes dragged days and never moves the page (owner 2026-12-16)", async ({page}) => {
+  const batches: Array<Array<Record<string, unknown>>> = [];
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.clock.setFixedTime(new Date("2026-11-13T09:00:00+01:00"));
+  await prepare(page);
+  await page.route(`**/api/v1/orders/${orderId}/pipeline`, route => route.fulfill({json: {
+    order_id: orderId, phase: "intake", status: "active", stages: [], medical: {visible: false, required: false},
+    care_team: [
+      {provider_id: "klinik", provider_name: "Klinik Nord", provider_type: "medical", doctor_id: "weber", doctor_name: "Dr. Weber", doctor_title: null, doctor_specialty: "kardiologie", services: 1, appointments: 1},
+      {provider_id: "klinik", provider_name: "Klinik Nord", provider_type: "medical", doctor_id: "klein", doctor_name: "Dr. Klein", doctor_title: null, doctor_specialty: null, services: 1, appointments: 0},
+    ],
+    appointments: [
+      {id: "visit-1", title: "Kardiologie", appointment_type: "medical", date: "2026-11-16", time_start: "08:30", time_end: "09:30", status: "planned", location: "Klinik Nord", provider_id: "klinik", provider_name: "Klinik Nord", doctor_id: "weber", doctor_name: "Dr. Weber", interpreter_name: null, interpreter_response: null, portal_released_at: null},
+    ],
+  }}));
+  await page.route(`**/api/v1/orders/${orderId}/appointments/busy**`, route => route.fulfill({json: {items: [
+    {id: "visit-1", date: "2026-11-16", time_start: "08:30", time_end: "09:30", scopes: ["patient"], doctor_id: null, interpreter_id: null, title: "Kardiologie", same_order: true},
+    {id: null, date: "2026-11-17", time_start: "10:00", time_end: "11:00", scopes: ["doctor"], doctor_id: "klein", interpreter_id: null, title: null, same_order: false},
+  ]}}));
+  await page.route(`**/api/v1/orders/${orderId}/appointments/batch`, route => {
+    const body = route.request().postDataJSON() as {dry_run?: boolean; items: Array<Record<string, unknown>>};
+    if (!body.dry_run) batches.push(body.items);
+    return route.fulfill({json: {ok: true, failures: [], created: body.items.length}});
+  });
+  await page.route(/\/api\/v1\/doctors$/, route => route.fulfill({json: [
+    {id: "roth", name: "Dr. Roth", title: null, fachbereich: "kardiologie", provider_id: "labor", provider_name: "Labor Süd", provider_links: [{id: "labor", name: "Labor Süd"}]},
+    {id: "stein", name: "Dr. Stein", title: "Prof.", fachbereich: "urologie", provider_id: "uni", provider_name: "Uniklinik", provider_links: [{id: "uni", name: "Uniklinik"}, {id: "labor", name: "Labor Süd"}]},
+  ]}));
+  await page.route(/\/api\/v1\/providers(\?.*)?$/, route => route.fulfill({json: [
+    {id: "labor", name: "Labor Süd", provider_type: "medical", address_city: "Berlin"}, {id: "uni", name: "Uniklinik", provider_type: "medical", address_city: "Bonn"}, {id: "leer", name: "Klinik ohne Arzt", provider_type: "medical", address_city: "Köln"},
+  ]}));
+  await page.goto(`/orders/${orderId}?section=planning`);
+  const planner = page.getByTestId("order-visit-planner");
+  const choose = page.getByTestId("order-visit-planner-choose");
+  const editor = page.getByTestId("order-visit-planner-editor");
+  const rows = planner.getByTestId("order-visit-planner-plan-row");
+  const slot = (date: string, time: string) => planner.locator(`[data-date="${date}"] [data-slot-time="${time}"]`);
+  const pageScroll = () => page.evaluate(() => document.querySelector("#main-content")!.scrollTop);
+  const drag = async (from: Locator, to: Locator) => {
+    const a = (await from.boundingBox())!;
+    const b = (await to.boundingBox())!;
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, {steps: 6});
+    await page.mouse.up();
+  };
+  await expect(planner).toBeVisible();
+  await planner.getByTestId("order-visit-planner-footer").scrollIntoViewIfNeeded();
+  const before = await pageScroll();
+  expect(before).toBeGreaterThan(0);
+
+  // One field finds a second doctor by name, clinic or specialty; the pick adds him at once.
+  await slot("2026-11-18", "09:00").click();
+  await choose.getByTestId("order-visit-planner-doctor").filter({hasText: "Dr. Weber"}).click();
+  await editor.getByTestId("order-visit-planner-add-additional-doctor").click();
+  await page.keyboard.type("урология");
+  await page.getByRole("option", {name: /Dr\. Stein.*Uniklinik/}).click();
+  await expect(editor.getByTestId("order-visit-planner-additional-doctor-chip")).toHaveText(/Dr\. Stein/);
+  // The specialty's name, not its code, reaches the patient.
+  await expect(editor.getByRole("textbox", {name: "Название приёма"})).toHaveValue("Kardiologie");
+  await editor.getByRole("button", {name: "Готово"}).click();
+  expect(await pageScroll()).toBe(before);
+
+  // Dragging over days is one stay, over the all-day row an all-day one.
+  await drag(slot("2026-11-19", "14:00"), slot("2026-11-20", "11:30"));
+  await choose.getByTestId("order-visit-planner-doctor").filter({hasText: "Dr. Klein"}).click();
+  await editor.getByRole("button", {name: "Готово"}).click();
+  await drag(planner.locator('[data-all-day-slot="2026-11-21"]'), planner.locator('[data-all-day-slot="2026-11-22"]'));
+  await choose.getByTestId("order-visit-planner-find-doctor").click();
+  await page.keyboard.type("roth");
+  await page.getByRole("option", {name: /Dr\. Roth.*Labor Süd/}).click();
+  await editor.getByRole("button", {name: "Готово"}).click();
+  await expect(rows).toHaveCount(3);
+  await expect(planner.getByTestId("order-visit-planner-conflicts")).toContainText("Накладок нет");
+
+  await planner.getByTestId("order-visit-planner-footer").getByTestId("order-visit-planner-create").click();
+  await expect.poll(() => batches.length).toBe(1);
+  const sent = (doctor: string) => batches[0].find(item => item.doctor_id === doctor);
+  expect(sent("klein")).toMatchObject({date: "2026-11-19", end_date: "2026-11-20", time_start: "14:00", time_end: "12:00"});
+  expect(sent("roth")).toMatchObject({provider_id: "labor", date: "2026-11-21", end_date: "2026-11-22", all_day: true});
+});
+
 test("a lead's order keeps the grid as a draft until the patient exists (plan stage 6)", async ({page}) => {
   await page.clock.setFixedTime(new Date("2026-11-13T09:00:00+01:00"));
   const {order} = await prepare(page);
@@ -963,7 +1045,7 @@ test("a lead's order keeps the grid as a draft until the patient exists (plan st
   // A lead's grid never tries to create visits.
   expect(batchCalls).toBe(0);
 
-  // «Добавить врача» starts on the lead's requested specialization and lists its clinics.
+  // «Подобрать по клинике» starts on the lead's requested specialization and lists its clinics.
   await page.route("**/api/v1/leads/lead-1", route => route.fulfill({json: {id: "lead-1", requested_specialties: ["cardiology"]}}));
   await page.route("**/api/v1/providers/specializations**", route => route.fulfill({json: [
     {id: "s-neuro", code: "neurology", name_en: "Neurology", name_de: "Neurologie", name_ru: "Неврология", is_active: true, sort_order: 1},
@@ -979,7 +1061,7 @@ test("a lead's order keeps the grid as a draft until the patient exists (plan st
   });
   await page.reload();
   await planner.locator('[data-testid="order-visit-planner-day"][data-date="2026-11-18"] [data-slot-time="09:00"]').click();
-  await page.getByTestId("order-visit-planner-choose").getByRole("button", {name: "Добавить врача"}).click();
+  await page.getByTestId("order-visit-planner-choose").getByRole("button", {name: "Подобрать по клинике"}).click();
   const picker = page.getByTestId("order-planning-doctor-picker");
   await expect(picker.getByRole("combobox", {name: "Специализация"})).toContainText("Кардиология · в запросе");
   await expect.poll(() => bySpecialization).toContain("s-card");

@@ -19,6 +19,7 @@ import {
   type GridSegment,
   type PlannerEstimateAppointment,
   type PlannerWorkType,
+  type SlotPlacement,
 } from "../../model/order-visit-planner";
 
 export const ROW_PX = 28;
@@ -80,7 +81,7 @@ export type OrderVisitPlannerProps = {
 export type DragPayload = { kind: "draft"; key: string };
 
 export type PlannerPopoverState =
-  | { kind: "slot"; date: string; start: number }
+  | ({ kind: "slot" } & SlotPlacement)
   | { kind: "draft"; key: string; day?: string }
   | { kind: "visit"; id: string; day?: string }
   | null;

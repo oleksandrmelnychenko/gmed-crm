@@ -47,6 +47,8 @@ import {
   STORED_DRAFT_MAX_AGE_MS,
   type BusySlot,
   type SavedVisitDraft,
+  allDayPlacement,
+  slotRangePlacement,
 } from "./order-visit-planner";
 
 describe("unsaved grid kept per order (bug 77)", () => {
@@ -161,6 +163,27 @@ describe("order visit planner grid", () => {
     expect(newDraft("b", mri, "2026-11-16", 23 * 60 + 30).duration).toBe(29);
     expect(isMultiDayDraft(newDraft("b", mri, "2026-11-16", 23 * 60 + 30))).toBe(false);
     expect(newDraft("c", mri, "2026-11-16", 8 * 60).title).toBe("Radiologie Mitte");
+  });
+});
+
+describe("a range dragged in the grid", () => {
+  const at = (date: string, start: number) => ({ date, start });
+  it("counts both slots, whichever way it was dragged", () => {
+    const range = { date: "2026-11-18", start: 600, duration: 90 };
+    expect(slotRangePlacement(at("2026-11-18", 600), at("2026-11-18", 660))).toEqual(range);
+    expect(slotRangePlacement(at("2026-11-18", 660), at("2026-11-18", 600))).toEqual(range);
+  });
+  it("runs from the first day's time to the last day's, over the clock change too", () => {
+    const placed = slotRangePlacement(at("2026-03-30", 660), at("2026-03-28", 840));
+    expect(draftSpan({ ...placed, duration: placed.duration! })).toEqual({
+      date: "2026-03-28", end_date: "2026-03-30", time_start: "14:00", time_end: "11:30",
+    });
+  });
+  it("ends the last slot before midnight and marks all-day stays", () => {
+    expect(slotRangePlacement(at("2026-11-18", 1380), at("2026-11-18", 1410)).duration).toBe(59);
+    const stay = allDayPlacement("2026-11-20", "2026-11-18");
+    expect(stay).toMatchObject({ date: "2026-11-18", start: 0, allDay: true });
+    expect(draftSpan({ ...stay, duration: stay.duration! }).end_date).toBe("2026-11-20");
   });
 });
 

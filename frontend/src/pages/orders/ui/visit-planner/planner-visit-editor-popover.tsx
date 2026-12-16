@@ -37,6 +37,7 @@ import {
 import { draftFromVisit } from "../../model/order-visit-update";
 import type { useEndDateRefusal } from "../end-date-refusal";
 import { PlanningDoctorPicker } from "../order-appointment-entry";
+import { useVisitDoctorOptions, VisitDoctorSearch, type VisitDoctorOption } from "../visit-doctor-search";
 import {
   PlannerPopoverFrame,
   POPOVER_SHELL_BASE,
@@ -45,12 +46,12 @@ import {
 import { doctorName } from "./types";
 
 const NEWLINES_RE = /[\r\n]+/g;
+const NO_OPTIONS: readonly VisitDoctorOption[] = [];
 
 type EndDateRefusalController = ReturnType<typeof useEndDateRefusal>;
 
-type PlannerVisitEditorPopoverProps = Omit<PlannerPopoverFrameProps, "testId" | "className" | "children"> & {
+type PlannerVisitEditorPopoverProps = Omit<PlannerPopoverFrameProps, "testId" | "className" | "children" | "header" | "footer"> & {
   popoverKind: "draft" | "visit";
-  lang: string;
   activeDraft: DraftVisit;
   activeSpan: ReturnType<typeof draftSpan>;
   editingVisit: { detail: AppointmentDetail; draft: DraftVisit } | null;
@@ -98,17 +99,20 @@ function VisitAdditionalDoctorsSection({
   onRemoveAdditionalDoctor: (draft: DraftVisit, doctorId: string) => void;
 }) {
   const additionalDoctors = activeDraft.additionalDoctors ?? [];
-  const candidateByKey = useMemo(
-    () => new Map(extraCandidates.map((item) => [doctorKeyOf(item), item])),
-    [extraCandidates],
-  );
+  const { options, failed } = useVisitDoctorOptions(lang);
+  const pick = (picked: PlanningDoctor) => {
+    if (!picked.doctorId) return;
+    const key = doctorKeyOf(picked);
+    if (!extraCandidates.some((doctor) => doctorKeyOf(doctor) === key)) onAddDoctor(picked);
+    onAddAdditionalDoctor(activeDraft, picked);
+  };
 
   return (
     <div
       data-testid="order-visit-planner-additional-doctors"
-      className="space-y-1.5 rounded-lg border border-border/60 bg-muted/20 p-2"
+      className="space-y-1.5"
     >
-      <div className="text-[11px] font-medium text-muted-foreground">
+      <div className="text-xs text-muted-foreground">
         {tx("Дополнительные врачи", "Weitere Ärzte")}
       </div>
       {additionalDoctors.length > 0 ? (
@@ -136,40 +140,28 @@ function VisitAdditionalDoctorsSection({
           ))}
         </div>
       ) : null}
-      {extraCandidates.length > 0 ? (
-        <NativeComboboxSelect
-          aria-label={tx("Добавить дополнительного врача", "Weiteren Arzt hinzufügen")}
-          data-testid="order-visit-planner-add-additional-doctor"
-          value=""
-          onChange={(event) => {
-            const picked = candidateByKey.get(event.target.value);
-            if (picked) onAddAdditionalDoctor(activeDraft, picked);
-          }}
-          className={appointmentSelectControlClassName}
-        >
-          <option value="">
-            {tx("+ Ещё врач (совместный приём / операция)…", "+ Weiterer Arzt (gemeinsamer Termin / OP)…")}
-          </option>
-          {extraCandidates.map((doctor) => (
-            <option key={doctorKeyOf(doctor)} value={doctorKeyOf(doctor)}>
-              {doctor.doctorName ? `${doctor.doctorName} · ${doctor.providerName}` : doctor.providerName}
-            </option>
-          ))}
-        </NativeComboboxSelect>
+      {!failed || extraCandidates.length > 0 ? (
+        <VisitDoctorSearch
+          lang={lang}
+          orderDoctors={extraCandidates}
+          options={failed ? NO_OPTIONS : options}
+          excludeDoctorIds={activeDoctorIds}
+          label={tx("Добавить врача…", "Arzt hinzufügen…")}
+          onPick={pick}
+          testId="order-visit-planner-add-additional-doctor"
+        />
       ) : null}
-      <PlanningDoctorPicker
-        lang={lang}
-        stacked
-        requireDoctor
-        excludeDoctorIds={activeDoctorIds}
-        preferredSpecialtyCodes={preferredSpecialtyCodes}
-        triggerLabel={tx("Найти ещё врача…", "Anderen Arzt suchen…")}
-        onAdd={(picked) => {
-          if (!picked.doctorId) return;
-          onAddDoctor(picked);
-          onAddAdditionalDoctor(activeDraft, picked);
-        }}
-      />
+      {failed ? (
+        <PlanningDoctorPicker
+          lang={lang}
+          stacked
+          requireDoctor
+          excludeDoctorIds={activeDoctorIds}
+          preferredSpecialtyCodes={preferredSpecialtyCodes}
+          triggerLabel={tx("Найти ещё врача…", "Anderen Arzt suchen…")}
+          onAdd={pick}
+        />
+      ) : null}
     </div>
   );
 }
@@ -216,7 +208,7 @@ function VisitScheduleFieldsSection({
   onClearEndTimeError: () => void;
 }) {
   return (
-    <>
+    <div className="space-y-2">
       {allDayEditable ? (
         <AllDayToggle
           form={{ allDay }}
@@ -233,28 +225,7 @@ function VisitScheduleFieldsSection({
           }}
         />
       ) : null}
-      {activeEndDate || allDay ? null : (
-        <div className="flex flex-wrap gap-1" role="group" aria-label={tx("Длительность", "Dauer")}>
-          {VISIT_DURATIONS.map((minutes) => (
-            <Button
-              key={minutes}
-              type="button"
-              size="sm"
-              variant={activeDraft.duration === minutes ? "default" : "outline"}
-              aria-pressed={activeDraft.duration === minutes}
-              disabled={activeDraft.start + minutes > SAME_DAY_END_MINUTES}
-              className="min-h-9 px-2 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
-              onClick={() => {
-                onClearEndTimeError();
-                onUpdateDraft(activeDraft.key, { duration: minutes });
-              }}
-            >
-              {visitDurationLabel(minutes, de)}
-            </Button>
-          ))}
-        </div>
-      )}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <div className="grid grid-cols-2 gap-2">
         <label className="space-y-1 text-xs text-muted-foreground">
           <span className="block">{tx("Дата начала", "Startdatum")}</span>
           <Input
@@ -316,6 +287,27 @@ function VisitScheduleFieldsSection({
           </label>
         )}
       </div>
+      {activeEndDate || allDay ? null : (
+        <div className="grid grid-cols-5 gap-1" role="group" aria-label={tx("Длительность", "Dauer")}>
+          {VISIT_DURATIONS.map((minutes) => (
+            <Button
+              key={minutes}
+              type="button"
+              size="sm"
+              variant={activeDraft.duration === minutes ? "default" : "outline"}
+              aria-pressed={activeDraft.duration === minutes}
+              disabled={activeDraft.start + minutes > SAME_DAY_END_MINUTES}
+              className="min-h-9 px-1 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
+              onClick={() => {
+                onClearEndTimeError();
+                onUpdateDraft(activeDraft.key, { duration: minutes });
+              }}
+            >
+              {visitDurationLabel(minutes, de)}
+            </Button>
+          ))}
+        </div>
+      )}
       {endDateRefusal.message || endTimeError ? (
         <p role="alert" data-testid="order-visit-planner-end-error" className="text-xs text-rose-700 dark:text-rose-400">
           {endDateRefusal.message ?? endTimeError}
@@ -335,7 +327,7 @@ function VisitScheduleFieldsSection({
           ))}
         </div>
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -402,16 +394,22 @@ export function PlannerVisitEditorPopover({
     [estimateItems],
   );
 
+  const finishDraft = () => {
+    if (endDateRefusal.refused) endDateRefusal.show();
+    else if (!endTimeError) onClose();
+  };
+
   return (
     <PlannerPopoverFrame
       {...frameProps}
-      onClose={onClose}
+      onClose={popoverKind === "draft" ? finishDraft : onClose}
       testId="order-visit-planner-editor"
       className={cn(
         POPOVER_SHELL_BASE,
         "max-w-[min(26rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] lg:w-[26rem] lg:max-w-[calc(100vw-2rem)]",
       )}
-    >
+      lang={lang}
+      header={
       <div>
         {popoverKind === "visit" ? (
           <NativeComboboxSelect
@@ -455,19 +453,63 @@ export function PlannerVisitEditorPopover({
           )}
         </div>
       </div>
-
-      <VisitAdditionalDoctorsSection
-        lang={lang}
-        tx={tx}
-        activeDraft={activeDraft}
-        activeDoctorIds={activeDoctorIds}
-        extraCandidates={extraCandidates}
-        preferredSpecialtyCodes={preferredSpecialtyCodes}
-        onAddDoctor={onAddDoctor}
-        onAddAdditionalDoctor={onAddAdditionalDoctor}
-        onRemoveAdditionalDoctor={onRemoveAdditionalDoctor}
-      />
-
+      }
+      footer={
+        popoverKind === "visit" ? (
+        <>
+          {visitError ? (
+            <p role="alert" data-testid="order-visit-planner-editor-error" className="text-xs text-rose-700 dark:text-rose-400">
+              {visitError}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
+              disabled={visitSaving}
+              onClick={onClose}
+            >
+              {tx("Отмена", "Abbrechen")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="min-h-9 gap-1 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
+              data-testid="order-visit-planner-editor-save"
+              disabled={visitSaving}
+              onClick={onSaveVisit}
+            >
+              {visitSaving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+              {tx("Сохранить", "Speichern")}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-9 gap-1 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
+            onClick={() => onRemoveDraft(activeDraft.key)}
+          >
+            <Trash2 className="size-3.5" />
+            {tx("Убрать", "Entfernen")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
+            onClick={finishDraft}
+          >
+            {tx("Готово", "Fertig")}
+          </Button>
+        </div>
+      )
+      }
+    >
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-muted-foreground">
           <span>{tx("Название приёма", "Bezeichnung des Termins")}</span>
@@ -540,9 +582,22 @@ export function PlannerVisitEditorPopover({
         onClearEndTimeError={onClearEndTimeError}
       />
 
+      <VisitAdditionalDoctorsSection
+        lang={lang}
+        tx={tx}
+        activeDraft={activeDraft}
+        activeDoctorIds={activeDoctorIds}
+        extraCandidates={extraCandidates}
+        preferredSpecialtyCodes={preferredSpecialtyCodes}
+        onAddDoctor={onAddDoctor}
+        onAddAdditionalDoctor={onAddAdditionalDoctor}
+        onRemoveAdditionalDoctor={onRemoveAdditionalDoctor}
+      />
+
       <label className="flex min-h-9 items-center gap-2 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0">
         <input
           type="checkbox"
+          className="size-4 accent-[var(--brand)]"
           checked={activeDraft.interpreterNeeded}
           onChange={(event) =>
             onUpdateDraft(activeDraft.key, {
@@ -614,63 +669,6 @@ export function PlannerVisitEditorPopover({
           )}
         />
       </div>
-
-      {popoverKind === "visit" ? (
-        <>
-          {visitError ? (
-            <p role="alert" data-testid="order-visit-planner-editor-error" className="text-xs text-rose-700 dark:text-rose-400">
-              {visitError}
-            </p>
-          ) : null}
-          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
-              disabled={visitSaving}
-              onClick={onClose}
-            >
-              {tx("Отмена", "Abbrechen")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              className="min-h-9 gap-1 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
-              data-testid="order-visit-planner-editor-save"
-              disabled={visitSaving}
-              onClick={onSaveVisit}
-            >
-              {visitSaving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
-              {tx("Сохранить", "Speichern")}
-            </Button>
-          </div>
-        </>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="min-h-9 gap-1 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
-            onClick={() => onRemoveDraft(activeDraft.key)}
-          >
-            <Trash2 className="size-3.5" />
-            {tx("Убрать", "Entfernen")}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
-            onClick={() => {
-              if (endDateRefusal.refused) endDateRefusal.show();
-              else if (!endTimeError) onClose();
-            }}
-          >
-            {tx("Готово", "Fertig")}
-          </Button>
-        </div>
-      )}
     </PlannerPopoverFrame>
   );
 }

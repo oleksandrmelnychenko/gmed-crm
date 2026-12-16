@@ -55,7 +55,7 @@ export const PlannerHeader = memo(function PlannerHeader({
                 <Button
                   type="button"
                   size="sm"
-                  className="h-7 gap-1.5 rounded-full bg-orange-500 px-2.5 text-xs text-white hover:bg-orange-600"
+                  className="h-[30px] min-h-0 gap-1.5 rounded-full px-2.5 text-xs"
                   data-testid="order-visit-planner-create-step"
                   disabled={blocked}
                   onClick={onCreateAll}
@@ -63,7 +63,7 @@ export const PlannerHeader = memo(function PlannerHeader({
                   {saving || checking ? (
                     <LoaderCircle className="size-3.5 animate-spin" />
                   ) : (
-                    <span className="grid size-5 place-items-center rounded-full bg-white/25 text-[11px] font-semibold">3</span>
+                    <span className="grid size-5 place-items-center rounded-full bg-primary-foreground/25 text-[11px] font-semibold">3</span>
                   )}
                   {tx(`Создать все приёмы (${draftCount})`, `Alle Termine anlegen (${draftCount})`)}
                 </Button>
@@ -76,13 +76,13 @@ export const PlannerHeader = memo(function PlannerHeader({
               aria-current={current ? "step" : undefined}
               className={cn(
                 "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs",
-                current ? "border-orange-500 text-foreground" : "border-border/70 text-muted-foreground",
+                current ? "border-primary/60 text-foreground" : "border-border/70 text-muted-foreground",
               )}
             >
               <span
                 className={cn(
                   "grid size-5 place-items-center rounded-full text-[11px] font-semibold",
-                  done ? "bg-emerald-600 text-white" : current ? "bg-orange-500 text-white" : "bg-muted",
+                  done ? "bg-emerald-600 text-white" : current ? "bg-primary text-primary-foreground" : "bg-muted",
                 )}
               >
                 {done ? <Check className="size-3" /> : number}

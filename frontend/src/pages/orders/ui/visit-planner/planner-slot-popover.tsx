@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { ConciergeBell, Plus, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -6,6 +7,7 @@ import { plannedDayLabel, type PlanningDoctor } from "../../model/order-planned-
 import {
   DEFAULT_VISIT_MINUTES,
   doctorKeyOf,
+  draftSpan,
   existingVisitAt,
   existingVisitLabel,
   minutesToTime,
@@ -13,8 +15,10 @@ import {
   visitDurationLabel,
   type BusySlot,
   type PlannerEstimateItem,
+  type SlotPlacement,
 } from "../../model/order-visit-planner";
 import { PlanningDoctorPicker } from "../order-appointment-entry";
+import { useVisitDoctorOptions, VisitDoctorSearch } from "../visit-doctor-search";
 import {
   PlannerPopoverFrame,
   POPOVER_SHELL_BASE,
@@ -22,11 +26,11 @@ import {
 } from "./planner-popover-frame";
 import { doctorName } from "./types";
 
-type PlannerSlotPopoverProps = Omit<PlannerPopoverFrameProps, "testId" | "className" | "children"> & {
-  day: string;
-  slotDate: string;
-  slotStart: number;
-  lang: string;
+const NO_DOCTORS: readonly PlanningDoctor[] = [];
+const NO_IDS: readonly string[] = [];
+
+type PlannerSlotPopoverProps = Omit<PlannerPopoverFrameProps, "testId" | "className" | "children" | "header" | "footer"> & {
+  slot: SlotPlacement;
   draftMode: boolean;
   doctors: readonly PlanningDoctor[];
   preferredSpecialtyCodes: readonly string[];
@@ -34,15 +38,12 @@ type PlannerSlotPopoverProps = Omit<PlannerPopoverFrameProps, "testId" | "classN
   timedBusy: readonly BusySlot[];
   swatchOf: (doctor: PlanningDoctor) => string;
   onClearEstimate: () => void;
-  onPlaceDraft: (doctor: PlanningDoctor, date: string, start: number) => void;
-  onAddDoctor: (doctor: PlanningDoctor) => void;
+  onPlaceDraft: (doctor: PlanningDoctor, slot: SlotPlacement) => void;
   onAddNonMedical?: (seed: { mode: "non_medical" | "concierge"; date: string; timeStart: string }) => void;
 };
 
 export function PlannerSlotPopover({
-  day,
-  slotDate,
-  slotStart,
+  slot,
   lang,
   draftMode,
   doctors,
@@ -52,7 +53,6 @@ export function PlannerSlotPopover({
   swatchOf,
   onClearEstimate,
   onPlaceDraft,
-  onAddDoctor,
   onAddNonMedical,
   onClose,
   ...frameProps
@@ -66,22 +66,40 @@ export function PlannerSlotPopover({
         ...preferredSpecialtyCodes.filter((code) => code !== selectedEstimateItem.specializationCode),
       ]
     : preferredSpecialtyCodes;
-  const slotDuration = selectedEstimateItem?.durationMinutes ?? DEFAULT_VISIT_MINUTES;
-  const existing = existingVisitAt(slotDate, slotStart, slotDuration, timedBusy);
+  const slotDuration = slot.duration ?? selectedEstimateItem?.durationMinutes ?? DEFAULT_VISIT_MINUTES;
+  const existing = slot.allDay ? null : existingVisitAt(slot.date, slot.start, slotDuration, timedBusy);
+  const { options, failed } = useVisitDoctorOptions(lang);
+  const otherOptions = useMemo(() => {
+    const listed = new Set(doctors.map(doctorKeyOf));
+    return options?.filter((option) => !listed.has(option.key)) ?? null;
+  }, [doctors, options]);
+  const ranged = slot.allDay || slot.duration !== undefined;
+  const span = draftSpan({ ...slot, duration: slotDuration });
+  const firstDay = plannedDayLabel(slot.date, lang);
+  const lastDay = span.end_date ? plannedDayLabel(span.end_date, lang) : null;
+  let when = `${firstDay}, ${minutesToTime(slot.start)}`;
+  if (slot.allDay) {
+    when = `${lastDay ? `${firstDay} – ${lastDay}` : firstDay}, ${tx("весь день", "ganztägig")}`;
+  } else if (ranged) {
+    when = lastDay
+      ? `${firstDay}, ${span.time_start} – ${lastDay}, ${span.time_end}`
+      : `${firstDay}, ${span.time_start}–${span.time_end}`;
+  }
 
   return (
     <PlannerPopoverFrame
       {...frameProps}
       onClose={onClose}
       testId="order-visit-planner-choose"
-      className={cn(POPOVER_SHELL_BASE, "lg:w-72")}
+      className={cn(POPOVER_SHELL_BASE, "lg:w-80")}
+      lang={lang}
+      header={
+        <>
+          <div className="font-semibold">{tx("Какой врач?", "Welcher Arzt?")}</div>
+          <div className="text-xs text-muted-foreground tabular-nums">{when}</div>
+        </>
+      }
     >
-      <div className="font-semibold">
-        {tx("Какой врач?", "Welcher Arzt?")}{" "}
-        <span className="font-normal text-muted-foreground tabular-nums">
-          {plannedDayLabel(day, lang)}, {minutesToTime(slotStart)}
-        </span>
-      </div>
       {selectedEstimateItem ? (
         <div
           data-testid="order-visit-planner-choose-estimate"
@@ -127,9 +145,9 @@ export function PlannerSlotPopover({
               key={doctorKeyOf(doctor)}
               type="button"
               data-testid="order-visit-planner-doctor"
-              onClick={() => onPlaceDraft(doctor, slotDate, slotStart)}
+              onClick={() => onPlaceDraft(doctor, slot)}
               className={cn(
-                "flex min-h-10 w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left hover:border-orange-400 hover:bg-orange-50 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0 dark:hover:bg-orange-950/30",
+                "flex min-h-10 w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left hover:border-primary/50 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 lg:pointer-fine:min-h-0",
                 fromEstimate ? "border-foreground/30 bg-muted/25" : "border-border/70",
               )}
             >
@@ -148,22 +166,29 @@ export function PlannerSlotPopover({
             </button>
           ))}
         </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          {tx("В заказе ещё нет врачей — добавьте:", "Noch keine Ärzte im Auftrag – hinzufügen:")}
-        </p>
-      )}
-      <PlanningDoctorPicker
-        lang={lang}
-        stacked
-        preferredSpecialtyCodes={slotPreferredSpecialties}
-        onAdd={(doctor) => {
-          onAddDoctor(doctor);
-          onPlaceDraft(doctor, slotDate, slotStart);
-        }}
-      />
-      {!draftMode && onAddNonMedical ? (
-        <div className="grid grid-cols-1 gap-1.5 border-t border-border/60 pt-2">
+      ) : null}
+      <div className="space-y-1.5">
+        {failed ? null : (
+          <VisitDoctorSearch
+            lang={lang}
+            orderDoctors={NO_DOCTORS}
+            options={otherOptions}
+            excludeDoctorIds={NO_IDS}
+            label={tx("Найти врача…", "Arzt suchen…")}
+            onPick={(doctor) => onPlaceDraft(doctor, slot)}
+            testId="order-visit-planner-find-doctor"
+          />
+        )}
+        <PlanningDoctorPicker
+          lang={lang}
+          stacked
+          preferredSpecialtyCodes={slotPreferredSpecialties}
+          triggerLabel={tx("Подобрать по клинике", "Nach Klinik wählen")}
+          onAdd={(doctor) => onPlaceDraft(doctor, slot)}
+        />
+      </div>
+      {!draftMode && onAddNonMedical && !ranged ? (
+        <div className="grid grid-cols-2 gap-1.5 border-t border-border/60 pt-2">
           <Button
             type="button"
             variant="outline"
@@ -171,13 +196,8 @@ export function PlannerSlotPopover({
             data-testid="order-visit-planner-non-medical"
             className="min-h-9 w-full justify-center gap-1.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
             onClick={() => {
-              const slot = {
-                mode: "non_medical" as const,
-                date: slotDate,
-                timeStart: minutesToTime(slotStart),
-              };
               onClose();
-              onAddNonMedical(slot);
+              onAddNonMedical({ mode: "non_medical", date: slot.date, timeStart: minutesToTime(slot.start) });
             }}
           >
             <Plus aria-hidden="true" className="size-3.5" />
@@ -190,13 +210,8 @@ export function PlannerSlotPopover({
             data-testid="order-visit-planner-concierge"
             className="min-h-9 w-full justify-center gap-1.5 border-teal-300/80 text-xs text-teal-900 hover:bg-teal-50 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 dark:border-teal-800 dark:text-teal-200 dark:hover:bg-teal-950/40"
             onClick={() => {
-              const slot = {
-                mode: "concierge" as const,
-                date: slotDate,
-                timeStart: minutesToTime(slotStart),
-              };
               onClose();
-              onAddNonMedical(slot);
+              onAddNonMedical({ mode: "concierge", date: slot.date, timeStart: minutesToTime(slot.start) });
             }}
           >
             <ConciergeBell aria-hidden="true" className="size-3.5" />
@@ -204,15 +219,6 @@ export function PlannerSlotPopover({
           </Button>
         </div>
       ) : null}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="min-h-9 w-full pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
-        onClick={onClose}
-      >
-        {tx("Отмена", "Abbrechen")}
-      </Button>
     </PlannerPopoverFrame>
   );
 }

@@ -15,6 +15,7 @@ import {
 
 import { appointmentCreateTimes } from "@/pages/appointments/model/date-time";
 import type { AppointmentAdditionalDoctor } from "@/pages/appointments/model/types";
+import { specializationLabelForValue } from "@/pages/providers/model/specialization-labels";
 
 import type { OrderPipelineEstimateService } from "./order-pipeline";
 import type { PlanningDoctor } from "./order-planned-appointments";
@@ -332,9 +333,11 @@ export function conflictDetailText(detail: ConflictDetail, lang: string): string
   const de = lang === "de";
   const range = busySpanLabel;
   const planStart = (other: DraftVisit) =>
-    isMultiDayDraft(other)
-      ? `${shortDayLabel(other.date)} ${minutesToTime(other.start)}`
-      : minutesToTime(other.start);
+    other.allDay
+      ? `${shortDayLabel(other.date)} (${de ? "ganztägig" : "весь день"})`
+      : isMultiDayDraft(other)
+        ? `${shortDayLabel(other.date)} ${minutesToTime(other.start)}`
+        : minutesToTime(other.start);
   switch (detail.kind) {
     case "existing":
       return de
@@ -861,12 +864,33 @@ export function sortDoctorsForEstimateItem(
     .map(({ doctor, rank }) => ({ doctor, fromEstimate: rank < 3 }));
 }
 
+/** A place picked in the grid; `duration` is set only when a range was dragged. */
+export type SlotPlacement = { date: string; start: number; duration?: number; allDay?: boolean };
+
+/** The range between two half-hour slots, whichever way it was dragged; both slots count. */
+export function slotRangePlacement(
+  from: { date: string; start: number },
+  to: { date: string; start: number },
+): SlotPlacement {
+  const forward = from.date < to.date || (from.date === to.date && from.start <= to.start);
+  const [first, last] = forward ? [from, to] : [to, from];
+  const end = Math.min(last.start + GRID_STEP_MINUTES, SAME_DAY_END_MINUTES);
+  const extraDays = last.date > first.date ? daysBetweenDateKeys(first.date, last.date) : 0;
+  return { date: first.date, start: first.start, duration: extraDays * MINUTES_PER_DAY + end - first.start };
+}
+
+export function allDayPlacement(from: string, to: string): SlotPlacement {
+  const [first, last] = from <= to ? [from, to] : [to, from];
+  return { date: first, start: 0, duration: allDayDraftDuration(first, last), allDay: true };
+}
+
 export function newDraft(
   key: string,
   doctor: PlanningDoctor,
   date: string,
   start: number,
   estimateItem?: Pick<PlannerEstimateItem, "visitTitle" | "durationMinutes"> | null,
+  placed?: Pick<SlotPlacement, "duration" | "allDay"> | null,
 ): DraftVisit {
   const targetDuration = estimateItem?.durationMinutes ?? DEFAULT_VISIT_MINUTES;
   return {
@@ -874,8 +898,12 @@ export function newDraft(
     doctor,
     date,
     start,
-    duration: clampDraftDuration(start, targetDuration),
-    title: estimateItem?.visitTitle?.trim() || doctor.specialty?.trim() || doctor.providerName,
+    duration: placed?.duration ?? clampDraftDuration(start, targetDuration),
+    ...(placed?.allDay ? { allDay: true } : {}),
+    title:
+      estimateItem?.visitTitle?.trim() ||
+      specializationLabelForValue(doctor.specialty?.trim() ?? "", [], "de") ||
+      doctor.providerName,
     interpreterNeeded: false,
     interpreterId: "",
     patientPlanText: "",

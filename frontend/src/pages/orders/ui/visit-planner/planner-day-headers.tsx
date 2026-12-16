@@ -25,6 +25,9 @@ type PlannerDayHeadersProps = {
   conflictByDraftKey: ReadonlyMap<string, ConflictDisplay>;
   onSelectDraft: (key: string, day: string) => void;
   onOpenVisit: (id: string, day: string) => void;
+  selectedFrom: string | null;
+  selectedTo: string | null;
+  onAllDayClick: (day: string) => void;
 };
 
 export const PlannerDayHeaders = memo(function PlannerDayHeaders({
@@ -42,21 +45,31 @@ export const PlannerDayHeaders = memo(function PlannerDayHeaders({
   conflictByDraftKey,
   onSelectDraft,
   onOpenVisit,
+  selectedFrom,
+  selectedTo,
+  onAllDayClick,
 }: PlannerDayHeadersProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
 
   return (
     <>
-      <div className="sticky left-0 top-0 z-30 border-b border-border/70 bg-card" />
+      <div
+        data-planner-head=""
+        className="sticky left-0 top-0 z-30 flex items-end justify-end border-b border-border/70 bg-card px-1 pb-1.5 text-right text-[10px] leading-3 text-muted-foreground"
+      >
+        {tx("весь день", "ganztags")}
+      </div>
       {days.map((day) => {
         const bucket = allDayByDay.get(day);
         const stays = bucket?.stays ?? [];
         const dayAllDayDrafts = bucket?.drafts ?? [];
+        const selected = selectedFrom !== null && selectedTo !== null && day >= selectedFrom && day <= selectedTo;
         return (
           <div
             key={day}
-            className="sticky top-0 z-20 border-b border-l border-border/70 bg-card px-1 py-1.5 text-center text-xs font-semibold"
+            data-planner-day-head=""
+            className="sticky top-0 z-20 flex flex-col border-b border-l border-border/70 bg-card px-1 py-1.5 text-center text-xs font-semibold"
           >
             {popoverHeaderDay === day ? (
               <span ref={bindPopoverAnchor} aria-hidden="true" className="pointer-events-none absolute inset-0" />
@@ -76,7 +89,7 @@ export const PlannerDayHeaders = memo(function PlannerDayHeaders({
                     ALL_DAY_CHIP_CLASS,
                     "w-full cursor-pointer border-dashed hover:underline",
                     conflictByDraftKey.has(draft.key) && "ring-2 ring-rose-500",
-                    activeDraftKey === draft.key && "ring-2 ring-orange-500",
+                    activeDraftKey === draft.key && "ring-2 ring-primary",
                   )}
                 >
                   {text}
@@ -103,7 +116,7 @@ export const PlannerDayHeaders = memo(function PlannerDayHeaders({
                     className={cn(
                       ALL_DAY_CHIP_CLASS,
                       "w-full cursor-pointer hover:underline",
-                      activeVisitId === editId && "ring-2 ring-orange-500",
+                      activeVisitId === editId && "ring-2 ring-primary",
                     )}
                   >
                     {text}
@@ -131,6 +144,21 @@ export const PlannerDayHeaders = memo(function PlannerDayHeaders({
                 </span>
               );
             })}
+            <button
+              type="button"
+              data-all-day-slot={day}
+              aria-label={`${plannedDayLabel(day, lang)} — ${tx("добавить приём на весь день", "ganztägigen Termin hinzufügen")}`}
+              disabled={saving}
+              onClick={() => onAllDayClick(day)}
+              className={cn(
+                "group mt-auto h-5 w-full rounded-md border border-dashed border-transparent text-[11px] font-semibold leading-4 text-primary hover:border-primary/60 hover:bg-primary/10 focus-visible:border-primary/60 focus-visible:bg-primary/10 focus-visible:outline-none pointer-coarse:h-8",
+                selected && "border-solid border-primary/60 bg-primary/15",
+              )}
+            >
+              <span className="opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
+                {tx("+ весь день", "+ ganztags")}
+              </span>
+            </button>
           </div>
         );
       })}

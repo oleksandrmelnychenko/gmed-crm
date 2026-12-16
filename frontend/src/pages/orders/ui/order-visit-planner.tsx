@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 
 import { notifyOrderBudgetChanged } from "@/components/order-budget/order-budget";
 import { useOrderBudget } from "@/components/order-budget/order-budget-indicator";
@@ -16,14 +16,17 @@ import {
 import type { PlanningDoctor } from "../model/order-planned-appointments";
 import {
   allDayDraftDurationForEnd,
+  allDayPlacement,
   batchFailureText,
   batchPayload,
   browserPlannerStore,
   buildPlannerEstimateItems,
   busyDateWindows,
+  clampDraftDuration,
   conflictDetailText,
   currentPlannerDraftKey,
   dedupeBusySlots,
+  DEFAULT_VISIT_MINUTES,
   doctorKeyOf,
   draftAllDoctors,
   draftConflictDetails,
@@ -57,6 +60,7 @@ import {
   type PlannerEstimateItem,
   type PlannerWorkType,
   type SavedVisitDraft,
+  type SlotPlacement,
 } from "../model/order-visit-planner";
 import {
   confirmationResetNotice,
@@ -74,6 +78,7 @@ import { PlannerEstimateBar } from "./visit-planner/planner-estimate-bar";
 import { PlannerFooter } from "./visit-planner/planner-footer";
 import { PlannerHeader } from "./visit-planner/planner-header";
 import { PlannerSlotPopover } from "./visit-planner/planner-slot-popover";
+import { useSlotRange } from "./visit-planner/use-slot-range";
 import { PlannerVisitEditorPopover } from "./visit-planner/planner-visit-editor-popover";
 import {
   buildAllDayHeaderBuckets,
@@ -121,6 +126,21 @@ const PlannerTimeAxis = memo(function PlannerTimeAxis() {
     </div>
   );
 });
+
+/** Brings the anchor into the grid's own scroll box; the page around it never moves. */
+function scrollGridTo(grid: HTMLElement, element: HTMLElement) {
+  const box = grid.getBoundingClientRect();
+  const target = element.getBoundingClientRect();
+  const head = grid.querySelector<HTMLElement>("[data-planner-head]");
+  const top = box.top + (head?.offsetHeight ?? 0);
+  const left = box.left + (head?.offsetWidth ?? 0);
+  if (!element.closest("[data-planner-day-head]")) {
+    if (target.top < top) grid.scrollTop -= top - target.top;
+    else if (target.bottom > box.bottom) grid.scrollTop += target.bottom - box.bottom;
+  }
+  if (target.left < left) grid.scrollLeft -= left - target.left;
+  else if (target.right > box.right) grid.scrollLeft += target.right - box.right;
+}
 
 function popoverEditedKey(state: PlannerPopoverState): string | null {
   if (!state) return null;
@@ -191,6 +211,10 @@ type PlannerGridSectionProps = {
   bindPopoverAnchor: (element: HTMLElement | null) => void;
   onSelectHeaderDraft: (key: string, day: string) => void;
   onSlotClick: (day: string, minutes: number) => void;
+  onAllDayClick: (day: string) => void;
+  onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
+  selection: SlotPlacement | null;
+  hoverDuration: number;
   onDrop: (event: DragEvent<HTMLElement>, date: string, start: number) => void;
   onStartDrag: (draftKey: string) => void;
   onOpenDraft: (key: string, day?: string) => void;
@@ -224,6 +248,10 @@ function PlannerGridSection({
   bindPopoverAnchor,
   onSelectHeaderDraft,
   onSlotClick,
+  onAllDayClick,
+  onPointerDown,
+  selection,
+  hoverDuration,
   onDrop,
   onStartDrag,
   onOpenDraft,
@@ -236,11 +264,20 @@ function PlannerGridSection({
   const headerActiveDraftKey = popover?.kind === "draft" ? popover.key : null;
   const headerActiveVisitId = popover?.kind === "visit" ? popover.id : null;
   const popoverHeaderDay = popoverInHeader ? popoverDate : null;
+  const selectionSpan = selection
+    ? draftSpan({ ...selection, duration: selection.duration ?? clampDraftDuration(selection.start, hoverDuration) })
+    : null;
+  const selectionLabel = selectionSpan
+    ? selectionSpan.end_date
+      ? `${selectionSpan.time_start} – ${selectionSpan.end_date.slice(8, 10)}.${selectionSpan.end_date.slice(5, 7)}., ${selectionSpan.time_end}`
+      : `${selectionSpan.time_start}–${selectionSpan.time_end}`
+    : null;
 
   return (
     <div
       ref={gridScrollRef}
-      className="max-h-[36rem] overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] rounded-lg border border-border/70"
+      onPointerDown={onPointerDown}
+      className="max-h-[36rem] select-none overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] rounded-lg border border-border/70"
     >
       <div
         className="grid min-w-[40rem]"
@@ -261,13 +298,15 @@ function PlannerGridSection({
           conflictByDraftKey={conflictByDraftKey}
           onSelectDraft={onSelectHeaderDraft}
           onOpenVisit={onOpenVisit}
+          selectedFrom={selection?.allDay ? selection.date : null}
+          selectedTo={selection?.allDay ? selectionSpan?.end_date ?? selection.date : null}
+          onAllDayClick={onAllDayClick}
         />
         <PlannerTimeAxis />
         {days.map((day, dayIndex) => {
           const column = dayColumns.get(day)!;
           const hasPopover = popoverDate === day;
-          const activeSlotStart =
-            popover?.kind === "slot" && popover.date === day ? popover.start : null;
+          const ghost = selectionSpan && !selection?.allDay ? gridDaySegment(selectionSpan, day) : null;
           const activeDraftKey =
             popover?.kind === "draft" && column.draftKeys.has(popover.key) ? popover.key : null;
           const activeVisitId =
@@ -283,7 +322,10 @@ function PlannerGridSection({
               totalHeight={TOTAL_GRID_HEIGHT}
               existingById={existingById}
               hasPopover={hasPopover}
-              activeSlotStart={activeSlotStart}
+              ghostStart={ghost?.start ?? null}
+              ghostEnd={ghost?.end ?? null}
+              ghostLabel={ghost ? selectionLabel : null}
+              hoverRows={Math.ceil(hoverDuration / GRID_STEP_MINUTES)}
               activeDraftKey={activeDraftKey}
               activeVisitId={activeVisitId}
               openingVisitId={openingVisitOnDay}
@@ -408,13 +450,14 @@ export function OrderVisitPlanner({
     popoverElement.current = element;
   }, []);
   const isMobile = useIsMobile();
+  const gridScrollRef = useRef<HTMLDivElement | null>(null);
   const [popoverAnchor, setPopoverAnchor] = useState<HTMLElement | null>(null);
   const bindPopoverAnchor = useCallback((element: HTMLElement | null) => {
     setPopoverAnchor(element);
-    element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const grid = gridScrollRef.current;
+    if (element && grid) scrollGridTo(grid, element);
   }, []);
   const keepPopoverOpen = useCallback(() => {}, []);
-  const gridScrollRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const el = gridScrollRef.current;
     if (!el) return;
@@ -827,6 +870,7 @@ export function OrderVisitPlanner({
       date: string,
       start: number,
       estimateItem?: PlannerEstimateItem | null,
+      placed?: SlotPlacement,
     ) => {
       if (!doctor || savingRef.current) return;
       const resolvedEstimateItem =
@@ -841,7 +885,7 @@ export function OrderVisitPlanner({
         nextKey.current = nextDraftNumber(restoredDrafts);
       }
       const key = `draft-${nextKey.current++}`;
-      commitDrafts((current) => [...current, newDraft(key, doctor, date, start, resolvedEstimateItem)]);
+      commitDrafts((current) => [...current, newDraft(key, doctor, date, start, resolvedEstimateItem, placed)]);
       setActionError(null);
       setPopover({ kind: "draft", key });
       setSelectedEstimateKey(null);
@@ -1109,6 +1153,24 @@ export function OrderVisitPlanner({
     (date: string, start: number) => setPopover({ kind: "slot", date, start }),
     [setPopover],
   );
+  const handleAllDayClick = useCallback(
+    (day: string) => setPopover({ kind: "slot", ...allDayPlacement(day, day) }),
+    [setPopover],
+  );
+  const handlePlaceInSlot = useCallback(
+    (doctor: PlanningDoctor, slot: SlotPlacement) =>
+      placeDraft(doctor, slot.date, slot.start, undefined, slot),
+    [placeDraft],
+  );
+  const handleRangePicked = useCallback(
+    (range: SlotPlacement) => setPopover({ kind: "slot", ...range }),
+    [setPopover],
+  );
+  const { range: draggedRange, onPointerDown } = useSlotRange({
+    gridRef: gridScrollRef,
+    disabled: saving,
+    onPick: handleRangePicked,
+  });
   const handleOpenDraft = useCallback(
     (key: string, clickedDay?: string) =>
       setPopover(clickedDay ? { kind: "draft", key, day: clickedDay } : { kind: "draft", key }),
@@ -1216,7 +1278,8 @@ export function OrderVisitPlanner({
   const popoverStart = popover?.kind === "slot" ? popover.start : activeAnchor?.start ?? null;
   const popoverInHeader =
     (popover?.kind === "visit" && Boolean(editingVisit?.detail.all_day)) ||
-    (popover?.kind === "draft" && Boolean(activeDraft?.allDay));
+    (popover?.kind === "draft" && Boolean(activeDraft?.allDay)) ||
+    (popover?.kind === "slot" && Boolean(popover.allDay));
   const popoverAnchorStart =
     popover?.kind === "visit" && activeDraft?.allDay && editingVisit && !editingVisit.detail.all_day
       ? draftFromVisit(editingVisit.detail).start
@@ -1261,9 +1324,7 @@ export function OrderVisitPlanner({
       return (
         <PlannerSlotPopover
           {...sharedFrameProps}
-          day={day}
-          slotDate={popover.date}
-          slotStart={popover.start}
+          slot={popover}
           lang={lang}
           draftMode={draftMode}
           doctors={doctors}
@@ -1272,8 +1333,7 @@ export function OrderVisitPlanner({
           timedBusy={timedBusy}
           swatchOf={swatchOf}
           onClearEstimate={clearEstimate}
-          onPlaceDraft={placeDraft}
-          onAddDoctor={onAddDoctor}
+          onPlaceDraft={handlePlaceInSlot}
           onAddNonMedical={onAddNonMedical}
         />
       );
@@ -1312,7 +1372,7 @@ export function OrderVisitPlanner({
   };
 
   return (
-    <div data-testid="order-visit-planner" data-mode={mode} className="space-y-3">
+    <div data-testid="order-visit-planner" data-mode={mode} className="space-y-3 [overflow-anchor:none]">
       <PlannerHeader
         lang={lang}
         draftMode={draftMode}
@@ -1359,6 +1419,10 @@ export function OrderVisitPlanner({
         bindPopoverAnchor={bindPopoverAnchor}
         onSelectHeaderDraft={handleSelectHeaderDraft}
         onSlotClick={handleSlotClick}
+        onAllDayClick={handleAllDayClick}
+        onPointerDown={onPointerDown}
+        selection={draggedRange ?? (popover?.kind === "slot" ? popover : null)}
+        hoverDuration={selectedEstimateItem?.durationMinutes ?? DEFAULT_VISIT_MINUTES}
         onDrop={onDrop}
         onStartDrag={onStartDrag}
         onOpenDraft={handleOpenDraft}

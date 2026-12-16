@@ -21,6 +21,7 @@ const KNOWN_SPECIALIZATIONS: [string[], KnownSpecializationLabels][] = [
   [["general_medicine", "general medicine", "allgemeinmedizin", "общая медицина"], { de: "Allgemeinmedizin", ru: "Общая медицина" }],
   [["gynecology", "gynaecology", "gynäkologie", "gynaekologie", "гинекология"], { de: "Gynäkologie", ru: "Гинекология" }],
   [["hematology", "haematology", "hämatologie", "haematologie", "гематология"], { de: "Hämatologie", ru: "Гематология" }],
+  [["haematologie_und_onkologie", "hämatologie und onkologie", "гематология и онкология"], { de: "Hämatologie und Onkologie", ru: "Гематология и онкология" }],
   [["internal_medicine", "internal medicine", "innere medizin", "innere_medizin", "внутренняя медицина", "внутренние болезни"], { de: "Innere Medizin", ru: "Внутренние болезни" }],
   [["innere_medizin_vorsorge", "innere medizin / vorsorge"], { de: "Innere Medizin / Vorsorge", ru: "Внутренние болезни / профилактика" }],
   [["vorsorge", "prävention", "praevention", "prevention", "preventive medicine", "профилактика"], { de: "Vorsorge", ru: "Профилактика" }],

@@ -14,6 +14,7 @@ import {
   draftDoctorsLabel,
   draftSpanLabel,
   edgeMarkerLabel,
+  GRID_END_MINUTES,
   GRID_STEP_MINUTES,
   minutesToTime,
   scopesLabel,
@@ -65,6 +66,9 @@ function edgeStyleFor(
   };
 }
 
+const GHOST_CLASS =
+  "pointer-events-none absolute inset-x-0.5 z-[1] items-start gap-1 overflow-hidden rounded-md border border-dashed border-primary/60 bg-primary/10 px-1.5 py-0.5 text-[11px] font-semibold leading-4 text-primary";
+
 const PlannerDaySlotGrid = memo(function PlannerDaySlotGrid({
   day,
   dayLabel,
@@ -72,7 +76,9 @@ const PlannerDaySlotGrid = memo(function PlannerDaySlotGrid({
   slots,
   covered,
   taken,
-  activeSlotStart,
+  ghostStart,
+  ghostEnd,
+  hoverRows,
   hasSelectedEstimate,
   saving,
   onSlotClick,
@@ -84,7 +90,9 @@ const PlannerDaySlotGrid = memo(function PlannerDaySlotGrid({
   slots: readonly number[];
   covered: ReadonlySet<number>;
   taken: ReadonlySet<number>;
-  activeSlotStart: number | null;
+  ghostStart: number | null;
+  ghostEnd: number | null;
+  hoverRows: number;
   hasSelectedEstimate: boolean;
   saving: boolean;
   onSlotClick: (day: string, minutes: number) => void;
@@ -102,6 +110,15 @@ const PlannerDaySlotGrid = memo(function PlannerDaySlotGrid({
       {slots.map((minutes) => {
         const isTaken = taken.has(minutes);
         const timeStr = minutesToTime(minutes);
+        const selected = ghostStart !== null && ghostEnd !== null && minutes >= ghostStart && minutes < ghostEnd;
+        let freeRows = 1;
+        while (
+          freeRows < hoverRows &&
+          minutes + freeRows * GRID_STEP_MINUTES < GRID_END_MINUTES &&
+          !covered.has(minutes + freeRows * GRID_STEP_MINUTES)
+        ) {
+          freeRows += 1;
+        }
         return (
           <button
             key={minutes}
@@ -115,18 +132,19 @@ const PlannerDaySlotGrid = memo(function PlannerDaySlotGrid({
             onDragOver={(event) => event.preventDefault()}
             onDrop={(event) => onDrop(event, day, minutes)}
             className={cn(
-              "group block w-full border-b border-border/40 text-left focus-visible:outline-none",
-              isTaken
-                ? "cursor-not-allowed"
-                : "hover:bg-orange-50 focus-visible:bg-orange-50 dark:hover:bg-orange-950/30",
+              "group relative block w-full border-b border-border/40 text-left focus-visible:outline-none",
+              isTaken && "cursor-not-allowed",
               minutes % 60 === 30 && "border-dashed",
-              activeSlotStart === minutes && "bg-orange-100 dark:bg-orange-950/50",
             )}
             style={{ height: ROW_PX }}
           >
             {covered.has(minutes) ? null : (
-              <span className="hidden pl-1.5 text-[11px] font-semibold text-orange-600 group-hover:inline group-focus-visible:inline">
-                {hoverLabel}
+              <span
+                className={cn(GHOST_CLASS, "hidden", !selected && "group-hover:flex group-focus-visible:flex")}
+                style={{ top: 1, height: freeRows * ROW_PX - 3 }}
+              >
+                <span>{hoverLabel}</span>
+                <span className="ml-auto font-normal tabular-nums opacity-70">{timeStr}</span>
               </span>
             )}
           </button>
@@ -310,7 +328,7 @@ const PlannerExistingVisitCard = memo(function PlannerExistingVisitCard({
             ? "cursor-pointer hover:border-teal-400 hover:bg-teal-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-teal-950/60"
             : "cursor-pointer hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-slate-800"
           : "pointer-events-none",
-        isActiveVisit && "ring-2 ring-orange-500",
+        isActiveVisit && "ring-2 ring-primary",
         isOpeningVisit && "opacity-60",
       )}
       style={{
@@ -421,7 +439,10 @@ export type PlannerDayColumnProps = {
   totalHeight: number;
   existingById: ReadonlyMap<string, PlannerEstimateAppointment & Partial<OrderPipelineAppointment>>;
   hasPopover: boolean;
-  activeSlotStart: number | null;
+  ghostStart: number | null;
+  ghostEnd: number | null;
+  ghostLabel: string | null;
+  hoverRows: number;
   activeDraftKey: string | null;
   activeVisitId: string | null;
   openingVisitId: string | null;
@@ -452,7 +473,10 @@ export const PlannerDayColumn = memo(function PlannerDayColumn({
   totalHeight,
   existingById,
   hasPopover,
-  activeSlotStart,
+  ghostStart,
+  ghostEnd,
+  ghostLabel,
+  hoverRows,
   activeDraftKey,
   activeVisitId,
   openingVisitId,
@@ -494,12 +518,27 @@ export const PlannerDayColumn = memo(function PlannerDayColumn({
         slots={slots}
         covered={covered}
         taken={taken}
-        activeSlotStart={activeSlotStart}
+        ghostStart={ghostStart}
+        ghostEnd={ghostEnd}
+        hoverRows={hoverRows}
         hasSelectedEstimate={hasSelectedEstimate}
         saving={saving}
         onSlotClick={onSlotClick}
         onDrop={onDrop}
       />
+      {ghostStart !== null && ghostEnd !== null ? (
+        <div
+          aria-hidden="true"
+          data-testid="order-visit-planner-selection"
+          className={cn(GHOST_CLASS, "flex border-solid bg-primary/15")}
+          style={{
+            top: topOf(ghostStart) + 1,
+            height: ((ghostEnd - ghostStart) / GRID_STEP_MINUTES) * ROW_PX - 3,
+          }}
+        >
+          <span className="tabular-nums">{ghostLabel}</span>
+        </div>
+      ) : null}
 
       {dayBusy.map(({ slot, segment, id }) => {
         const own = slot.scopes.includes("patient");
@@ -576,7 +615,7 @@ export const PlannerDayColumn = memo(function PlannerDayColumn({
         const tone = cn(
           doctorTone,
           conflictByDraftKey.has(draft.key) && "ring-2 ring-rose-500",
-          activeDraftKey === draft.key && "ring-2 ring-orange-500",
+          activeDraftKey === draft.key && "ring-2 ring-primary",
         );
         const open = () => onOpenDraft(draft.key, multiDay ? day : undefined);
         if (segment.edge) {
@@ -612,7 +651,7 @@ export const PlannerDayColumn = memo(function PlannerDayColumn({
               if (!saving) open();
             }}
             className={cn(
-              "absolute z-[5] overflow-hidden rounded border px-1 text-left text-[11px] leading-4 text-foreground",
+              "absolute z-[5] flex items-start overflow-clip rounded border px-1 py-0.5 text-left text-[11px] leading-4 text-foreground",
               tone,
             )}
             style={{
@@ -621,12 +660,14 @@ export const PlannerDayColumn = memo(function PlannerDayColumn({
               ...laneStyleFor(lanes, draft.key),
             }}
           >
-            <span className="font-semibold tabular-nums">
-              {multiDay ? draftSpanLabel(draft) : minutesToTime(draft.start)}
-            </span>{" "}
-            {draftDoctorsLabel(draft)}
-            {draft.title && draft.title !== doctorName(draft.doctor) ? ` · ${draft.title}` : ""}
-            {draft.interpreterNeeded ? ` · ${tx("переводчик", "Dolmetscher")}` : ""}
+            <span className="sticky top-14 min-w-0 break-words">
+              <span className="font-semibold tabular-nums">
+                {multiDay ? draftSpanLabel(draft) : minutesToTime(draft.start)}
+              </span>{" "}
+              {draftDoctorsLabel(draft)}
+              {draft.title && draft.title !== doctorName(draft.doctor) ? ` · ${draft.title}` : ""}
+              {draft.interpreterNeeded ? ` · ${tx("переводчик", "Dolmetscher")}` : ""}
+            </span>
           </button>
         );
       })}

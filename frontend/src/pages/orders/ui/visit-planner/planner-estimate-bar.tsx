@@ -113,7 +113,7 @@ export const PlannerEstimateBar = memo(function PlannerEstimateBar({
                   : isPending
                     ? "border-border bg-card text-foreground hover:border-foreground/45 hover:bg-background"
                     : isDraft
-                      ? "border-orange-300/80 bg-orange-50/60 text-foreground hover:border-orange-400 dark:border-orange-900 dark:bg-orange-950/30"
+                      ? "border-primary/40 bg-primary/5 text-foreground hover:border-primary/70"
                       : "border-border/60 bg-muted/40 text-muted-foreground hover:border-border hover:text-foreground",
               )}
             >
@@ -130,7 +130,7 @@ export const PlannerEstimateBar = memo(function PlannerEstimateBar({
                   aria-hidden="true"
                   className={cn(
                     "size-1.5 shrink-0 rounded-full",
-                    selected ? "bg-background" : "bg-orange-500",
+                    selected ? "bg-background" : "bg-primary",
                   )}
                 />
               ) : (

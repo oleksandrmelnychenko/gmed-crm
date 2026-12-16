@@ -15,10 +15,10 @@ import type { DoctorOption, ProviderSummary } from "@/pages/appointments/model/t
 
 import type { PlanningDoctor } from "../model/order-planned-appointments";
 
-const PROVIDERS_CACHE_TTL_MS = 120_000;
+export const VISIT_PROVIDERS_CACHE_TTL_MS = 120_000;
 
 export const VISIT_PROVIDER_EXCLUDED_TAXONOMY = "medical_pharmacies_supply";
-const VISIT_PROVIDERS_PATH = `/providers?provider_type=medical&exclude_taxonomy_code=${VISIT_PROVIDER_EXCLUDED_TAXONOMY}`;
+export const VISIT_PROVIDERS_PATH = `/providers?provider_type=medical&exclude_taxonomy_code=${VISIT_PROVIDER_EXCLUDED_TAXONOMY}`;
 
 type PlanningDoctorPickerProps = {
   lang: string;
@@ -101,7 +101,7 @@ export function PlanningDoctorPicker({
     if (!open || providers) return;
     const controller = new AbortController();
     apiFetch<(ProviderSummary & { is_active?: boolean })[]>(VISIT_PROVIDERS_PATH, {
-      cacheTtlMs: PROVIDERS_CACHE_TTL_MS,
+      cacheTtlMs: VISIT_PROVIDERS_CACHE_TTL_MS,
       signal: controller.signal,
     })
       .then((rows) => {
