@@ -5,4 +5,5 @@ pub mod interpreter_suggestions;
 pub mod person_fields;
 pub mod rate_limit;
 pub mod security_headers;
+pub mod service_day;
 pub mod video;

@@ -211,9 +211,11 @@ pub(super) async fn scoped_order_detail(
     order_id: Uuid,
     scope: OrderReadScope,
 ) -> Result<serde_json::Value, axum::response::Response> {
+    let appointment_day = gmed_ops_core::service_day::appointment_day_sql("ol");
     let lines_sql = format!(
         r#"SELECT ol.id, ol.description, ol.quantity, ol.currency, ol.status,
-                  ol.delivered_at, ol.service_date, ol.approved_at, ol.cancelled_at,
+                  ol.delivered_at, ol.service_date, {appointment_day} AS appointment_day,
+                  ol.approved_at, ol.cancelled_at,
                   ol.provider_id, pr.name AS provider_name,
                   ol.source_interpreter_report_id,
                   COALESCE(ol.agency_service_key_snapshot, catalog.service_key) AS agency_service_key,
@@ -267,6 +269,7 @@ pub(super) async fn scoped_order_detail(
                 "status": line.try_get::<String, _>("status").unwrap_or_default(),
                 "delivered_at": line.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("delivered_at").unwrap_or_default().map(|v| v.to_rfc3339()),
                 "service_date": line.try_get::<Option<chrono::NaiveDate>, _>("service_date").unwrap_or_default().map(|v| v.to_string()),
+                "appointment_day": line.try_get::<Option<chrono::NaiveDate>, _>("appointment_day").unwrap_or_default().map(|v| v.to_string()),
                 "approved_at": line.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("approved_at").unwrap_or_default().map(|v| v.to_rfc3339()),
                 "cancelled_at": line.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("cancelled_at").unwrap_or_default().map(|v| v.to_rfc3339()),
                 "notes": serde_json::Value::Null,

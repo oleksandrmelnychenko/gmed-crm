@@ -107,6 +107,7 @@ export type Leistung = {
   status: LeistungStatus;
   delivered_at?: string | null;
   service_date?: string | null;
+  appointment_day?: string | null;
   approved_at?: string | null;
   cancelled_at?: string | null;
   cancellation_reason?: string | null;

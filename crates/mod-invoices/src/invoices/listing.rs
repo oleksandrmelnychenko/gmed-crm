@@ -1165,9 +1165,8 @@ pub(super) async fn get_patient_billing_workspace<D: InvoicesDeps>(
                               line.agency_service_unit_label_snapshot,
                               catalog.unit_label
                           ) AS unit,
-                          line.service_date,
+                          {rendered_day} AS service_date,
                           line.service_date_to,
-                          line.delivered_at,
                           line.quantity,
                           COALESCE(line.unit_price_snapshot, line.unit_price) AS unit_price,
                           COALESCE(
@@ -1218,8 +1217,9 @@ pub(super) async fn get_patient_billing_workspace<D: InvoicesDeps>(
                              )
                          )
                      )
-                   ORDER BY COALESCE(line.service_date, (line.delivered_at AT TIME ZONE 'Europe/Berlin')::date),
+                   ORDER BY {rendered_day},
                             line.created_at, line.id"#,
+                rendered_day = gmed_ops_core::service_day::rendered_day_sql("line"),
                 billed = deps.line_billed_sql(),
                 billed_quantity = deps.line_billed_quantity_sql(),
             );
@@ -1262,12 +1262,7 @@ pub(super) async fn get_patient_billing_workspace<D: InvoicesDeps>(
                     deps.order_line_amounts(open, unit_price, vat_rate, discount, pass_through);
                 let service_date = row
                     .try_get::<Option<NaiveDate>, _>("service_date")
-                    .unwrap_or_default()
-                    .or_else(|| {
-                        row.try_get::<Option<DateTime<Utc>>, _>("delivered_at")
-                            .unwrap_or_default()
-                            .map(gmed_doc_engine::app_time::date_of)
-                    });
+                    .unwrap_or_default();
                 open_services.push(json!({
                     "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
                     "order_id": row.try_get::<Uuid, _>("order_id").unwrap_or_default(),

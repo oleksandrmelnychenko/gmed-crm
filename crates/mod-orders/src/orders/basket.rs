@@ -258,7 +258,8 @@ pub(super) async fn list_basket<D: super::OrdersDeps>(
         let sql = format!(
             r#"SELECT line.id, line.description, line.quantity, line.unit_price_snapshot AS unit_price,
                       line.vat_rate_snapshot AS vat_rate, line.discount_percent, line.is_cost_passthrough,
-                      line.status, line.service_date, line.service_date_to, line.invoice_note,
+                      line.status, line.service_date, {appointment_day} AS appointment_day,
+                      line.service_date_to, line.invoice_note,
                       line.outlay_kind, line.patient_billable, line.not_billable_reason,
                       line.external_document_id, line.basket_added_at, line.basket_added_by,
                       line.agency_service_id, line.delivered_at, line.approved_at,
@@ -295,8 +296,10 @@ pub(super) async fn list_basket<D: super::OrdersDeps>(
                WHERE line.order_id = $1
                  AND line.status IN ('delivered', 'approved')
                  AND line.billing_waived_at IS NULL
-               ORDER BY COALESCE(line.service_date, (line.delivered_at AT TIME ZONE 'Europe/Berlin')::date),
+               ORDER BY {rendered_day},
                         line.created_at, line.id"#,
+            appointment_day = gmed_ops_core::service_day::appointment_day_sql("line"),
+            rendered_day = gmed_ops_core::service_day::rendered_day_sql("line"),
             billed = LINE_BILLED_SQL,
             billed_quantity = LINE_BILLED_QUANTITY_SQL,
         );
@@ -529,8 +532,12 @@ pub(super) async fn list_basket<D: super::OrdersDeps>(
         };
         let undated_outlay = pass_through && basket_added_at.is_some();
         let service_date = row
-            .try_get::<Option<NaiveDate>, _>("service_date")
+            .try_get::<Option<NaiveDate>, _>("appointment_day")
             .unwrap_or_default()
+            .or_else(|| {
+                row.try_get::<Option<NaiveDate>, _>("service_date")
+                    .unwrap_or_default()
+            })
             .or_else(|| {
                 if undated_outlay {
                     return None;

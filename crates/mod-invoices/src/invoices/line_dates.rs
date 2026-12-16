@@ -5,9 +5,7 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-use super::document::{
-    ORDER_PLANNED_PERIOD_SQL, ORDER_SERVICE_APPOINTMENT_DAY_SQL, SERVICE_NOT_RENDERED_SQL,
-};
+use super::document::{ORDER_PLANNED_PERIOD_SQL, SERVICE_NOT_RENDERED_SQL};
 use super::final_delivery::NOT_DELIVERED_CREDIT_SOURCE;
 
 pub const SERVICE_DATE_KEY: &str = "service_date";
@@ -58,6 +56,7 @@ where
     if service_ids.is_empty() {
         return Ok(HashMap::new());
     }
+    let appointment_day = gmed_ops_core::service_day::appointment_day_sql("service");
     let sql = format!(
         r#"SELECT service.id,
                   CASE
@@ -78,7 +77,7 @@ where
            FROM order_leistungen service
            LEFT JOIN orders o ON o.id = service.order_id
            CROSS JOIN LATERAL (
-               SELECT {ORDER_SERVICE_APPOINTMENT_DAY_SQL} AS appointment_day,
+               SELECT {appointment_day} AS appointment_day,
                       (service.delivered_at AT TIME ZONE 'Europe/Berlin')::date AS delivered_day
            ) dated
            CROSS JOIN {ORDER_PLANNED_PERIOD_SQL}

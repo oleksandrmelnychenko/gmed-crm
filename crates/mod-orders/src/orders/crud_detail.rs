@@ -148,11 +148,13 @@ pub(super) async fn get_order<D: OrdersDeps>(
     let visible_needs_description = can_view_medical.then_some(needs_description).flatten();
 
     let leistungen_fut = async {
-        sqlx::query(
+        let appointment_day = gmed_ops_core::service_day::appointment_day_sql("ol");
+        let sql = format!(
             r#"SELECT ol.id, ol.description, ol.quantity, ol.unit_price, ol.currency, ol.vat_rate,
                       ol.patient_billable, ol.not_billable_reason,
                       ol.discount_percent,
                       ol.is_cost_passthrough, ol.status, ol.delivered_at, ol.service_date,
+                      {appointment_day} AS appointment_day,
                       ol.basket_added_at,
                       ol.approved_at, ol.notes,
                       ol.cancelled_at, ol.cancellation_reason,
@@ -329,18 +331,19 @@ pub(super) async fn get_order<D: OrdersDeps>(
                ) billing ON true
                LEFT JOIN documents doc ON doc.id = ol.external_document_id
                WHERE ol.order_id = $1
-               ORDER BY ol.created_at"#,
-        )
-        .bind(order_id)
-        .fetch_all(&state.db)
-        .await
-        .map_err(|error| {
-            tracing::error!(error = %error, order_id = %order_id, "load order services");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to load order services",
-            )
-        })
+               ORDER BY ol.created_at"#
+        );
+        sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
+            .bind(order_id)
+            .fetch_all(&state.db)
+            .await
+            .map_err(|error| {
+                tracing::error!(error = %error, order_id = %order_id, "load order services");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to load order services",
+                )
+            })
     };
 
     let specialty_names_fut = async {
@@ -409,6 +412,7 @@ pub(super) async fn get_order<D: OrdersDeps>(
                 "status": l.try_get::<String, _>("status").unwrap_or_default(),
                 "delivered_at": l.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("delivered_at").unwrap_or_default().map(|v| v.to_rfc3339()),
                 "service_date": l.try_get::<Option<chrono::NaiveDate>, _>("service_date").unwrap_or_default().map(|v| v.to_string()),
+                "appointment_day": l.try_get::<Option<chrono::NaiveDate>, _>("appointment_day").unwrap_or_default().map(|v| v.to_string()),
                 "approved_at": l.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("approved_at").unwrap_or_default().map(|v| v.to_rfc3339()),
                 "cancelled_at": l.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("cancelled_at").unwrap_or_default().map(|v| v.to_rfc3339()),
                 "cancellation_reason": l.try_get::<Option<String>, _>("cancellation_reason").unwrap_or_default(),

@@ -163,7 +163,11 @@ export function ScopedOrderDetail({
                             {labels.markDelivered}
                           </Button>
                         ) : (
-                          formatDate(line.delivered_at)
+                          formatDate(
+                            line.delivered_at
+                              ? line.appointment_day || line.service_date || line.delivered_at
+                              : null,
+                          )
                         )}
                       </td>
                     </tr>

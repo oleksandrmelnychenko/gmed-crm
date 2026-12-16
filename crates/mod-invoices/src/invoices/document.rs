@@ -157,6 +157,7 @@ pub(super) async fn load_invoice_service_period(
     let mut service_days = concierge_service_days(line_items);
     let source_line_ids = super::extract_source_line_ids(line_items);
     if !source_line_ids.is_empty() {
+        let appointment_day = gmed_ops_core::service_day::appointment_day_sql("service");
         let sql = format!(
             r#"SELECT min(days.first_day) AS first_day, max(days.last_day) AS last_day
                FROM (
@@ -171,7 +172,7 @@ pub(super) async fn load_invoice_service_period(
                    FROM order_leistungen service
                    LEFT JOIN orders o ON o.id = service.order_id
                    CROSS JOIN LATERAL (
-                       SELECT {ORDER_SERVICE_APPOINTMENT_DAY_SQL} AS appointment_day,
+                       SELECT {appointment_day} AS appointment_day,
                               (service.delivered_at AT TIME ZONE 'Europe/Berlin')::date
                                   AS delivered_day
                    ) dated
@@ -309,40 +310,6 @@ fn day_span(days: &[NaiveDate]) -> Option<(NaiveDate, NaiveDate)> {
     days.iter().min().copied().zip(days.iter().max().copied())
 }
 
-pub(crate) const ORDER_SERVICE_DAY_SQL: &str = r#"COALESCE(
-    (SELECT appointment.date FROM appointments appointment
-      WHERE appointment.id = service.source_medical_appointment_id
-        AND appointment.status <> 'cancelled'),
-    (SELECT appointment.date
-       FROM interpreter_reports report
-       JOIN appointments appointment ON appointment.id = report.appointment_id
-      WHERE report.id = service.source_interpreter_report_id
-        AND appointment.status <> 'cancelled'),
-    (SELECT appointment.date
-       FROM order_service_groups service_group
-       JOIN appointments appointment ON appointment.id = service_group.appointment_id
-      WHERE service_group.id = service.source_service_group_id
-        AND appointment.status <> 'cancelled'),
-    service.service_date,
-    (service.delivered_at AT TIME ZONE 'Europe/Berlin')::date
-)"#;
-
-pub(super) const ORDER_SERVICE_APPOINTMENT_DAY_SQL: &str = r#"COALESCE(
-    (SELECT appointment.date FROM appointments appointment
-      WHERE appointment.id = service.source_medical_appointment_id
-        AND appointment.status <> 'cancelled'),
-    (SELECT appointment.date
-       FROM interpreter_reports report
-       JOIN appointments appointment ON appointment.id = report.appointment_id
-      WHERE report.id = service.source_interpreter_report_id
-        AND appointment.status <> 'cancelled'),
-    (SELECT appointment.date
-       FROM order_service_groups service_group
-       JOIN appointments appointment ON appointment.id = service_group.appointment_id
-      WHERE service_group.id = service.source_service_group_id
-        AND appointment.status <> 'cancelled')
-)"#;
-
 pub(super) const SERVICE_NOT_RENDERED_SQL: &str = r#"(
     (( service.status = 'planned'
        OR (service.status = 'invoiced'
@@ -402,10 +369,11 @@ async fn load_rendered_service_period(
     if source_line_ids.is_empty() {
         return Ok(None);
     }
+    let rendered_day = gmed_ops_core::service_day::rendered_day_sql("service");
     let sql = format!(
         r#"SELECT min(service_day) AS first_day, max(service_day) AS last_day
            FROM (
-               SELECT {ORDER_SERVICE_DAY_SQL} AS service_day
+               SELECT {rendered_day} AS service_day
                FROM order_leistungen service
                WHERE service.id = ANY($1)
                  AND service.status <> 'cancelled'
@@ -420,7 +388,7 @@ async fn load_rendered_service_period(
                  AND NOT {SERVICE_NOT_RENDERED_SQL}
                UNION ALL
                -- A planned block rendered by its delivered units: their days.
-               SELECT {ORDER_SERVICE_DAY_SQL}
+               SELECT {rendered_day}
                FROM order_leistungen block
                JOIN order_leistungen service
                  ON service.order_id = block.order_id

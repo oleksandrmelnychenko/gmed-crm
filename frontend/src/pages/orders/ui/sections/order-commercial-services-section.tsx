@@ -427,8 +427,10 @@ export function OrderCommercialServicesSection({
                 !leistung.source_medical_appointment_id &&
                 !leistung.source_service_group_id &&
                 invoiceReferences.length === 0;
-              const deliveredDisplay = leistung.service_date
-                ? formatAppDate(leistung.service_date) || leistung.service_date
+              const renderedDay =
+                leistung.appointment_day || leistung.service_date;
+              const deliveredDisplay = renderedDay
+                ? formatAppDate(renderedDay) || renderedDay
                 : formatDateTimeLabel(leistung.delivered_at);
               const detailsExpanded = Boolean(expandedLeistungIds[leistung.id]);
               const lineNotes = readableServiceLineNotes(leistung.notes, lang);

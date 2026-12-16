@@ -1353,6 +1353,64 @@ impl Case {
 }
 
 #[tokio::test]
+async fn reported_hours_carry_the_day_of_the_visit_not_of_the_approval() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let mut lines = Vec::new();
+    for days_back in [2, 9, 5, 14] {
+        let (_, line) = case.reported_line(2.0, days_back).await;
+        lines.push((line, days_back));
+    }
+
+    let basket = case.basket(&case.billing).await;
+    for (line, days_back) in &lines {
+        assert_eq!(item(&basket, *line)["service_date"], days_ago(*days_back));
+    }
+    let shown = basket["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["service_date"].as_str())
+        .collect::<Vec<_>>();
+    assert!(shown.is_sorted(), "{shown:?}");
+
+    let (status, order) = call(
+        &case.ctx.app,
+        "GET",
+        &format!("/api/v1/orders/{}", case.order_id),
+        &case.manager,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{order:?}");
+    for (line, days_back) in &lines {
+        let entry = order["leistungen"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == line.to_string())
+            .unwrap();
+        assert_eq!(entry["appointment_day"], days_ago(*days_back));
+    }
+
+    let (status, queue) = call(
+        &case.ctx.app,
+        "GET",
+        &format!(
+            "/api/v1/basket-billing-queue?patient_id={}",
+            case.patient_id
+        ),
+        &case.billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{queue:?}");
+    assert_eq!(queue["items"][0]["first_day"], days_ago(14), "{queue:?}");
+    assert_eq!(queue["items"][0]["last_day"], days_ago(2), "{queue:?}");
+}
+
+#[tokio::test]
 async fn billing_part_of_reported_hours_splits_the_item_and_keeps_the_report() {
     let Some(case) = case().await else {
         return;
