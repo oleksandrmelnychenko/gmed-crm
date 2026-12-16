@@ -64,7 +64,7 @@ export function ChatSidebar({
         activePeer ? "hidden md:flex" : "flex",
       )}
     >
-      <div className="flex items-center justify-between border-b px-3 py-2">
+      <div className="flex min-h-14 items-center justify-between border-b px-3 py-2">
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <SectionHeading icon={MessageSquare}>{t.chat_title}</SectionHeading>
         </h2>
@@ -223,7 +223,7 @@ export function ChatSidebar({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate text-sm font-medium">{c.name}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground sm:text-[10px]">
+                  <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground sm:text-[10px]">
                     {isPatientUser ? portalChatTime(c.last_at) : timeAgo(c.last_at, lang)}
                   </span>
                 </div>

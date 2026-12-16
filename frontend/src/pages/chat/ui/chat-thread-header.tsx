@@ -40,7 +40,7 @@ export function ChatThreadHeader({
 }) {
   return (
     <>
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b px-2.5 py-2 sm:gap-3 sm:px-3">
+      <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-2.5 py-2 sm:gap-3 sm:px-3">
         <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
           <button
             type="button"
@@ -67,26 +67,26 @@ export function ChatThreadHeader({
                 <ShieldCheck className="size-3.5 sm:size-3" aria-hidden="true" />
                 <span className="hidden sm:inline">{t.chat_server_encryption_label}</span>
               </span>
-            </p>
-            <p
-              className={cn(
-                "truncate text-[11px] text-muted-foreground sm:text-[10px]",
-                connectionStatus === "connected" && "hidden sm:block",
-              )}
-              aria-live="polite"
-              title={
-                connectionStatus !== "connected"
-                  ? t.chat_connection_polling
-                  : t.uiText.chat_connection_own_hint
-              }
-            >
-              {connectionStatus === "connected"
-                ? t.chat_connection_connected
-                : connectionStatus === "reconnecting"
-                  ? t.chat_connection_reconnecting
-                  : connectionStatus === "offline"
-                    ? t.chat_connection_offline
-                    : t.chat_connection_connecting}
+              <span
+                className={cn(
+                  "min-w-0 truncate before:mr-1.5 before:content-['·']",
+                  connectionStatus === "connected" && "sr-only",
+                )}
+                aria-live="polite"
+                title={
+                  connectionStatus !== "connected"
+                    ? t.chat_connection_polling
+                    : t.uiText.chat_connection_own_hint
+                }
+              >
+                {connectionStatus === "connected"
+                  ? t.chat_connection_connected
+                  : connectionStatus === "reconnecting"
+                    ? t.chat_connection_reconnecting
+                    : connectionStatus === "offline"
+                      ? t.chat_connection_offline
+                      : t.chat_connection_connecting}
+              </span>
             </p>
           </div>
         </div>
@@ -102,7 +102,7 @@ export function ChatThreadHeader({
           data-testid="chat-mobile-search-toggle"
           onClick={onToggleMobileSearch}
           className={cn(
-            "flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden [@media(max-height:520px)]:flex",
+            "flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:size-9 pointer-coarse:size-11",
             (mobileSearchOpen || Boolean(messageSearch)) && "bg-muted text-foreground",
           )}
         >
@@ -119,7 +119,7 @@ export function ChatThreadHeader({
           "shrink-0 border-b px-3 py-2 sm:px-5",
           mobileSearchOpen || Boolean(messageSearch)
             ? "block"
-            : "hidden md:block [@media(max-height:520px)]:hidden",
+            : "hidden",
         )}
       >
         <div className="relative">
@@ -143,9 +143,6 @@ export function ChatThreadHeader({
             </button>
           ) : null}
         </div>
-        <p className="mt-1 text-xs text-muted-foreground sm:text-[10px]">
-          {t.chat_search_loaded_history}
-        </p>
       </div>
     </>
   );

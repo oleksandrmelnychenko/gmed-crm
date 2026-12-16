@@ -225,7 +225,6 @@ export interface AdminSystemTranslations {
   chat_connection_polling: string;
   chat_message_history: string;
   chat_search_messages: string;
-  chat_search_loaded_history: string;
   chat_no_message_matches: string;
   chat_load_older: string;
   chat_connection_connecting: string;
@@ -233,7 +232,6 @@ export interface AdminSystemTranslations {
   chat_connection_reconnecting: string;
   chat_connection_offline: string;
   chat_secure_attachment_unscanned: string;
-  chat_composer_keyboard_hint: string;
   chat_start_conversation: string;
   chat_message_sending: string;
   chat_message_failed: string;

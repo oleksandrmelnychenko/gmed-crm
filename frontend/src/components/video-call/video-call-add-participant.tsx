@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { UserPlus } from "lucide-react";
 
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { SectionHeading } from "@/components/ui/section-heading";
 import { toast } from "@/components/ui/toast";
 import { useLang } from "@/lib/i18n";
 import type { VideoCall } from "@/lib/video-call/api";
@@ -61,7 +63,7 @@ export function VideoCallAddParticipant({
       }}
     >
       <DialogContent className="sm:max-w-lg">
-        <DialogTitle>{staffTexts.add_participant}</DialogTitle>
+        <DialogTitle><SectionHeading icon={UserPlus}>{staffTexts.add_participant}</SectionHeading></DialogTitle>
         {open ? (
           <AddParticipantForm
             call={call}

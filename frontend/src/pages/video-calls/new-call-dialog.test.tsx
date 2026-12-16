@@ -28,6 +28,11 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogTitle: ({ children }: { children?: ReactNode }) => <h2>{children}</h2>,
 }));
 
+// The harness has no React context; the heading's icon reads one.
+vi.mock("@/components/ui/section-heading", () => ({
+  SectionHeading: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+}));
+
 const latestPickerProps = vi.hoisted(() => ({
   current: null as null | {
     refused: string[];

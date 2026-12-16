@@ -8,6 +8,7 @@ import {
   Play,
   ShieldCheck,
   Trash2,
+  Video,
 } from "lucide-react";
 
 import { Banner } from "@/components/ui-shell";
@@ -250,7 +251,7 @@ export function VideoCallDetailDialog({
     <Dialog open={callId !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <div className="grid gap-1">
-          <DialogTitle>{details?.title || staffTexts.call_details}</DialogTitle>
+          <DialogTitle><SectionHeading icon={Video}>{details?.title || staffTexts.call_details}</SectionHeading></DialogTitle>
           {details ? (
             <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs tabular-nums">
               <span>

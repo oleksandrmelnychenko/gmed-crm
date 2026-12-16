@@ -247,7 +247,6 @@ export const adminSystemDe: AdminSystemTranslations = {
   chat_connection_polling: "Nachrichten werden alle 5 Sekunden aktualisiert, während die Verbindung wiederhergestellt wird.",
   chat_message_history: "Nachrichtenverlauf",
   chat_search_messages: "Nachrichten durchsuchen",
-  chat_search_loaded_history: "Die Suche bleibt lokal im geladenen Verlauf.",
   chat_no_message_matches: "Keine Treffer im geladenen Verlauf.",
   chat_load_older: "Ältere Nachrichten laden",
   chat_connection_connecting: "Verbindung wird hergestellt…",
@@ -256,7 +255,6 @@ export const adminSystemDe: AdminSystemTranslations = {
   chat_connection_offline: "Offline",
   chat_secure_attachment_unscanned:
     "Älterer Anhang mit Ende-zu-Ende-Verschlüsselung: nicht auf Malware geprüft.",
-  chat_composer_keyboard_hint: "Enter sendet · Shift+Enter fügt eine Zeile ein",
   chat_start_conversation: "Unterhaltung starten",
   chat_message_sending: "Wird gesendet…",
   chat_message_failed: "Nicht gesendet",

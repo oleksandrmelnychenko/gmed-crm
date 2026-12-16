@@ -1,8 +1,11 @@
+import { Video } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { SectionHeading } from "@/components/ui/section-heading";
 import { SelectField, type SelectFieldOption } from "@/components/ui/select-field";
+import { Banner } from "@/components/ui-shell";
 import type { EnterChoice } from "@/lib/video-call/call-store";
 import { openCameraPreview } from "@/lib/video-call/livekit-room";
 import { initialsOf, otherPartyLabel, type CallScreen } from "@/lib/video-call/view-model";
@@ -126,16 +129,18 @@ export function VideoCallPrejoinView({
         closeLabel={texts.leave}
         className="sm:max-w-md"
       >
-        <div className="grid gap-1">
-          <DialogTitle>{screen.isStaff ? texts.call : texts.call_with_gmed}</DialogTitle>
+        <DialogHeader>
+          <DialogTitle>
+            <SectionHeading icon={Video}>{screen.isStaff ? texts.call : texts.call_with_gmed}</SectionHeading>
+          </DialogTitle>
           {name ? <DialogDescription>{name}</DialogDescription> : null}
-        </div>
+        </DialogHeader>
 
-        <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-lg border border-border bg-muted">
+        <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-muted/40">
           {showPreview ? (
             <video ref={previewRef} autoPlay playsInline muted className="size-full -scale-x-100 object-cover" />
           ) : (
-            <span aria-hidden="true" className="flex size-16 items-center justify-center rounded-full bg-background text-xl font-semibold text-foreground">
+            <span aria-hidden="true" className="flex size-16 items-center justify-center rounded-full bg-primary/10 text-xl font-semibold text-primary">
               {initialsOf(name || texts.you)}
             </span>
           )}
@@ -170,33 +175,32 @@ export function VideoCallPrejoinView({
           </p>
         ) : null}
         {errorText ? (
-          <p role="alert" className="text-sm text-destructive">
+          <Banner tone="error" withIcon>
             {errorText}
-          </p>
+          </Banner>
         ) : null}
 
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <DialogFooter>
           {connecting ? (
             // The join is under way: the call's own «Выйти» is the way out.
-            <Button type="button" variant="outline" size="lg" aria-label={texts.leave} onClick={onLeave}>
+            <Button type="button" variant="outline" aria-label={texts.leave} onClick={onLeave}>
               {texts.leave}
             </Button>
           ) : null}
           {denied ? (
-            <Button type="button" variant="outline" size="lg" aria-label={texts.retry} onClick={onRetry} disabled={busy}>
+            <Button type="button" variant="outline" aria-label={texts.retry} onClick={onRetry} disabled={busy}>
               {texts.retry}
             </Button>
           ) : null}
           <Button
             type="button"
-            size="lg"
             aria-label={texts.enter}
             onClick={onEnter}
             disabled={waiting || busy}
           >
             {texts.enter}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

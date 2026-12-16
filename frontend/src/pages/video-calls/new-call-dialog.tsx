@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Video } from "lucide-react";
 
 import {
   VideoCallPeoplePicker,
@@ -8,6 +9,7 @@ import {
   type PeoplePickerSelection,
 } from "@/components/video-call/video-call-people-picker";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { SectionHeading } from "@/components/ui/section-heading";
 import { toast } from "@/components/ui/toast";
 import type { VideoCallPhase, VideoCallStore } from "@/lib/video-call/call-store";
 import type { VideoCallStaffTexts, VideoCallTexts } from "@/lib/video-call/texts";
@@ -52,7 +54,7 @@ export function NewCallDialog({
       }}
     >
       <DialogContent className="sm:max-w-lg">
-        <DialogTitle>{staffTexts.new_call}</DialogTitle>
+        <DialogTitle><SectionHeading icon={Video}>{staffTexts.new_call}</SectionHeading></DialogTitle>
         {/* Mounted only while open: every opening starts with an empty choice. */}
         {open ? (
           <NewCallForm

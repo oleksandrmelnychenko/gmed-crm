@@ -841,6 +841,25 @@ test.describe("chat secure flows", () => {
     expect(api.getMessages().at(-1)?.message).toBe("Plain hello for the server");
   });
 
+  test("the message search opens from the thread header and closes empty", async ({ page }) => {
+    const [myKey, peerKey] = await Promise.all([generateLocalMessageKey(), generateLocalMessageKey()]);
+    await installSecureChatApiMocks(page, myKey, peerKey, { peerHasKey: false });
+    await openCeoChat(page);
+    const search = page.getByPlaceholder("Nachrichten durchsuchen");
+    const toggle = page.getByTestId("chat-mobile-search-toggle");
+    await expect(search).toBeHidden();
+    await page.getByPlaceholder(/Nachricht eingeben/i).fill("Plain hello for the server");
+    await page.locator("form button[type='submit']").click();
+    await expect(page.getByText("Gesendet", { exact: true })).toBeVisible();
+    await toggle.click();
+    await expect(search).toBeFocused();
+    await search.fill("no such message");
+    await expect(page.getByTestId("chat-message-history").getByText("Plain hello for the server", { exact: true })).toHaveCount(0);
+    await toggle.click();
+    await expect(search).toBeHidden();
+    await expect(page.getByTestId("chat-message-history").getByText("Plain hello for the server", { exact: true })).toBeVisible();
+  });
+
   test("CEO and care manager read each other's messages in separate browser sessions", async ({ page, browser, baseURL }) => {
     const [ceoKey, managerKey] = await Promise.all([generateLocalMessageKey(), generateLocalMessageKey()]);
     const ceo = await installSecureChatApiMocks(page, ceoKey, managerKey);
@@ -1256,6 +1275,7 @@ test.describe("chat secure flows", () => {
     const api = await installSecureChatApiMocks(page, myKey, peerKey);
     await openCeoChat(page);
     await expect(page.getByTestId("chat-message-history").getByText("Secure history bootstrap")).toBeVisible();
+    await page.getByTestId("chat-mobile-search-toggle").click();
     await page.getByPlaceholder("Nachrichten durchsuchen").fill("no matches here");
     await expect(page.getByText("Keine Treffer im geladenen Verlauf.")).toBeVisible();
     let releaseRefresh!: () => void;

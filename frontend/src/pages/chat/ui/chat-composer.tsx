@@ -238,8 +238,7 @@ export function ChatComposer({
           rows={1}
           maxLength={10_000}
           aria-label={t.chat_type_message}
-          aria-describedby="chat-composer-keyboard-hint"
-          className="min-h-11 max-h-28 min-w-0 flex-1 resize-none rounded-xl border border-input bg-transparent px-2.5 py-2.5 text-base leading-5 outline-none placeholder:truncate placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:px-3 md:min-h-10 md:py-2 md:text-sm pointer-coarse:min-h-11 pointer-coarse:py-2.5 pointer-coarse:text-base"
+          className="min-h-11 max-h-28 min-w-0 flex-1 resize-none rounded-lg border border-input bg-field px-2.5 py-2.5 text-base leading-5 outline-none placeholder:truncate placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:px-3 md:min-h-10 md:py-2 md:text-sm pointer-coarse:min-h-11 pointer-coarse:py-2.5 pointer-coarse:text-base"
         />
         <button
           type="submit"
@@ -250,12 +249,6 @@ export function ChatComposer({
         >
           {sending ? <LoaderCircle className="size-4 animate-spin" /> : <Send className="size-4" />}
         </button>
-        <p
-          id="chat-composer-keyboard-hint"
-          className="hidden basis-full pr-1 text-right text-[10px] text-muted-foreground sm:block pointer-coarse:hidden [@media(max-height:520px)]:hidden"
-        >
-          {t.chat_composer_keyboard_hint}
-        </p>
       </form>
     </>
   );

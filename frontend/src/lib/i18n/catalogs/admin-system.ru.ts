@@ -247,7 +247,6 @@ export const adminSystemRu: AdminSystemTranslations = {
   chat_connection_polling: "Обновляем сообщения каждые 5 секунд, пока восстанавливается соединение.",
   chat_message_history: "История сообщений",
   chat_search_messages: "Поиск в сообщениях",
-  chat_search_loaded_history: "Поиск выполняется локально в загруженной истории.",
   chat_no_message_matches: "В загруженной истории совпадений нет.",
   chat_load_older: "Загрузить предыдущие сообщения",
   chat_connection_connecting: "Подключение…",
@@ -256,7 +255,6 @@ export const adminSystemRu: AdminSystemTranslations = {
   chat_connection_offline: "Нет соединения",
   chat_secure_attachment_unscanned:
     "Старое вложение со сквозным шифрованием: не проверялось антивирусом.",
-  chat_composer_keyboard_hint: "Enter — отправить · Shift+Enter — новая строка",
   chat_start_conversation: "Начать разговор",
   chat_message_sending: "Отправляется…",
   chat_message_failed: "Не отправлено",

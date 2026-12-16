@@ -178,7 +178,7 @@ export function ChatMessageList({
                   {isPatientUser ? (
                     <PortalDateChip>{formatChatDay(m.created_at)}</PortalDateChip>
                   ) : (
-                    <span>{formatChatDay(m.created_at)}</span>
+                    <span className="rounded-full border border-border/70 bg-card px-2 py-0.5 font-mono tabular-nums">{formatChatDay(m.created_at)}</span>
                   )}
                   <span className="h-px flex-1 bg-border" />
                 </div>
@@ -207,7 +207,7 @@ export function ChatMessageList({
                       "max-w-[85%] whitespace-pre-wrap wrap-anywhere rounded-2xl px-3.5 py-2 text-sm leading-5 sm:max-w-[70%]",
                       mine
                         ? cn(
-                            "bg-foreground text-background",
+                            "bg-primary/10 text-foreground",
                             groupedWithPrevious && "rounded-tr-md",
                             groupedWithNext && "rounded-br-md",
                           )
@@ -276,7 +276,7 @@ export function ChatMessageList({
                     </span>
                   ) : null}
                   {!groupedWithNext && m.delivery_state !== "sending" ? (
-                    <span>
+                    <span className="font-mono tabular-nums">
                       {isPatientUser ? (
                         <time
                           dateTime={m.created_at}
