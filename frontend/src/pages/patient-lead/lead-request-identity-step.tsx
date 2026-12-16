@@ -72,17 +72,18 @@ export function IdentityStep({ request, text, lang, enqueue, onChange, missing, 
               enqueue={enqueue}
               onChange={onChange}
               title={forChild ? text.childDocumentTitle : undefined}
-            />
-            {staffMode ? (
-              <StaffIdentityDataSection
-                request={request}
-                text={text}
-                lang={lang}
-                enqueue={enqueue}
-                onChange={onChange}
-                onSaveState={parts.on("identification")}
-              />
-            ) : null}
+            >
+              {staffMode ? (
+                <StaffIdentityDataSection
+                  request={request}
+                  text={text}
+                  lang={lang}
+                  enqueue={enqueue}
+                  onChange={onChange}
+                  onSaveState={parts.on("identification")}
+                />
+              ) : null}
+            </IdentityDocumentSection>
           </div>
         ) : null}
         {parentOfMinor ? (

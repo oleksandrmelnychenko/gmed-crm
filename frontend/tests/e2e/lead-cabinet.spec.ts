@@ -3354,6 +3354,31 @@ test.describe("the client's form filled in by staff", () => {
     await expect(page.getByTestId("lead-request-submit")).toHaveCount(0);
   });
 
+  test("the document data stand in the card of the scan, and a locked date keeps its frame", async ({ page }, testInfo) => {
+    await setup(page, "lead", {
+      prepare: (request) => {
+        request.submitted_at = "2026-10-03T09:30:00Z";
+        request.identity_documents.push({
+          id: "doc-scan", file_name: "ausweis.png", uploaded_at: "2026-10-03T09:00:00Z", status: "accepted", can_delete: false,
+        });
+        Object.assign(request.identification as Record<string, unknown>, {
+          id_document_type: "id_card", id_document_number: "TEST123", id_issued_on: "2020-11-11", id_valid_until: "2028-11-11",
+        });
+      },
+    });
+    await signInAsStaff(page);
+    await page.goto("/leads/lead-1/client-form");
+    await step(page, "identity");
+    const card = page.getByTestId("lead-request-identity").locator("[data-cabinet-section]");
+    await expect(card.getByTestId("lead-request-recognition")).toBeVisible();
+    await expect(card.getByTestId("lead-request-identity-data")).toBeVisible();
+    const hidden = page.locator("#lead-request-id_issued_on");
+    await expect(hidden).toBeDisabled();
+    await expect(hidden).toHaveCSS("opacity", "0");
+    await page.setViewportSize({ width: 1280, height: 1400 });
+    await card.screenshot({ path: testInfo.outputPath("identity-card.png") });
+  });
+
   test("staff go on past an empty required field with the second press of Weiter (owner 2026-10-29: the answers come in several calls)", async ({ page }) => {
     await setup(page, "lead", { prepare: filledFirstStep(["legal_sex"]) });
     await signInAsStaff(page);

@@ -23,14 +23,15 @@
   --cabinet-disabled-border: color-mix(in oklch, var(--foreground) 18%, var(--card));
 }
 
-.patient-request-wizard :is(input, textarea, select, button):disabled,
+/* The date field keeps a hidden input over its sections: shown, it covers the frame and the icon. */
+.patient-request-wizard :is(input:not([data-slot="picker-input"]), textarea, select, button):disabled,
 .patient-request-wizard [aria-disabled="true"] {
   opacity: 1;
   color: var(--cabinet-disabled-text);
   -webkit-text-fill-color: var(--cabinet-disabled-text);
 }
 
-.patient-request-wizard :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select, button):disabled,
+.patient-request-wizard :is(input:not([type="checkbox"]):not([type="radio"]):not([data-slot="picker-input"]), textarea, select, button):disabled,
 .patient-request-wizard [role="combobox"][aria-disabled="true"] {
   background-color: var(--muted);
   border-color: var(--cabinet-disabled-border);
@@ -65,8 +66,8 @@
   border-color: var(--cabinet-disabled-border) !important;
 }
 
-.patient-request-wizard [data-slot="picker-root"][data-disabled] :is([data-slot="picker-sections"], [data-slot="picker-segment"], [data-slot="picker-input"]),
-.patient-request-wizard fieldset:disabled :is([data-slot="picker-sections"], [data-slot="picker-segment"], [data-slot="picker-input"]) {
+.patient-request-wizard [data-slot="picker-root"][data-disabled] :is([data-slot="picker-sections"], [data-slot="picker-segment"]),
+.patient-request-wizard fieldset:disabled :is([data-slot="picker-sections"], [data-slot="picker-segment"]) {
   color: var(--cabinet-disabled-text);
   -webkit-text-fill-color: var(--cabinet-disabled-text);
   opacity: 1;

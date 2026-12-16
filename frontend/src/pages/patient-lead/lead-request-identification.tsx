@@ -426,6 +426,7 @@ export const IdentityDocumentSection = memo(function IdentityDocumentSection({
   intro,
   bare: bareProp,
   documents,
+  children,
 }: {
   request: LeadRequest;
   text: LeadRequestText;
@@ -435,6 +436,7 @@ export const IdentityDocumentSection = memo(function IdentityDocumentSection({
   intro?: string;
   bare?: boolean;
   documents?: LeadRequest["identity_documents"];
+  children?: ReactNode;
 }) {
   const bare = bareProp ?? false;
   const consentReady = consentGiven(request, INQUIRY_CONSENT);
@@ -562,6 +564,7 @@ export const IdentityDocumentSection = memo(function IdentityDocumentSection({
           onRemove={(documentId) => void remove(documentId)}
         />
       </div>
+      {children}
     </>
   );
   return bare ? body : (

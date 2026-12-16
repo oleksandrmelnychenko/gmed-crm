@@ -379,6 +379,32 @@ test("a slow older answer about who fills in the data does not undo a newer swit
   await expect(patient).toHaveAttribute("aria-checked", "true");
 });
 
+test("the switch of who fills in the data neither moves nor falls back while the data is re-read", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  const { calls } = await mount(page, { lang: "ru" });
+  const mode = page.getByTestId("step1-fill-mode");
+  const patient = mode.getByRole("radio", { name: "Заполнит пациент" });
+  await expect(patient).toBeVisible();
+  await page.route("**/portal-intake", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await route.fallback();
+  });
+  const widths = () => mode.getByRole("radio").evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().width * 10) / 10));
+  const before = await widths();
+  await patient.evaluate((node) => {
+    const seen: (string | null)[] = [];
+    (window as unknown as { seenModes: (string | null)[] }).seenModes = seen;
+    new MutationObserver(() => seen.push(node.getAttribute("aria-checked"))).observe(node, { attributes: true, attributeFilter: ["aria-checked"] });
+  });
+  const reads = calls.intakeReads;
+  await patient.click();
+  await expect(patient).toHaveAttribute("aria-checked", "true");
+  expect(await widths()).toEqual(before);
+  await expect.poll(() => calls.intakeReads).toBeGreaterThan(reads);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  expect(await page.evaluate(() => (window as unknown as { seenModes: (string | null)[] }).seenModes)).toEqual(["true"]);
+});
+
 test("a minor's parents: the custody has a caption and the child's phone is optional", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
   await mount(page, { lang: "ru", ...minorWithParents() });

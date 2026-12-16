@@ -75,6 +75,7 @@ export function useLeadStep1Portal({
     void setLeadStep1FillMode(leadId, pending).then(
       () => {
         if (request === modeRequestRef.current) {
+          setIntake((current) => (current && current.lead_id === leadId ? { ...current, fill_mode: pending } : current));
           setLocalState((current) =>
             current.leadId === leadId ? { ...current, modeOverride: null, modeFailed: false } : current,
           );
@@ -92,7 +93,7 @@ export function useLeadStep1Portal({
         void reload();
       },
     );
-  }, [leadId, reload]);
+  }, [leadId, reload, setIntake]);
 
   const activeLocal = localState.leadId === leadId ? localState : null;
   const intakeMode = intake && intake.lead_id === leadId ? intake.fill_mode : null;
@@ -117,6 +118,8 @@ export function useLeadStep1Portal({
       void setLeadStep1FillMode(leadId, next).then(
         () => {
           if (request === modeRequestRef.current) {
+            // The stored choice is known now: without it the switch shows the old one until the re-read.
+            setIntake((current) => (current && current.lead_id === leadId ? { ...current, fill_mode: next } : current));
             setLocalState((current) =>
               current.leadId === leadId ? { ...current, modeOverride: null, modeFailed: false } : current,
             );
@@ -135,7 +138,7 @@ export function useLeadStep1Portal({
         },
       );
     },
-    [leadId, mode, reload],
+    [leadId, mode, reload, setIntake],
   );
 
   const dismissPatientUpdate = useCallback(() => {
