@@ -401,9 +401,22 @@ pub(crate) async fn call_api(
     body: Option<Value>,
     selected_patient: Option<Uuid>,
 ) -> (StatusCode, Value) {
+    let path = format!("/video-calls{path}");
+    api_request(app, method, &path, bearer, body, selected_patient).await
+}
+
+/// Like [`call_api`] for any path below `/api/v1`.
+pub(crate) async fn api_request(
+    app: &Router,
+    method: &str,
+    path: &str,
+    bearer: &str,
+    body: Option<Value>,
+    selected_patient: Option<Uuid>,
+) -> (StatusCode, Value) {
     let mut request = Request::builder()
         .method(method)
-        .uri(format!("/api/v1/video-calls{path}"))
+        .uri(format!("/api/v1{path}"))
         .header("Authorization", bearer)
         .header("Content-Type", "application/json");
     if let Some(patient) = selected_patient {

@@ -549,6 +549,11 @@ function DiagnosisRow({
               </span>
             ) : null}
           </div>
+          {node.hidden_from_patient ? (
+            <p className="text-[11px] font-medium text-muted-foreground">
+              {tx("Не видно пациенту", "Für Patienten nicht sichtbar")}
+            </p>
+          ) : null}
           {clinicalNoteWithoutImportLine(node.note, node) ? (
             <p className="min-w-0 max-w-full whitespace-pre-line break-words text-[11px] text-muted-foreground">
               {clinicalNoteWithoutImportLine(node.note, node)}
@@ -873,6 +878,18 @@ function DiagnosisForm({
           onChange={(e) => set({ note_visible_to_patient: e.target.checked })}
         />
         {tx("Примечание видно пациенту", "Notiz für Patienten sichtbar")}
+      </label>
+      <label className="flex cursor-pointer items-center gap-2 text-[13px] text-foreground">
+        <input
+          type="checkbox"
+          data-testid="diagnosis-visible-to-patient"
+          className="size-3.5 rounded border-border accent-[var(--brand)]"
+          checked={!draft.hidden_from_patient}
+          onChange={(e) => set({ hidden_from_patient: !e.target.checked })}
+        />
+        {isDiagnosis
+          ? tx("Диагноз виден пациенту", "Diagnose für Patienten sichtbar")
+          : tx("Запись видна пациенту", "Eintrag für Patienten sichtbar")}
       </label>
 
       {isDiagnosis ? (

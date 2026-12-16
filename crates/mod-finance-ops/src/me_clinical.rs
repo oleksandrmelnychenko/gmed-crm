@@ -166,6 +166,7 @@ pub async fn portal_clinical_view_with_deps<D: MeClinicalDeps>(
                  UNION ALL
                  SELECT doctor_id, false FROM patient_diagnoses
                   WHERE patient_id = $1 AND doctor_id IS NOT NULL
+                    AND NOT hidden_from_patient
                     AND (
                         NULLIF(BTRIM(diagnosed_on), '') IS NULL
                         OR (CASE
@@ -490,8 +491,28 @@ fn patient_clinical_view(data: &Value, today: &str) -> Value {
         .and_then(|value| value.get("status_text"))
         .cloned()
         .unwrap_or(Value::Null);
-    let mut diagnoses = pick_list_with_note(data, "diagnoses", DIAGNOSIS_FIELDS);
+    // A diagnosis staff have not released to the patient (one from a video
+    // call, owner 2026-12-16) is left out; an entry below it stands alone.
+    let released = data
+        .get("diagnoses")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| row.get("hidden_from_patient").and_then(Value::as_bool) != Some(true))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let mut diagnoses = released
+        .iter()
+        .map(|row| with_visible_note(row, pick(row, DIAGNOSIS_FIELDS)))
+        .collect::<Vec<_>>();
     for row in &mut diagnoses {
+        if !released
+            .iter()
+            .any(|parent| parent["id"] == row["parent_id"])
+        {
+            row["parent_id"] = Value::Null;
+        }
         let is_future = row
             .get("diagnosed_on")
             .and_then(Value::as_str)
@@ -515,6 +536,22 @@ fn patient_clinical_view(data: &Value, today: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_diagnosis_is_left_out_and_its_child_stands_alone() {
+        let record = json!({"diagnoses": [
+            {"id": "d1", "label": "Verborgen", "hidden_from_patient": true},
+            {"id": "d2", "parent_id": "d1", "label": "Kind"},
+            {"id": "d3", "parent_id": "d2", "label": "Enkel", "hidden_from_patient": false}
+        ]});
+        let view = patient_clinical_view(&record, "2026-12-16");
+        let shown = view["diagnoses"].as_array().unwrap();
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[0]["label"], "Kind");
+        assert_eq!(shown[0]["parent_id"], Value::Null);
+        assert_eq!(shown[1]["parent_id"], "d2");
+        assert!(!view.to_string().contains("hidden_from_patient"));
+    }
 
     fn staff_record() -> Value {
         json!({

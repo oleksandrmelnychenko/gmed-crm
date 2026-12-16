@@ -93,6 +93,8 @@ export type ClinicalDiagnosis = ClinicalAttribution & {
   diagnosed_on: string | null;
   note: string | null;
   note_visible_to_patient?: boolean;
+  /** Not shown in the patient's cabinet (a diagnosis from a video call until staff release it). */
+  hidden_from_patient?: boolean;
   red_flags?: string | null;
   source_document_id?: string | null;
   source_document_name?: string | null;

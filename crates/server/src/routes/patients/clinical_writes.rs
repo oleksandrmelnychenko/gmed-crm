@@ -57,7 +57,7 @@ pub(super) async fn save_patient_diagnoses(
     }
     let merge_only = query.merge_only();
     let existing_provenance = match sqlx::query(
-        "SELECT id, source_document_id, source_import_id, source_candidate_id
+        "SELECT id, source_document_id, source_import_id, source_candidate_id, hidden_from_patient
          FROM patient_diagnoses WHERE patient_id = $1",
     )
     .bind(patient_uuid)
@@ -73,6 +73,7 @@ pub(super) async fn save_patient_diagnoses(
                         row.get::<Option<Uuid>, _>("source_document_id"),
                         row.get::<Option<Uuid>, _>("source_import_id"),
                         row.get::<Option<String>, _>("source_candidate_id"),
+                        row.get::<bool, _>("hidden_from_patient"),
                     ),
                 )
             })
@@ -236,9 +237,9 @@ pub(super) async fn save_patient_diagnoses(
             }
         };
         let new_id = row_id.unwrap_or_else(Uuid::new_v4);
-        let (source_document_id, source_import_id, source_candidate_id) = row_id
+        let (source_document_id, source_import_id, source_candidate_id, was_hidden) = row_id
             .and_then(|id| existing_provenance.get(&id).cloned())
-            .unwrap_or((None, None, None));
+            .unwrap_or((None, None, None, false));
         if let Err(e) = sqlx::query(
             r#"INSERT INTO patient_diagnoses AS diagnosis
                     (id, patient_id, case_id, parent_id, provider_id, doctor_id, kind, label,
@@ -246,10 +247,10 @@ pub(super) async fn save_patient_diagnoses(
                      diagnosed_on, note, red_flags, sort_order, source_mode, external_clinic, external_doctor,
                      external_country, treating_doctor_id, treating_none,
                      source_document_id, source_import_id, source_candidate_id,
-                     note_visible_to_patient)
+                     note_visible_to_patient, hidden_from_patient)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
                        $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
-                       $26, $27, $28, COALESCE($29, false))
+                       $26, $27, $28, COALESCE($29, false), $30)
                ON CONFLICT (id) DO UPDATE SET
                    case_id = EXCLUDED.case_id,
                    parent_id = EXCLUDED.parent_id,
@@ -274,7 +275,8 @@ pub(super) async fn save_patient_diagnoses(
                    external_country = EXCLUDED.external_country,
                    treating_doctor_id = EXCLUDED.treating_doctor_id,
                    treating_none = EXCLUDED.treating_none,
-                   note_visible_to_patient = COALESCE($29, diagnosis.note_visible_to_patient)
+                   note_visible_to_patient = COALESCE($29, diagnosis.note_visible_to_patient),
+                   hidden_from_patient = EXCLUDED.hidden_from_patient
                WHERE diagnosis.patient_id = EXCLUDED.patient_id"#,
         )
         .bind(new_id)
@@ -318,6 +320,8 @@ pub(super) async fn save_patient_diagnoses(
         .bind(source_import_id)
         .bind(source_candidate_id)
         .bind(item.note_visible_to_patient)
+        // A full save deletes the rows first, so the mark is carried over here.
+        .bind(item.hidden_from_patient.unwrap_or(was_hidden))
         .execute(&mut *tx)
         .await
         {

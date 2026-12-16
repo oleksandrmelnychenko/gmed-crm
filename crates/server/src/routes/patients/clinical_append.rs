@@ -79,7 +79,8 @@ async fn symptoms_snapshot(
 /// Appends `text`: complaints and diagnoses get one entry per line, an
 /// anamnesis section of the active version gets the text below its own (with
 /// the date in front when that version is from another day). A diagnosis is
-/// recorded as suspected, with `source_note` as its note.
+/// recorded as suspected, with `source_note` as its note, and stays hidden from
+/// the patient until staff release it in the record.
 pub(crate) async fn append_clinical_text(
     tx: &mut Transaction<'_, Postgres>,
     patient_id: Uuid,
@@ -148,8 +149,8 @@ pub(crate) async fn append_clinical_text(
         append_to_narrative(tx, patient_id, column, text.trim()).await?;
     } else {
         sqlx::query(
-            r#"INSERT INTO patient_diagnoses (patient_id, kind, label, certainty, treating_none, note, sort_order)
-               SELECT $1, 'secondary', line, 'verdacht', true, $3,
+            r#"INSERT INTO patient_diagnoses (patient_id, kind, label, certainty, treating_none, note, hidden_from_patient, sort_order)
+               SELECT $1, 'secondary', line, 'verdacht', true, $3, true,
                       (SELECT COALESCE(max(sort_order), -1) FROM patient_diagnoses WHERE patient_id = $1)
                           + ordinality::int4
                FROM UNNEST($2::text[]) WITH ORDINALITY AS added(line, ordinality)"#,

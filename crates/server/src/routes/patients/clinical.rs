@@ -46,6 +46,8 @@ pub(super) struct PatientDiagnosisInput {
     #[serde(default)]
     pub(super) note_visible_to_patient: Option<bool>,
     #[serde(default)]
+    pub(super) hidden_from_patient: Option<bool>,
+    #[serde(default)]
     pub(super) red_flags: Option<String>,
     #[serde(default)]
     pub(super) source_mode: Option<String>,
@@ -597,7 +599,7 @@ pub(super) async fn get_patient_clinical(
 
     let diag_rows = sqlx::query(
         r#"SELECT d.id, d.case_id, d.parent_id, d.kind, d.label, d.icd_code, d.ops_code, d.grade, d.laterality,
-                  d.status, d.certainty, d.chronifizierung, d.diagnosed_on, d.note, d.note_visible_to_patient, d.red_flags,
+                  d.status, d.certainty, d.chronifizierung, d.diagnosed_on, d.note, d.note_visible_to_patient, d.hidden_from_patient, d.red_flags,
                   d.source_mode, d.external_clinic, d.external_doctor, d.external_country,
                   d.source_document_id, d.source_import_id, d.source_candidate_id,
                   COALESCE(dd.original_filename, dd.auto_name) AS source_document_name,
@@ -733,6 +735,7 @@ pub(super) async fn get_patient_clinical(
                 "diagnosed_on": row.get::<Option<String>, _>("diagnosed_on"),
                 "note": row.get::<Option<String>, _>("note"),
                 "note_visible_to_patient": row.get::<bool, _>("note_visible_to_patient"),
+                "hidden_from_patient": row.get::<bool, _>("hidden_from_patient"),
                 "red_flags": row.get::<Option<String>, _>("red_flags"),
                 "source_mode": row.get::<String, _>("source_mode"),
                 "external_clinic": row.get::<Option<String>, _>("external_clinic"),

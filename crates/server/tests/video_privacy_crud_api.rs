@@ -19,7 +19,7 @@ use gmed_server::auth::jwt;
 use gmed_server::video::reconcile;
 
 use crate::video_calls_api::{
-    VideoTest, audit_count, call_api, call_id_of, connected_call, join, patient_case,
+    VideoTest, api_request, audit_count, call_api, call_id_of, connected_call, join, patient_case,
     removed_identities, room_name, seed_patient_assignment, seed_user, sign_in, unique_tag,
     video_test,
 };
@@ -976,6 +976,57 @@ async fn call_notes_go_into_the_medical_record_and_stay_linked_to_the_call() {
         (label.as_str(), certainty.as_str()),
         ("Migräne", "verdacht")
     );
+
+    // The patient does not see it until staff release it; a save that does not
+    // name the mark keeps it hidden.
+    let diagnoses_path = format!("/patients/{}/diagnoses", case.patient);
+    let (_, record) = api_request(
+        &test.app,
+        "GET",
+        &format!("/patients/{}/clinical", case.patient),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        record["diagnoses"][0]["hidden_from_patient"], true,
+        "{record}"
+    );
+    let id = record["diagnoses"][0]["id"].clone();
+    for (hidden, visible) in [(None, false), (Some(false), true), (Some(true), false)] {
+        let mut item = json!({
+            "id": id, "kind": "secondary", "label": "Migräne", "certainty": "verdacht"
+        });
+        if let Some(hidden) = hidden {
+            item["hidden_from_patient"] = json!(hidden);
+        }
+        let (status, body) = api_request(
+            &test.app,
+            "POST",
+            &diagnoses_path,
+            &case.manager_bearer,
+            Some(json!({ "items": [item] })),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (status, mine) = api_request(
+            &test.app,
+            "GET",
+            "/me/clinical",
+            &case.portal_bearer,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{mine}");
+        assert_eq!(
+            mine.to_string().contains("Migräne"),
+            visible,
+            "{hidden:?}: {mine}"
+        );
+    }
 
     // Readable later with the call.
     let (status, details) = call_api(
