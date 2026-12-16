@@ -379,6 +379,11 @@ pub(super) async fn create_unassigned_external_invoice(
             "Invoice source document must belong to the same patient context without an order",
         );
     }
+    if let Err(response) =
+        basket_documents::ensure_document_visible(&state, &auth, source_document_id, deps).await
+    {
+        return response;
+    }
 
     let mut transaction = match state.db.begin().await {
         Ok(tx) => tx,
@@ -744,6 +749,11 @@ pub(super) async fn create_external_invoice<D: OrdersDeps>(
                     "Failed to validate invoice document",
                 );
             }
+        }
+        if let Err(response) =
+            basket_documents::ensure_document_visible(&state, &auth, document_id, &deps).await
+        {
+            return response;
         }
     }
     let mut transaction = match state.db.begin().await {

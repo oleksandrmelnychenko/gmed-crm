@@ -1570,3 +1570,211 @@ async fn company_invoice_can_be_corrected_and_cancelled_by_finance_until_paid() 
         ]
     );
 }
+
+async fn seed_invoice_document(
+    pool: &PgPool,
+    uploaded_by: Uuid,
+    patient_id: Option<Uuid>,
+    order_id: Option<Uuid>,
+) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO documents (
+               id, version_root_document_id, auto_name, art, category, uploaded_by,
+               patient_id, order_id, is_medical
+           ) VALUES ($1, $1, 'Invoice original', 'invoice_document', 'finance', $2, $3, $4, false)"#,
+    )
+    .bind(id)
+    .bind(uploaded_by)
+    .bind(patient_id)
+    .bind(order_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+async fn deny_document_view(
+    pool: &PgPool,
+    document_id: Uuid,
+    user_id: Uuid,
+    role: &str,
+    granted_by: Uuid,
+) {
+    sqlx::query(
+        r#"INSERT INTO staff_user_access_rules (
+               user_id, granted_for_role, resource_type, scope_type, resource_id,
+               capability, effect, reason, granted_by
+           ) VALUES ($1, $2, 'document', 'record', $3, 'view', 'deny', 'Synthetic test', $4)"#,
+    )
+    .bind(user_id)
+    .bind(role)
+    .bind(document_id)
+    .bind(granted_by)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The closed document is refused and nothing is written; the same user links
+/// an open one, and a user it is not closed to links the closed one.
+async fn assert_only_visible_documents_are_linked(
+    app: &axum::Router,
+    pool: &PgPool,
+    path: &str,
+    (restricted, unrestricted): (&str, &str),
+    (closed, open): (Uuid, Uuid),
+) {
+    let payload = |document: Uuid| {
+        json!({ "source_document_id": document, "supplier_name": "Synthetic Clinic",
+            "external_invoice_number": format!("EXT-{document}"), "invoice_date": "2026-09-01",
+            "amount_net": 100, "amount_vat": 19, "amount_gross": 119, "currency": "EUR",
+            "status": "received" })
+    };
+    let (status, refused) =
+        json_request(app, "POST", path, restricted, Some(payload(closed))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {refused}");
+    let linked: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM external_invoices WHERE source_document_id = $1")
+            .bind(closed)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(linked, 0);
+    for (bearer, document) in [(restricted, open), (unrestricted, closed)] {
+        let (status, created) =
+            json_request(app, "POST", path, bearer, Some(payload(document))).await;
+        assert_eq!(status, StatusCode::CREATED, "{path}: {created}");
+    }
+}
+
+#[tokio::test]
+async fn order_invoice_cannot_link_a_document_closed_to_the_user() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("order-closed-source");
+    let patient = seed_patient(&pool, admin_id, &tag).await;
+    let order = seed_order(&pool, patient, admin_id, &tag).await;
+    let billing_id = seed_user(&pool, &tag, "billing").await;
+    let closed = seed_invoice_document(&pool, admin_id, Some(patient), Some(order)).await;
+    let open = seed_invoice_document(&pool, admin_id, Some(patient), Some(order)).await;
+    deny_document_view(&pool, closed, billing_id, "billing", admin_id).await;
+    assert_only_visible_documents_are_linked(
+        &app,
+        &pool,
+        &format!("/api/v1/orders/{order}/external-invoices"),
+        (
+            &auth_header_for(billing_id, "billing"),
+            &auth_header_for(admin_id, "ceo"),
+        ),
+        (closed, open),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn patient_invoice_without_order_cannot_link_a_document_closed_to_the_user() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("patient-closed-source");
+    let patient = seed_patient(&pool, admin_id, &tag).await;
+    let billing_id = seed_user(&pool, &tag, "billing").await;
+    let closed = seed_invoice_document(&pool, admin_id, Some(patient), None).await;
+    let open = seed_invoice_document(&pool, admin_id, Some(patient), None).await;
+    deny_document_view(&pool, closed, billing_id, "billing", admin_id).await;
+    assert_only_visible_documents_are_linked(
+        &app,
+        &pool,
+        &format!("/api/v1/patients/{patient}/external-invoices"),
+        (
+            &auth_header_for(billing_id, "billing"),
+            &auth_header_for(admin_id, "ceo"),
+        ),
+        (closed, open),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn company_invoice_cannot_link_a_document_closed_to_the_user() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("company-closed-source");
+    let billing_id = seed_user(&pool, &tag, "billing").await;
+    let closed = seed_invoice_document(&pool, admin_id, None, None).await;
+    let open = seed_invoice_document(&pool, admin_id, None, None).await;
+    deny_document_view(&pool, closed, billing_id, "billing", admin_id).await;
+    assert_only_visible_documents_are_linked(
+        &app,
+        &pool,
+        "/api/v1/external-invoices/company",
+        (
+            &auth_header_for(billing_id, "billing"),
+            &auth_header_for(admin_id, "ceo"),
+        ),
+        (closed, open),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn patient_manager_links_only_its_own_company_invoice_original() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("manager-source");
+    let manager_id = seed_user(&pool, &tag, "patient_manager").await;
+    let foreign = seed_invoice_document(&pool, admin_id, None, None).await;
+    let own = seed_invoice_document(&pool, manager_id, None, None).await;
+    sqlx::query("UPDATE documents SET ursprung = 'invoice_import' WHERE id = ANY($1)")
+        .bind(vec![foreign, own])
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_only_visible_documents_are_linked(
+        &app,
+        &pool,
+        "/api/v1/external-invoices/company",
+        (
+            &auth_header_for(manager_id, "patient_manager"),
+            &auth_header_for(admin_id, "ceo"),
+        ),
+        (foreign, own),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn patient_manager_links_the_invoice_original_it_imported_for_its_patient() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("manager-patient-source");
+    let patient = seed_patient(&pool, admin_id, &tag).await;
+    let order = seed_order(&pool, patient, admin_id, &tag).await;
+    let manager_id = seed_user(&pool, &tag, "patient_manager").await;
+    seed_patient_assignment(&pool, patient, manager_id, admin_id).await;
+    let manager = auth_header_for(manager_id, "patient_manager");
+    for (path, order) in [
+        (
+            format!("/api/v1/orders/{order}/external-invoices"),
+            Some(order),
+        ),
+        (
+            format!("/api/v1/patients/{patient}/external-invoices"),
+            None,
+        ),
+    ] {
+        let document = seed_invoice_document(&pool, manager_id, Some(patient), order).await;
+        let payload = json!({ "patient_id": patient, "source_document_id": document,
+            "supplier_name": "Synthetic Clinic",
+            "external_invoice_number": format!("EXT-{document}"),
+            "amount_net": 100, "amount_vat": 19, "amount_gross": 119, "currency": "EUR",
+            "status": "received" });
+        let (status, created) = json_request(&app, "POST", &path, &manager, Some(payload)).await;
+        assert_eq!(status, StatusCode::CREATED, "{path}: {created}");
+    }
+}

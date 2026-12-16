@@ -48,6 +48,23 @@ const USABLE_AS_INVOICE_SQL: &str = r#"(lower(COALESCE(doc.mime_type, '')) IN ('
          'personal_residence_permit', 'personal_birth_certificate', 'residence_permit',
          'birth_certificate', 'id_card', 'identity_card', 'enhanced_due_diligence'))"#;
 
+/// A document backs a supplier invoice only for a user who may view it.
+pub(super) async fn ensure_document_visible(
+    state: &AppState,
+    auth: &AuthUser,
+    document_id: Uuid,
+    deps: &impl super::OrdersDeps,
+) -> Result<(), axum::response::Response> {
+    if deps
+        .current_user_can_view_document(state, auth, document_id)
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
+    }
+}
+
 /// The document must lie on this order, or on its patient without an order,
 /// be visible to the caller, and not back another open supplier invoice.
 pub(super) async fn check_document(
@@ -83,12 +100,7 @@ pub(super) async fn check_document(
             "The invoice document must belong to the same patient and order",
         ));
     };
-    if !deps
-        .current_user_can_view_document(state, auth, document_id)
-        .await?
-    {
-        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
-    }
+    ensure_document_visible(state, auth, document_id, deps).await?;
     if !usable {
         return Err(coded_err(
             StatusCode::UNPROCESSABLE_ENTITY,
