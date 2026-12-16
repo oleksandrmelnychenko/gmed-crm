@@ -19,7 +19,11 @@ from .parser_common import (
     _section_candidate,
     _section_role,
 )
-from .parser_lab_tables import _dated_normwert_table_date
+from .parser_lab_tables import (
+    _dated_normwert_table_date,
+    _is_lab_result_row,
+    _is_lab_table_preamble,
+)
 from .rules import load_rules
 
 
@@ -249,8 +253,8 @@ def _detect_document_type(text: str) -> str:
     ):
         return "medical_report"
     if re.search(
-        r"(?:Bezeichnung|Parameter|Messwert)[^\n\f]*(?:Wert|Ergebnis)"
-        r"[^\n\f]*Einheit[^\n\f]*(?:Normbereich|Referenzbereich)",
+        r"(?:Bezeichnung|Parameter|Messwert|Untersuchung)[^\n\f]*(?:Wert|Ergebnis)"
+        r"[^\n\f]*Einheit[^\n\f]*(?:Normbereich|Referenzbereich|Ref\.\s*-?Bereich)",
         text,
         re.IGNORECASE,
     ):
@@ -516,12 +520,31 @@ def _split_sections(text: str, *, preserve_paragraphs: bool = False) -> list[Sec
                     _append_section_line(current, remainder, page_number)
                 continue
 
+            if current and current.target == "diagnosis" and _is_lab_result_row(line):
+                # Laboratory forms print a "Diagnose:" field above the result
+                # table, usually empty. The table ends the field; its rows are
+                # read as results, never as diagnoses.
+                _drop_lab_table_preamble(current)
+                if current.text.strip():
+                    sections.append(current)
+                current = None
+                continue
+
             if current:
                 _append_section_line(current, line, page_number)
 
     if current and current.text.strip():
         sections.append(current)
     return sections
+
+
+def _drop_lab_table_preamble(section: Section) -> None:
+    lines = section.text.splitlines()
+    while lines and (not lines[-1].strip() or _is_lab_table_preamble(lines[-1])):
+        lines.pop()
+        if section.line_pages:
+            section.line_pages.pop()
+    section.text = "\n".join(lines)
 
 
 def _append_section_line(section: Section, line: str, page: int) -> None:

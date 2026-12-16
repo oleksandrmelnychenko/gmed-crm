@@ -307,6 +307,52 @@ def _looks_like_lab_panel_heading(value: str) -> bool:
     return bool(LAB_PANEL_HEADING_RE.fullmatch(value.strip().rstrip(":")))
 
 
+LAB_LEADING_FLAG_RE = re.compile(r"^(?P<marker>[↑↓])\s*(?P<result>(?:<=|>=|<|>|=)?\s*[+-]?\d[\d., ]*)$")
+
+
+def _lab_result_cell(value: str) -> str:
+    """Return a result cell with its printed flag behind the number.
+
+    Laboratories print the arrow on either side (``↑ 85`` or ``85 ↑``). Only
+    out-of-range results carry one, so an unread arrow loses exactly those.
+    """
+
+    compact = value.strip()
+    flagged = LAB_LEADING_FLAG_RE.fullmatch(compact)
+    return f"{flagged.group('result').strip()} {flagged.group('marker')}" if flagged else compact
+
+
+LAB_MATERIAL_LINE_RE = re.compile(
+    r"^(?:(?:vorhandene[sn]?|eingesandte[sn]?)\s+)?(?:untersuchungs|proben)?material(?:ien)?\b", re.IGNORECASE
+)
+
+
+def _is_lab_result_row(line: str) -> bool:
+    """One analyte with its result and reference in separate table cells."""
+
+    cells = _lab_cells(line)
+    if len(cells) < 3 or not any(character.isalpha() for character in cells[0]):
+        return False
+    result_index = next(
+        (
+            index
+            for index, cell in enumerate(cells[1:], start=1)
+            if LAB_RESULT_RE.fullmatch(_lab_result_cell(cell)) or LAB_TEXT_RESULT_RE.fullmatch(cell)
+        ),
+        None,
+    )
+    return result_index is not None and any(
+        LAB_REFERENCE_RANGE_RE.search(cell) or LAB_REFERENCE_LIMIT_RE.search(cell)
+        for cell in cells[result_index + 1 :]
+    )
+
+
+def _is_lab_table_preamble(line: str) -> bool:
+    """Material list or panel heading printed between a form field and its table."""
+
+    return bool(LAB_MATERIAL_LINE_RE.match(line.strip())) or _looks_like_lab_panel_heading(line)
+
+
 def _looks_like_lab_interpretation_row(value: str) -> bool:
     """Return true for reference legends that are not measured analytes."""
 

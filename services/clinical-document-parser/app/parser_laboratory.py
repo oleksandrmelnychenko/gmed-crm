@@ -23,6 +23,7 @@ from .parser_lab_tables import (
     _fragmented_dated_normwert_row,
     _lab_candidate,
     _lab_reference_from_cells,
+    _lab_result_cell,
     _lab_result_starts,
     _lab_row_metadata,
     _laboratory_date,
@@ -444,6 +445,11 @@ def _history_laboratory_unit(raw: str | None) -> tuple[str | None, list[str]]:
     return raw, ["laboratory_unit_requires_confirmation"]
 
 
+# The cost sheet of the laboratory order (EBM points and fee codes) follows the
+# results and uses the same columns; none of it is a measured value.
+LAB_COST_SHEET_RE = re.compile(r"^(?:veranlasste\s+laborkosten|ebm[\s-]*(?:kapitel\s*)?\d)", re.IGNORECASE)
+
+
 def _single_result_laboratory_candidates(text: str) -> list[ClinicalCandidate]:
     """Parse vertical one-result-per-row laboratory tables.
 
@@ -463,6 +469,10 @@ def _single_result_laboratory_candidates(text: str) -> list[ClinicalCandidate]:
             line = raw_line.strip()
             cells = _lab_cells(raw_line)
             if not line:
+                continue
+            if LAB_COST_SHEET_RE.match(line):
+                laboratory_mode = False
+                laboratory_table = False
                 continue
             heading_key = _heading_key(line.rstrip(":"))
             if heading_key.startswith(
@@ -521,7 +531,7 @@ def _single_result_laboratory_candidates(text: str) -> list[ClinicalCandidate]:
                 (
                     index
                     for index, cell in enumerate(cells[1:], start=1)
-                    if LAB_RESULT_RE.fullmatch(cell.strip())
+                    if LAB_RESULT_RE.fullmatch(_lab_result_cell(cell))
                     or LAB_TEXT_RESULT_RE.fullmatch(cell.strip())
                 ),
                 None,
@@ -533,7 +543,9 @@ def _single_result_laboratory_candidates(text: str) -> list[ClinicalCandidate]:
             analyte = " ".join(cells[:result_index]).strip(" -*•")
             if not analyte or len(analyte) > 160 or not any(char.isalpha() for char in analyte):
                 continue
-            result_text = cells[result_index].strip()
+            if _looks_like_lab_sidebar_noise(analyte):
+                continue
+            result_text = _lab_result_cell(cells[result_index])
             trailing = cells[result_index + 1 :]
             reference_index = next(
                 (
