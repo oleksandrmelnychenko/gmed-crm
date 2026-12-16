@@ -98,7 +98,7 @@ pub(super) async fn get_patient_timeline(
         }
     };
 
-    let events_cte_static = r#"WITH events AS (
+    let events_cte_base = r#"WITH events AS (
             SELECT 'patient'::text AS entity_type,
                    p.id AS entity_id,
                    concat_ws(' ', p.patient_id, p.first_name, p.last_name) AS title,
@@ -316,7 +316,7 @@ pub(super) async fn get_patient_timeline(
                    ol.description AS title,
                    'leistung'::text AS category,
                    ol.status AS status,
-                   COALESCE(ol.delivered_at, ol.approved_at, ol.created_at) AS happened_at,
+                   __SERVICE_RENDERED_AT__ AS happened_at,
                    CASE
                        WHEN $12::boolean THEN o.order_number
                        ELSE concat_ws(' · ', o.order_number, p.name, d.name)
@@ -853,7 +853,11 @@ pub(super) async fn get_patient_timeline(
               AND al.entity_id = $1
               AND al.action = 'update_patient'
               AND profile_change.fields IS NOT NULL
-        )"#;
+        )"#
+    .replace(
+        "__SERVICE_RENDERED_AT__",
+        &gmed_ops_core::service_day::rendered_at_sql("ol"),
+    );
 
     let filter_clause = r#"
         WHERE ($2::text IS NULL OR entity_type = $2)
@@ -1089,13 +1093,13 @@ pub(super) async fn get_patient_timeline(
             WHERE vital.patient_id = $1
         "#;
     let events_cte = if can_view_clinical {
-        let mut cte = events_cte_static.to_string();
+        let mut cte = events_cte_base;
         if let Some(pos) = cte.rfind(')') {
             cte.insert_str(pos, CLINICAL_TIMELINE_BRANCH);
         }
         cte
     } else {
-        events_cte_static.to_string()
+        events_cte_base
     };
 
     let payload_sql = format!(

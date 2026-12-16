@@ -1394,6 +1394,36 @@ async fn reported_hours_carry_the_day_of_the_visit_not_of_the_approval() {
         assert_eq!(entry["appointment_day"], days_ago(*days_back));
     }
 
+    let (status, history) = call(
+        &case.ctx.app,
+        "GET",
+        &format!(
+            "/api/v1/patients/{}/timeline?entity_type=service",
+            case.patient_id
+        ),
+        &case.manager,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{history:?}");
+    for (line, days_back) in &lines {
+        let event = history["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["entity_id"] == line.to_string())
+            .unwrap();
+        let happened_at =
+            chrono::DateTime::parse_from_rfc3339(event["happened_at"].as_str().unwrap())
+                .unwrap()
+                .to_utc();
+        assert_eq!(
+            gmed_server::app_time::date_of(happened_at).to_string(),
+            days_ago(*days_back),
+            "{event:?}"
+        );
+    }
+
     let (status, queue) = call(
         &case.ctx.app,
         "GET",
