@@ -198,7 +198,7 @@ describe("recent list details", () => {
     expect(html).toContain("Первичная консультация");
     expect(html).toContain("Запись");
     expect(html).toContain("Заметка");
-    expect(html).toContain("Воспроизвести");
+    expect(html).toMatch(/<button[^>]*aria-label="Открыть: /);
     expect(html).toContain("Перезвонить");
     expect(html).toContain("Удалить звонок");
 

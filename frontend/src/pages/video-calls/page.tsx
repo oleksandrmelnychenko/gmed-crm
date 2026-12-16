@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Eye, FileText, Film, PhoneCall, Play, Trash2 } from "lucide-react";
+import { FileText, Film, PhoneCall, Trash2 } from "lucide-react";
 
 import { Banner, PageHeader, Section } from "@/components/ui-shell";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { formatAppDate, formatAppTime } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
+import { cn } from "@/lib/utils";
 import {
   deleteVideoCall,
   fetchRecentVideoCalls,
@@ -283,12 +284,30 @@ function RecentRow({
   const canDelete = call.can_delete ?? call.outcome !== "open";
 
   return (
-    <li className="grid gap-2 rounded-lg border border-border bg-card px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3">
+    <li
+      className={cn(
+        "relative grid gap-2 rounded-lg border border-border bg-card px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3",
+        onOpenDetails && "transition-colors hover:bg-muted/50 has-[[data-row-open]:focus-visible]:ring-2 has-[[data-row-open]:focus-visible]:ring-ring",
+      )}
+    >
       <div className="min-w-0 space-y-0.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span title={names} className="min-w-0 line-clamp-2 break-words text-sm font-medium text-foreground">
-            {names}
-          </span>
+          {onOpenDetails ? (
+            // Covers the whole row; the buttons on the right lie above it.
+            <button
+              type="button"
+              data-row-open
+              aria-label={`${staffTexts.open_details}: ${names}`}
+              className="min-w-0 cursor-pointer text-left text-sm font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-lg"
+              onClick={() => onOpenDetails(call.id)}
+            >
+              <span className="line-clamp-2 break-words">{names}</span>
+            </button>
+          ) : (
+            <span title={names} className="min-w-0 line-clamp-2 break-words text-sm font-medium text-foreground">
+              {names}
+            </span>
+          )}
           {recordingCount > 0 ? (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
               <Film aria-hidden="true" className="size-3" />
@@ -320,32 +339,8 @@ function RecentRow({
           )}
         </span>
 
-        {onOpenDetails || onCallAgain || canDelete ? (
-          <div className="flex shrink-0 items-center gap-1">
-            {onOpenDetails ? (
-              <Button
-                type="button"
-                size="sm"
-                variant={recordingCount > 0 ? "secondary" : "ghost"}
-                aria-label={recordingCount > 0 ? staffTexts.play_recording : staffTexts.open_details}
-                title={recordingCount > 0 ? staffTexts.play_recording : staffTexts.open_details}
-                className="h-8 px-2"
-                onClick={() => onOpenDetails(call.id)}
-              >
-                {recordingCount > 0 ? (
-                  <>
-                    <Play aria-hidden="true" className="size-3.5" />
-                    <span className="hidden md:inline">{staffTexts.play_recording}</span>
-                  </>
-                ) : (
-                  <>
-                    <Eye aria-hidden="true" className="size-3.5" />
-                    <span className="hidden md:inline">{staffTexts.open_details}</span>
-                  </>
-                )}
-              </Button>
-            ) : null}
-
+        {onCallAgain || canDelete ? (
+          <div className="relative z-10 flex shrink-0 items-center gap-1">
             {onCallAgain && call.people.length > 0 ? (
               <Button
                 type="button"

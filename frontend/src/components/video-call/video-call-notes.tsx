@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { X } from "lucide-react";
+import { Check, X } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
@@ -34,44 +34,62 @@ function RecordTargets({
   staffTexts,
 }: {
   field: RefObject<HTMLTextAreaElement | null>;
-  selected: boolean;
+  /** The selected words; empty without a selection. */
+  selected: string;
   callId: string;
   staffTexts: VideoCallStaffTexts;
 }) {
-  const [busy, setBusy] = useState(false);
+  const busy = useRef(false);
+  /** What went into the record from which words, so a second press does not add them twice. */
+  const [added, setAdded] = useState<{ text: string; targets: VideoCallRecordTarget[] }>({ text: "", targets: [] });
 
   const add = async (target: VideoCallRecordTarget) => {
     const element = field.current;
     const text = element ? element.value.slice(element.selectionStart, element.selectionEnd).trim() : "";
-    if (!text || busy) return;
-    setBusy(true);
+    // The buttons stay as they are while saving: greying all of them out and back reads as a flicker.
+    if (!text || busy.current) return;
+    busy.current = true;
     try {
       await addVideoCallClinicalEntry(callId, target, text);
+      setAdded((before) => ({ text, targets: before.text === text ? [...before.targets, target] : [target] }));
       toast.success(fillVideoCallText(staffTexts.record_added, { section: staffTexts[`record_${target}`] }));
     } catch {
       toast.error(staffTexts.record_failed);
     } finally {
-      setBusy(false);
+      busy.current = false;
     }
   };
 
   return (
     <div role="group" aria-label={staffTexts.record_to} className="flex shrink-0 items-center gap-1 overflow-x-auto border-t sm:flex-wrap sm:overflow-visible border-border px-3 py-2">
       <span className="hidden w-full text-[12px] text-muted-foreground sm:block">{staffTexts.record_to}</span>
-      {VIDEO_CALL_RECORD_TARGETS.map((target) => (
-        <Button
-          key={target}
-          type="button"
-          size="xs"
-          disabled={!selected || busy}
-          // The field keeps its focus and the selection stays visible.
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => void add(target)}
-          className="shrink-0 pointer-coarse:min-h-9"
-        >
-          {staffTexts[`record_${target}`]}
-        </Button>
-      ))}
+      {VIDEO_CALL_RECORD_TARGETS.map((target) => {
+        const section = staffTexts[`record_${target}`];
+        const done = selected !== "" && added.text === selected && added.targets.includes(target);
+        return (
+          // Around the button, so a press on a disabled one leaves the selection alone too.
+          <span key={target} className="relative shrink-0" onMouseDown={(event) => event.preventDefault()}>
+            <Button
+              type="button"
+              size="xs"
+              disabled={!selected || done}
+              onClick={() => void add(target)}
+              className="pointer-coarse:min-h-9"
+            >
+              {section}
+            </Button>
+            {done ? (
+              <span
+                role="img"
+                aria-label={fillVideoCallText(staffTexts.record_added, { section })}
+                className="pointer-events-none absolute -top-1 -right-1 grid size-3.5 place-items-center rounded-full bg-emerald-600 text-white"
+              >
+                <Check aria-hidden="true" className="size-2.5" />
+              </span>
+            ) : null}
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -85,7 +103,7 @@ function VideoCallNotesForm({
 }: NotesTexts & { notes: CallNotesState; onOpenRecord?: () => void }) {
   const { user } = useAuth();
   const mayEditRecord = notes.patientId !== null && hasCapability(user, "patients.medical.edit");
-  const [selected, setSelected] = useState(false);
+  const [selected, setSelected] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   const cursor = useRef({ text: notes.text, start: notes.text.length, end: notes.text.length });
   const ready = notes.load === "ready";
@@ -118,7 +136,7 @@ function VideoCallNotesForm({
 
   const remember = (element: HTMLTextAreaElement) => {
     cursor.current = { text: element.value, start: element.selectionStart, end: element.selectionEnd };
-    setSelected(element.value.slice(element.selectionStart, element.selectionEnd).trim() !== "");
+    setSelected(element.value.slice(element.selectionStart, element.selectionEnd).trim());
   };
 
   return (
@@ -164,7 +182,7 @@ function VideoCallNotesForm({
         className="min-h-0 flex-1 cursor-text touch-auto resize-none bg-background px-3 py-2 text-base text-foreground select-text placeholder:text-muted-foreground focus-visible:outline-none sm:text-sm"
       />
       {mayEditRecord ? (
-        <RecordTargets field={field} selected={selected && ready} callId={notes.callId} staffTexts={staffTexts} />
+        <RecordTargets field={field} selected={ready ? selected : ""} callId={notes.callId} staffTexts={staffTexts} />
       ) : null}
       <div
         role="status"

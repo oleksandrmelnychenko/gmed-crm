@@ -408,8 +408,25 @@ test("notes of a running call go into the medical record and are read later with
     const record = pm.getByRole("group", { name: RU_STAFF.record_to });
     await expect(record.getByRole("button", { name: "Жалобы" })).toBeDisabled();
     await pm.keyboard.press("Shift+Home");
+    // A slow answer does not grey out the other sections, and the pressed one is marked as done.
+    const entries = /\/video-calls\/[^/]+\/clinical-entries$/;
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await pm.route(entries, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const asked = pm.waitForRequest(entries);
     await record.getByRole("button", { name: "Диагноз" }).click();
+    await asked;
+    for (const button of await record.getByRole("button").all()) await expect(button).toBeEnabled();
+    answer();
     await expect(pm.getByText("Добавлено в карту: Диагноз")).toBeVisible();
+    await expect(record.getByRole("img", { name: "Добавлено в карту: Диагноз" })).toBeVisible();
+    await expect(record.getByRole("button", { name: "Диагноз" })).toBeDisabled();
+    await expect(record.getByRole("button", { name: "Жалобы" })).toBeEnabled();
+    await shot(pm, "notes-added.png");
+    await pm.unroute(entries);
     await notes.press("Control+Home");
     await pm.keyboard.press("Shift+End");
     await record.getByRole("button", { name: "Жалобы" }).click();
@@ -494,13 +511,23 @@ test("notes of a running call go into the medical record and are read later with
     await shot(pm, "notes-patient-card.png");
 
     await pm.goto("/video-calls");
-    await pm.getByRole("button", { name: RU_STAFF.open_details }).first().click();
+    // Anywhere in the row, not only on the name.
+    const row = pm.getByRole("listitem").filter({ has: pm.getByRole("button", { name: RU_STAFF.open_details }) }).first();
+    await shot(pm, "calls-list.png");
+    await row.click({ position: { x: 400, y: 10 } });
     const history = pm.getByRole("dialog");
     await expect(history.getByRole("heading", { name: RU_STAFF.record_entries })).toBeVisible();
     await expect(history.getByText(complaint, { exact: true })).toBeVisible();
     await expect(history.getByText(diagnosis, { exact: true }).first()).toBeVisible();
     await history.getByRole("heading", { name: RU_STAFF.record_entries }).scrollIntoViewIfNeeded();
     await shot(pm, "notes-history.png");
+    // Long notes are read in a field that grows with them (not saved here).
+    const text = history.getByRole("textbox", { name: RU_STAFF.call_notes });
+    const height = () => text.evaluate((element) => element.clientHeight);
+    const short = await height();
+    await text.fill(Array.from({ length: 40 }, (_, line) => `Synthetische Zeile ${line + 1}`).join("\n"));
+    expect(await height()).toBeGreaterThan(short + 100);
+    await shot(pm, "notes-history-long.png");
   } finally {
     await endOpenCalls(manager);
     await endOpenCalls(patient);

@@ -254,7 +254,7 @@ export function VideoCallDetailDialog({
 
   return (
     <Dialog open={callId !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl lg:max-w-4xl">
         <div className="grid gap-1">
           <DialogTitle><SectionHeading icon={Video}>{details?.title || staffTexts.call_details}</SectionHeading></DialogTitle>
           {details ? (
@@ -430,11 +430,12 @@ export function VideoCallDetailDialog({
                 <textarea
                   value={notes}
                   maxLength={10000}
-                  rows={4}
+                  rows={12}
                   placeholder={staffTexts.call_notes_placeholder}
-                  disabled={!details.can_edit || saving}
+                  readOnly={!details.can_edit}
+                  disabled={saving}
                   onChange={(event) => setNotes(event.target.value)}
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  className="field-sizing-content max-h-[60dvh] min-h-64 w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm leading-relaxed text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                 />
               </label>
               {details.can_edit ? (
