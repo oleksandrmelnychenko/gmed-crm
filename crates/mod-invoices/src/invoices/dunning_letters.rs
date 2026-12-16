@@ -368,16 +368,13 @@ mod tests {
         assert!(reminder.contains("1.190,00 €"));
         assert!(reminder.contains("-500,00 €"));
         assert!(reminder.contains("690,00 €"));
-        assert!(reminder.contains("Datum\n20.10.2026"), "{reminder}");
+        assert!(reminder.contains("Datum 20.10.2026"), "{reminder}");
+        assert!(reminder.contains("Rechnungsdatum 27.09.2026"), "{reminder}");
         assert!(
-            reminder.contains("Rechnungsdatum\n27.09.2026"),
+            reminder.contains("Ursprünglich fällig am 11.10.2026"),
             "{reminder}"
         );
-        assert!(
-            reminder.contains("Ursprünglich fällig am\n11.10.2026"),
-            "{reminder}"
-        );
-        assert!(reminder.contains("Zahlbar bis\n03.11.2026"), "{reminder}");
+        assert!(reminder.contains("Zahlbar bis 03.11.2026"), "{reminder}");
         let flowing = reminder.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
             flowing.contains("Bitte überweisen Sie den offenen Betrag bis zum 03.11.2026."),
@@ -395,11 +392,11 @@ mod tests {
 
         let russian = text(&context("second", "ru"));
         assert!(russian.contains("Первое требование об оплате"));
-        assert!(russian.contains("Оплатить до\n03.11.2026"), "{russian}");
+        assert!(russian.contains("Оплатить до 03.11.2026"), "{russian}");
         let english = text(&context("first", "en"));
-        assert!(english.contains("Payable by\n03.11.2026"), "{english}");
+        assert!(english.contains("Payable by 03.11.2026"), "{english}");
         let ukrainian = text(&context("first", "uk"));
-        assert!(ukrainian.contains("Сплатити до\n03.11.2026"), "{ukrainian}");
+        assert!(ukrainian.contains("Сплатити до 03.11.2026"), "{ukrainian}");
     }
 
     #[test]

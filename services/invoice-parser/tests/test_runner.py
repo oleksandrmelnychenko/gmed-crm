@@ -37,7 +37,12 @@ def test_timeout_terminates_real_worker_and_descendants(monkeypatch, tmp_path):
         assert len(children) == 1
         assert children[0].returncode is not None
         pid = int(pid_file.read_text())
-        assert not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+        # The OS can reap the child at any point, including during status().
+        try:
+            status = psutil.Process(pid).status()
+        except psutil.NoSuchProcess:
+            return
+        assert status == psutil.STATUS_ZOMBIE
 
     asyncio.run(run())
 
