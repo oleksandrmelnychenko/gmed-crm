@@ -1,7 +1,7 @@
 use printpdf::{Mm, Op, PdfDocument, PdfFontHandle, PdfPage, Point, Pt};
 
 use crate::pdf_text::{
-    add_unicode_pdf_fonts, pdf_text_save_options, unicode_pdf_font_face, unicode_show_text_op,
+    add_onest_pdf_fonts, onest_text_width_mm, pdf_text_save_options, unicode_show_text_op,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -250,26 +250,11 @@ pub fn label_nationality_code(
 struct Fonts {
     regular: PdfFontHandle,
     bold: PdfFontHandle,
-    regular_metrics: ttf_parser::Face<'static>,
-    bold_metrics: ttf_parser::Face<'static>,
 }
 
 impl Fonts {
     fn width_mm(&self, text: &str, size_pt: f32, bold: bool) -> f32 {
-        let face = if bold {
-            &self.bold_metrics
-        } else {
-            &self.regular_metrics
-        };
-        let units: u32 = text
-            .chars()
-            .map(|c| {
-                face.glyph_index(c)
-                    .and_then(|g| face.glyph_hor_advance(g))
-                    .unwrap_or(face.units_per_em()) as u32
-            })
-            .sum();
-        units as f32 / face.units_per_em() as f32 * size_pt * 25.4 / 72.0
+        onest_text_width_mm(text, size_pt, bold)
     }
 
     fn wrap(&self, text: &str, size_pt: f32, width_mm: f32, bold: bool) -> Vec<String> {
@@ -414,13 +399,8 @@ fn draw_label(
 fn new_document(data: &PatientLabelData) -> Result<(PdfDocument, Fonts), &'static str> {
     let mut document =
         PdfDocument::new(&format!("Patientenetikett {}", data.patient_number.trim()));
-    let (regular, bold) = add_unicode_pdf_fonts(&mut document)?;
-    let fonts = Fonts {
-        regular,
-        bold,
-        regular_metrics: unicode_pdf_font_face(false)?,
-        bold_metrics: unicode_pdf_font_face(true)?,
-    };
+    let (regular, bold) = add_onest_pdf_fonts(&mut document)?;
+    let fonts = Fonts { regular, bold };
     Ok((document, fonts))
 }
 

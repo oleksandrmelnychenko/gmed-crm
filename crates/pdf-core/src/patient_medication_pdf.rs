@@ -3,15 +3,15 @@ use printpdf::{
     WindingOrder,
 };
 
-use crate::patient_pdf_brand::{PatientPdfBrand, append_company_chrome, append_company_footer};
+use crate::patient_pdf_brand::{self as brand, PatientPdfBrand};
 use crate::pdf_text::{
-    add_unicode_pdf_fonts, pdf_text_save_options, unicode_pdf_font_face, unicode_show_text_op,
+    add_onest_pdf_fonts, onest_text_width_mm, pdf_text_save_options, unicode_show_text_op,
 };
 
-const LEFT: f32 = 14.0;
-const RIGHT: f32 = 283.0;
-const TOP: f32 = 195.0;
-const BOTTOM: f32 = 29.0;
+const LEFT: f32 = brand::LANDSCAPE_REPORT.left;
+const RIGHT: f32 = brand::LANDSCAPE_REPORT.right;
+const TOP: f32 = 189.5;
+const BOTTOM: f32 = brand::LANDSCAPE_REPORT.footer_rule + 6.0;
 const WIDTH: f32 = RIGHT - LEFT;
 const COLS: [f32; 10] = [44.0, 40.0, 20.0, 22.0, 14.0, 14.0, 14.0, 14.0, 55.0, 32.0];
 const FONT_SIZE: f32 = 9.0;
@@ -68,13 +68,10 @@ fn rgb(r: f32, g: f32, b: f32) -> Color {
     Color::Rgb(Rgb::new(r, g, b, None))
 }
 fn ink() -> Color {
-    rgb(0.08, 0.09, 0.11)
+    brand::ink()
 }
 fn muted() -> Color {
-    rgb(0.36, 0.38, 0.41)
-}
-fn orange() -> Color {
-    rgb(1.0, 0.43, 0.06)
+    brand::graphite()
 }
 fn col_x(i: usize) -> f32 {
     LEFT + COLS[..i].iter().sum::<f32>()
@@ -84,8 +81,6 @@ struct Layout<'a> {
     context: &'a MedicationPlanContext,
     regular: PdfFontHandle,
     bold: PdfFontHandle,
-    regular_metrics: ttf_parser::Face<'static>,
-    bold_metrics: ttf_parser::Face<'static>,
     ops: Vec<Op>,
     pages: Vec<PdfPage>,
     y: f32,
@@ -94,20 +89,7 @@ struct Layout<'a> {
 
 impl<'a> Layout<'a> {
     fn text_width(&self, value: &str, size: f32, bold: bool) -> f32 {
-        let face = if bold {
-            &self.bold_metrics
-        } else {
-            &self.regular_metrics
-        };
-        let units: u32 = value
-            .chars()
-            .map(|c| {
-                face.glyph_index(c)
-                    .and_then(|g| face.glyph_hor_advance(g))
-                    .unwrap_or(face.units_per_em()) as u32
-            })
-            .sum();
-        units as f32 / face.units_per_em() as f32 * size * 25.4 / 72.0
+        onest_text_width_mm(value, size, bold)
     }
 
     fn wrap(&self, value: &str, size: f32, width: f32, bold: bool) -> Vec<String> {
@@ -184,54 +166,13 @@ impl<'a> Layout<'a> {
 
     fn page_header(&mut self) {
         if !self.pages.is_empty() {
-            append_company_footer(
-                &mut self.ops,
-                &self.context.brand,
-                &self.regular,
-                LEFT,
-                RIGHT,
-                17.0,
-                14.0,
-            );
             self.y = TOP;
             self.table_header();
             self.table_top = self.y;
             return;
         }
-        append_company_chrome(
-            &mut self.ops,
-            &self.context.brand,
-            &self.regular,
-            LEFT,
-            RIGHT,
-            TOP + 3.0,
-            17.0,
-            14.0,
-        );
-        if !self.context.patient_identifier.is_empty() {
-            let reference = format!(
-                "{}: {}",
-                self.context.tx("ID пациента", "Patienten-ID"),
-                self.context.patient_identifier
-            );
-            self.text(
-                RIGHT - self.text_width(&reference, 8.5, false),
-                201.5,
-                &reference,
-                8.5,
-                false,
-                ink(),
-            );
-        }
         let title = self.context.tx("Медикаментозный план", "Medikationsplan");
-        self.text(
-            (297.0 - self.text_width(title, 17.0, true)) / 2.0,
-            TOP - 7.0,
-            title,
-            17.0,
-            true,
-            ink(),
-        );
+        self.text(LEFT, TOP - 7.0, title, 17.0, true, ink());
         let patient = format!(
             "{}: {}\n{}: {}  |  ID: {}",
             self.context.tx("Пациент", "Patient"),
@@ -250,14 +191,14 @@ impl<'a> Layout<'a> {
         let left = self.wrap(&patient, 9.0, 130.0, false);
         let right = self.wrap(&issue, 9.0, 125.0, false);
         let count = left.len().max(right.len());
-        let card_top = TOP - 15.0;
-        let card_height = count as f32 * 4.0 + 7.0;
+        let card_top = TOP - 13.0;
+        let card_height = count as f32 * 4.0 + 5.0;
         self.rect(
             LEFT,
             card_top - card_height,
             WIDTH,
             card_height,
-            rgb(0.975, 0.975, 0.978),
+            brand::paper_tint(),
         );
         for (x, lines) in [(LEFT, left), (LEFT + 144.0, right)] {
             for (i, line) in lines.iter().enumerate() {
@@ -289,13 +230,13 @@ impl<'a> Layout<'a> {
             "Zusammenstellung aus den uns vorliegenden Angaben und Unterlagen anderer behandelnder Ärztinnen und Ärzte. Keine eigene Verordnung; Aktualität und Vollständigkeit bitte prüfen.",
         );
         let note_lines = self.wrap(provenance_note, 7.5, WIDTH - 8.0, false);
-        let note_height = note_lines.len() as f32 * 3.5 + 5.0;
+        let note_height = note_lines.len() as f32 * 3.5 + 3.0;
         self.rect(
             LEFT,
             self.y - note_height,
             WIDTH,
             note_height,
-            rgb(0.965, 0.966, 0.97),
+            brand::paper_tint(),
         );
         for (index, line) in note_lines.iter().enumerate() {
             self.text(
@@ -307,7 +248,7 @@ impl<'a> Layout<'a> {
                 muted(),
             );
         }
-        self.y -= note_height + 4.0;
+        self.y -= note_height + 3.0;
         self.table_header();
         self.table_top = self.y;
     }
@@ -346,7 +287,7 @@ impl<'a> Layout<'a> {
             .map(|(i, s)| self.wrap(s, 7.5, COLS[i] - 2.0, true))
             .collect();
         let height = lines.iter().map(Vec::len).max().unwrap_or(1) as f32 * 3.5 + PAD * 2.0;
-        self.rect(LEFT, self.y - height, WIDTH, height, rgb(0.96, 0.96, 0.97));
+        self.rect(LEFT, self.y - height, WIDTH, height, brand::paper_tint());
         for (i, cell) in lines.iter().enumerate() {
             for (j, line) in cell.iter().enumerate() {
                 self.text(
@@ -360,7 +301,7 @@ impl<'a> Layout<'a> {
             }
         }
         self.y -= height;
-        self.rect(LEFT, self.y, WIDTH, 0.3, orange());
+        self.rect(LEFT, self.y, WIDTH, 0.3, brand::graphite());
     }
 
     fn new_page(&mut self) {
@@ -382,21 +323,12 @@ impl<'a> Layout<'a> {
                 std::mem::take(&mut self.ops),
             ));
         }
-        append_company_footer(
-            &mut self.ops,
-            &self.context.brand,
-            &self.regular,
-            LEFT,
-            RIGHT,
-            17.0,
-            14.0,
-        );
         self.y = TOP;
         self.table_top = self.y;
     }
 
     fn section(&mut self, title: &str) {
-        self.rect(LEFT, self.y - 7.0, WIDTH, 7.0, rgb(1.0, 0.96, 0.92));
+        self.rect(LEFT, self.y - 7.0, WIDTH, 7.0, brand::paper_tint());
         self.text(LEFT + PAD, self.y - 4.8, title, 9.0, true, ink());
         self.y -= 7.0;
     }
@@ -424,7 +356,14 @@ impl<'a> Layout<'a> {
                 self.section(section);
                 continue;
             }
-            let take = available.min(total - offset);
+            // Keep the last few lines of a long instruction together so a
+            // continuation never contains only its final word or two.
+            let remaining = total - offset;
+            let take = if remaining > available && available >= 4 {
+                available.min(remaining - 3)
+            } else {
+                available.min(remaining)
+            };
             let height = take as f32 * LINE_HEIGHT + 2.0 * PAD;
             if row_index.is_multiple_of(2) {
                 self.rect(
@@ -451,17 +390,11 @@ impl<'a> Layout<'a> {
                         ink(),
                     );
                 }
-                self.rect(
-                    col_x(i),
-                    self.y - height,
-                    0.15,
-                    height,
-                    rgb(0.88, 0.89, 0.90),
-                );
+                self.rect(col_x(i), self.y - height, 0.15, height, brand::hairline());
             }
             self.y -= height;
-            self.rect(RIGHT, self.y, 0.15, height, rgb(0.88, 0.89, 0.90));
-            self.rect(LEFT, self.y, WIDTH, 0.2, rgb(0.88, 0.89, 0.90));
+            self.rect(RIGHT, self.y, 0.15, height, brand::hairline());
+            self.rect(LEFT, self.y, WIDTH, 0.2, brand::hairline());
             offset += take;
             if offset < total {
                 self.new_page();
@@ -491,7 +424,7 @@ impl<'a> Layout<'a> {
             MEDICATION_DISCLAIMER_TITLE_DE,
         );
         let lines = self.wrap(disclaimer, BODY_SIZE, WIDTH - 10.0, false);
-        let block_height = 13.0 + lines.len() as f32 * BODY_LINE_HEIGHT;
+        let block_height = 11.0 + lines.len() as f32 * BODY_LINE_HEIGHT;
         if self.y - BLOCK_GAP - block_height < BOTTOM {
             self.new_text_page();
         }
@@ -502,9 +435,15 @@ impl<'a> Layout<'a> {
             block_top - block_height,
             WIDTH,
             block_height,
-            rgb(0.975, 0.975, 0.978),
+            brand::paper_tint(),
         );
-        self.rect(LEFT, block_top - block_height, 0.8, block_height, orange());
+        self.rect(
+            LEFT,
+            block_top - block_height,
+            0.8,
+            block_height,
+            brand::graphite(),
+        );
         self.text(
             LEFT + 4.0,
             block_top - 5.2,
@@ -532,37 +471,31 @@ impl<'a> Layout<'a> {
             Mm(210.0),
             std::mem::take(&mut self.ops),
         ));
-        let count = self.pages.len();
-        for index in 0..count {
-            let page = format!(
-                "{} {} / {}",
-                self.context.tx("Страница", "Seite"),
-                index + 1,
-                count
-            );
-            self.text(
-                RIGHT - self.text_width(&page, 8.0, false),
-                12.3,
-                &page,
-                8.0,
-                false,
-                muted(),
-            );
-            self.pages[index].ops.append(&mut self.ops);
-        }
+        let id = &self.context.patient_identifier;
+        let reference = if id.is_empty() {
+            String::new()
+        } else {
+            format!("{}: {id}", self.context.tx("ID пациента", "Patienten-ID"))
+        };
+        brand::LANDSCAPE_REPORT.report_pages(
+            &mut self.pages,
+            &self.regular,
+            &self.bold,
+            &self.context.brand,
+            &reference,
+            self.context.tx("Страница", "Seite"),
+        );
         self.pages
     }
 }
 
 pub fn build_medication_plan_pdf(context: &MedicationPlanContext) -> Result<Vec<u8>, &'static str> {
     let mut document = PdfDocument::new(context.tx("Медикаментозный план", "Medikationsplan"));
-    let (regular, bold) = add_unicode_pdf_fonts(&mut document)?;
+    let (regular, bold) = add_onest_pdf_fonts(&mut document)?;
     let mut layout = Layout {
         context,
         regular,
         bold,
-        regular_metrics: unicode_pdf_font_face(false)?,
-        bold_metrics: unicode_pdf_font_face(true)?,
         ops: Vec::new(),
         pages: Vec::new(),
         y: 0.0,
@@ -742,7 +675,7 @@ mod tests {
             } else {
                 "Patienten-ID: TEST-001"
             }));
-            assert!(text.contains(if russian {
+            assert!(normalized.contains(if russian {
                 "Сводная информация на основании имеющихся у нас данных и документов других лечащих врачей. Не является самостоятельным назначением. Необходимо проверить актуальность и полноту сведений."
             } else {
                 "Zusammenstellung aus den uns vorliegenden Angaben und Unterlagen anderer behandelnder Ärztinnen und Ärzte. Keine eigene Verordnung; Aktualität und Vollständigkeit bitte prüfen."
@@ -753,6 +686,33 @@ mod tests {
                 "Seite 2 /"
             }));
             assert!(!text.contains("nicht dargestellt"));
+            let sample = MedicationPlanContext {
+                russian,
+                entries: ctx
+                    .entries
+                    .iter()
+                    .skip(1)
+                    .take(3)
+                    .cloned()
+                    .enumerate()
+                    .map(|(i, mut entry)| {
+                        entry.category = ["dauer", "besondere", "selbst"][i].into();
+                        if i == 0 {
+                            entry.cells[8].push_str("\nVerordnender Arzt: Dr. Erika Beispiel");
+                        }
+                        entry
+                    })
+                    .collect(),
+                ..context()
+            };
+            let sample_bytes = build_medication_plan_pdf(&sample).unwrap();
+            let sample_pages = pdf_extract::extract_text_from_mem_by_pages(&sample_bytes).unwrap();
+            assert_eq!(
+                sample_pages.len(),
+                1,
+                "a short plan should fit with its disclaimer"
+            );
+            assert!(sample_pages[0].contains(disclaimer_title));
             if let Ok(dir) = std::env::var("GMED_MEDICATION_PDF_QA_DIR") {
                 std::fs::create_dir_all(&dir).unwrap();
                 std::fs::write(
@@ -764,32 +724,13 @@ mod tests {
                     &bytes,
                 )
                 .unwrap();
-                let sample = MedicationPlanContext {
-                    russian,
-                    entries: ctx
-                        .entries
-                        .iter()
-                        .skip(1)
-                        .take(3)
-                        .cloned()
-                        .enumerate()
-                        .map(|(i, mut entry)| {
-                            entry.category = ["dauer", "besondere", "selbst"][i].into();
-                            if i == 0 {
-                                entry.cells[8].push_str("\nVerordnender Arzt: Dr. Erika Beispiel");
-                            }
-                            entry
-                        })
-                        .collect(),
-                    ..context()
-                };
                 std::fs::write(
                     std::path::Path::new(&dir).join(if russian {
                         "medication-plan-ru.pdf"
                     } else {
                         "medication-plan-de.pdf"
                     }),
-                    build_medication_plan_pdf(&sample).unwrap(),
+                    sample_bytes,
                 )
                 .unwrap();
             }
@@ -808,13 +749,11 @@ mod tests {
     fn medication_pdf_wraps_narrow_cells_using_font_metrics() {
         let ctx = context();
         let mut doc = PdfDocument::new("test");
-        let (regular, bold) = add_unicode_pdf_fonts(&mut doc).unwrap();
+        let (regular, bold) = add_onest_pdf_fonts(&mut doc).unwrap();
         let layout = Layout {
             context: &ctx,
             regular,
             bold,
-            regular_metrics: unicode_pdf_font_face(false).unwrap(),
-            bold_metrics: unicode_pdf_font_face(true).unwrap(),
             ops: vec![],
             pages: vec![],
             y: 0.0,

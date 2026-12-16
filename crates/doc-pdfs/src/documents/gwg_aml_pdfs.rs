@@ -254,7 +254,7 @@ pub fn build_enhanced_due_diligence_pdf(
         "Anlage zu Dokumentationsbogen",
         "Durchführung verstärkter Sorgfaltspflichten",
     );
-    layout.text_block_centered(
+    layout.document_heading(
         "nach § 15 Geldwäschegesetz (GwG) ohne die Pflichten bei Korrespondenzbeziehungen (§ 15 Abs. 7 GwG). Freiwillige Anwendung – GMED ist kein Verpflichteter nach § 2 GwG",
         9.5,
         false,
@@ -529,7 +529,7 @@ pub fn build_gwg_identification_pdf(
         "Dokumentationsbogen",
         "Identifizierung natürlicher Personen nach dem Geldwäschegesetz (GwG)",
     );
-    layout.text_block_centered(
+    layout.document_heading(
         "Freiwillige Anwendung – GMED ist kein Verpflichteter nach § 2 GwG",
         9.5,
         false,

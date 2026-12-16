@@ -6,14 +6,14 @@ use printpdf::{
     WindingOrder,
 };
 
-use crate::patient_pdf_brand::{PatientPdfBrand, append_company_chrome, append_company_footer};
+use crate::patient_pdf_brand::{self as brand, PatientPdfBrand};
 use crate::pdf_text::{
-    add_unicode_pdf_fonts, pdf_text_save_options, unicode_pdf_font_face, unicode_show_text_op,
+    add_onest_pdf_fonts, onest_text_width_mm, pdf_text_save_options, unicode_show_text_op,
 };
 
-const LEFT: f32 = 14.0;
-const RIGHT: f32 = 283.0;
-const TOP: f32 = 195.0;
+const LEFT: f32 = brand::LANDSCAPE_REPORT.left;
+const RIGHT: f32 = brand::LANDSCAPE_REPORT.right;
+const TOP: f32 = 189.5;
 const BOTTOM: f32 = 29.0;
 const WIDTH: f32 = RIGHT - LEFT;
 const FIXED_COLS: [f32; 3] = [66.0, 35.0, 18.0];
@@ -65,15 +65,11 @@ fn rgb(r: f32, g: f32, b: f32) -> Color {
 }
 
 fn ink() -> Color {
-    rgb(0.08, 0.09, 0.11)
+    brand::ink()
 }
 
 fn muted() -> Color {
-    rgb(0.36, 0.38, 0.41)
-}
-
-fn orange() -> Color {
-    rgb(1.0, 0.43, 0.06)
+    brand::graphite()
 }
 
 #[derive(Default)]
@@ -179,8 +175,6 @@ struct Layout<'a> {
     context: &'a LabResultsContext,
     regular: PdfFontHandle,
     bold: PdfFontHandle,
-    regular_metrics: ttf_parser::Face<'static>,
-    bold_metrics: ttf_parser::Face<'static>,
     ops: Vec<Op>,
     pages: Vec<PdfPage>,
     y: f32,
@@ -192,20 +186,7 @@ struct Layout<'a> {
 
 impl Layout<'_> {
     fn text_width(&self, value: &str, size: f32, bold: bool) -> f32 {
-        let face = if bold {
-            &self.bold_metrics
-        } else {
-            &self.regular_metrics
-        };
-        let units: u32 = value
-            .chars()
-            .map(|character| {
-                face.glyph_index(character)
-                    .and_then(|glyph| face.glyph_hor_advance(glyph))
-                    .unwrap_or(face.units_per_em()) as u32
-            })
-            .sum();
-        units as f32 / face.units_per_em() as f32 * size * 25.4 / 72.0
+        onest_text_width_mm(value, size, bold)
     }
 
     fn wrap(&self, value: &str, size: f32, width: f32, bold: bool) -> Vec<String> {
@@ -282,56 +263,14 @@ impl Layout<'_> {
 
     fn page_header(&mut self) {
         if !self.pages.is_empty() {
-            append_company_footer(
-                &mut self.ops,
-                &self.context.brand,
-                &self.regular,
-                LEFT,
-                RIGHT,
-                17.0,
-                14.0,
-            );
             self.y = TOP;
             self.content_header();
             return;
         }
-        append_company_chrome(
-            &mut self.ops,
-            &self.context.brand,
-            &self.regular,
-            LEFT,
-            RIGHT,
-            TOP + 3.0,
-            17.0,
-            14.0,
-        );
-        if !self.context.patient_identifier.is_empty() {
-            let reference = format!(
-                "{}: {}",
-                self.context.tx("ID пациента", "Patienten-ID"),
-                self.context.patient_identifier
-            );
-            self.text(
-                RIGHT - self.text_width(&reference, 8.5, false),
-                201.5,
-                &reference,
-                8.5,
-                false,
-                ink(),
-            );
-        }
-
         let title = self
             .context
             .tx("Лабораторные результаты", "Laborergebnisse");
-        self.text(
-            (297.0 - self.text_width(title, 17.0, true)) / 2.0,
-            TOP - 7.0,
-            title,
-            17.0,
-            true,
-            ink(),
-        );
+        self.text(LEFT, TOP - 7.0, title, 17.0, true, ink());
 
         let patient = format!(
             "{}: {}\n{}: {}  |  ID: {}",
@@ -358,7 +297,7 @@ impl Layout<'_> {
             card_top - card_height,
             WIDTH,
             card_height,
-            rgb(0.975, 0.975, 0.978),
+            brand::paper_tint(),
         );
         for (x, lines) in [(LEFT, left), (LEFT + 144.0, right)] {
             for (index, line) in lines.iter().enumerate() {
@@ -436,7 +375,7 @@ impl Layout<'_> {
             .map(|(index, label)| self.wrap(label, 7.5, widths[index] - PAD * 2.0, true))
             .collect();
         let height = lines.iter().map(Vec::len).max().unwrap_or(1) as f32 * 3.5 + PAD * 2.0;
-        self.rect(LEFT, self.y - height, WIDTH, height, rgb(0.96, 0.96, 0.97));
+        self.rect(LEFT, self.y - height, WIDTH, height, brand::paper_tint());
         let mut x = LEFT;
         for (index, cell) in lines.iter().enumerate() {
             for (line_index, line) in cell.iter().enumerate() {
@@ -456,7 +395,7 @@ impl Layout<'_> {
             x += widths[index];
         }
         self.y -= height;
-        self.rect(LEFT, self.y, WIDTH, 0.3, orange());
+        self.rect(LEFT, self.y, WIDTH, 0.3, brand::graphite());
     }
 
     fn new_page(&mut self) {
@@ -481,14 +420,8 @@ impl Layout<'_> {
         };
         let lines = self.wrap(label, 8.5, WIDTH - PAD * 2.0 - 2.0, true);
         let height = lines.len() as f32 * LINE_HEIGHT + PAD * 2.0;
-        self.rect(
-            LEFT,
-            self.y - height,
-            WIDTH,
-            height,
-            rgb(0.965, 0.965, 0.965),
-        );
-        self.rect(LEFT, self.y - height, 0.7, height, orange());
+        self.rect(LEFT, self.y - height, WIDTH, height, brand::paper_tint());
+        self.rect(LEFT, self.y - height, 0.7, height, brand::graphite());
         for (index, line) in lines.iter().enumerate() {
             self.text(
                 LEFT + PAD + 1.0,
@@ -623,12 +556,12 @@ impl Layout<'_> {
                         line.color.clone(),
                     );
                 }
-                self.rect(x, self.y - height, 0.15, height, rgb(0.88, 0.89, 0.90));
+                self.rect(x, self.y - height, 0.15, height, brand::hairline());
                 x += widths[index];
             }
             self.y -= height;
-            self.rect(RIGHT, self.y, 0.15, height, rgb(0.88, 0.89, 0.90));
-            self.rect(LEFT, self.y, WIDTH, 0.2, rgb(0.88, 0.89, 0.90));
+            self.rect(RIGHT, self.y, 0.15, height, brand::hairline());
+            self.rect(LEFT, self.y, WIDTH, 0.2, brand::hairline());
             offset += take;
             if offset < total_lines {
                 self.new_page();
@@ -689,7 +622,7 @@ impl Layout<'_> {
             self.y -= LINE_HEIGHT;
         }
         self.y -= PAD * 2.0;
-        self.rect(LEFT, self.y, WIDTH, 0.2, rgb(0.88, 0.89, 0.90));
+        self.rect(LEFT, self.y, WIDTH, 0.2, brand::hairline());
         self.y -= PAD;
     }
 
@@ -699,24 +632,20 @@ impl Layout<'_> {
             Mm(210.0),
             std::mem::take(&mut self.ops),
         ));
-        let page_count = self.pages.len();
-        for index in 0..page_count {
-            let page = format!(
-                "{} {} / {}",
-                self.context.tx("Страница", "Seite"),
-                index + 1,
-                page_count
-            );
-            self.text(
-                RIGHT - self.text_width(&page, 8.0, false),
-                12.3,
-                &page,
-                8.0,
-                false,
-                muted(),
-            );
-            self.pages[index].ops.append(&mut self.ops);
-        }
+        let id = &self.context.patient_identifier;
+        let reference = if id.is_empty() {
+            String::new()
+        } else {
+            format!("{}: {id}", self.context.tx("ID пациента", "Patienten-ID"))
+        };
+        brand::LANDSCAPE_REPORT.report_pages(
+            &mut self.pages,
+            &self.regular,
+            &self.bold,
+            &self.context.brand,
+            &reference,
+            self.context.tx("Страница", "Seite"),
+        );
         self.pages
     }
 }
@@ -726,14 +655,12 @@ pub fn build_lab_results_pdf(context: &LabResultsContext) -> Result<Vec<u8>, &'s
         return Err("Lab results are empty");
     }
     let mut document = PdfDocument::new(context.tx("Лабораторные результаты", "Laborergebnisse"));
-    let (regular, bold) = add_unicode_pdf_fonts(&mut document)?;
+    let (regular, bold) = add_onest_pdf_fonts(&mut document)?;
     let (sources, source_numbers) = source_references(&context.entries);
     let mut layout = Layout {
         context,
         regular,
         bold,
-        regular_metrics: unicode_pdf_font_face(false)?,
-        bold_metrics: unicode_pdf_font_face(true)?,
         ops: Vec::new(),
         pages: Vec::new(),
         y: 0.0,
@@ -1102,13 +1029,11 @@ mod tests {
         report.entries[2].source_document_id = Some(uuid::Uuid::from_u128(99));
         let first_date = report.entries[0].measured_date;
         let mut document = PdfDocument::new("Laboratory source alignment");
-        let (regular, bold) = add_unicode_pdf_fonts(&mut document).unwrap();
+        let (regular, bold) = add_onest_pdf_fonts(&mut document).unwrap();
         let mut layout = Layout {
             context: &report,
             regular,
             bold,
-            regular_metrics: unicode_pdf_font_face(false).unwrap(),
-            bold_metrics: unicode_pdf_font_face(true).unwrap(),
             ops: Vec::new(),
             pages: Vec::new(),
             y: TOP,

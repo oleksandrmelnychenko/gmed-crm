@@ -885,7 +885,7 @@ pub(super) fn build_pdf(
         "Dokumentationsbogen",
         "Identifizierung juristischer Personen nach dem Geldwäschegesetz (GwG)",
     );
-    layout.text_block_centered(SUBTITLE, 9.5, false, TreatmentPlanPdfColor::Muted, 0.0, 2.0);
+    layout.document_heading(SUBTITLE, 9.5, false, TreatmentPlanPdfColor::Muted, 0.0, 2.0);
     legal_meta_grid(&mut layout, &meta_cells(sheet, &agency.name, order_number));
     for item in content(sheet, crate::app_time::today()) {
         match item {

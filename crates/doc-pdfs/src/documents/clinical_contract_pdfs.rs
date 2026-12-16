@@ -3,7 +3,7 @@ use gmed_pdf_core::pdf_text::pdf_text_save_options;
 use printpdf::{PdfDocument, PdfWarnMsg};
 
 use super::formatting::{
-    escape_html, format_localized_date, framework_contract_additional_costs_clause,
+    PREVIEW_STYLE, escape_html, format_localized_date, framework_contract_additional_costs_clause,
     translated_label,
 };
 use super::legal_forms_contracts::appointment_nominative_salutation;
@@ -221,31 +221,24 @@ pub fn build_framework_contract_html(context: &GeneratedFrameworkContractContext
 
     format!(
         "<!DOCTYPE html><html lang=\"{lang}\"><head><meta charset=\"utf-8\" /><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" /><title>{title}</title><style>
-        :root {{ color-scheme: light; }}
-        * {{ box-sizing: border-box; }}
-        body {{ margin: 0; background: #e8eef5; color: #0f172a; font-family: Georgia, 'Times New Roman', serif; }}
+        {PREVIEW_STYLE}
         main {{ max-width: 960px; margin: 0 auto; padding: 28px; }}
-        .sheet {{ background: #fff; border-radius: 24px; padding: 32px; box-shadow: 0 18px 60px rgba(15, 23, 42, 0.12); }}
-        .badge {{ display: inline-block; border-radius: 999px; background: #dbeafe; color: #1d4ed8; padding: 6px 12px; font: 600 12px/1.2 Arial, sans-serif; text-transform: uppercase; letter-spacing: 0.08em; }}
-        h1 {{ margin: 18px 0 10px; font-size: 34px; line-height: 1.15; }}
+        h1 {{ margin: 18px 0 10px; font-size: 28px; line-height: 1.15; }}
         h2 {{ margin: 0 0 10px; font-size: 18px; line-height: 1.3; }}
         h3 {{ margin: 0 0 14px; font-size: 22px; line-height: 1.25; }}
         p {{ margin: 0; line-height: 1.6; }}
         .meta-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin-top: 22px; }}
-        .meta-card {{ border: 1px solid #d7dee7; border-radius: 18px; padding: 14px 16px; background: #f8fafc; }}
-        .meta-card .label {{ display: block; margin-bottom: 6px; color: #475569; font: 600 11px/1.2 Arial, sans-serif; text-transform: uppercase; letter-spacing: 0.08em; }}
-        .intro, .notes {{ margin-top: 24px; padding: 20px 22px; border-radius: 20px; background: #f8fafc; border: 1px solid #d7dee7; }}
+        .intro, .notes {{ margin-top: 24px; padding: 20px 22px; background: #f6f8fa; border: 1px solid #d6dbe0; }}
         .notes ul {{ margin: 0; padding-left: 22px; }}
         .notes li + li {{ margin-top: 10px; }}
         .day {{ margin-top: 28px; padding-top: 20px; border-top: 1px solid #e2e8f0; }}
         .entries {{ display: grid; gap: 14px; }}
-        .entry {{ padding: 16px 18px; border-radius: 18px; background: #f8fafc; border: 1px solid #d7dee7; }}
+        .entry {{ padding: 16px 18px; background: #f6f8fa; border: 1px solid #d6dbe0; }}
         .headline {{ font-weight: 700; font-size: 18px; line-height: 1.35; }}
-        .meta {{ margin-top: 8px; color: #475569; font: 500 13px/1.5 Arial, sans-serif; }}
-        .note {{ margin-top: 10px; color: #334155; font: 400 14px/1.55 Arial, sans-serif; }}
+        .meta {{ margin-top: 8px; color: #474f5c; font-weight: 500; font-size: 13px; line-height: 1.5; }}
+        .note {{ margin-top: 10px; color: #334155; font-weight: 400; font-size: 14px; line-height: 1.55; }}
         .note span {{ font-weight: 700; }}
-        .footer {{ margin-top: 28px; color: #64748b; font: 500 12px/1.5 Arial, sans-serif; }}
-        .empty {{ margin-top: 18px; color: #64748b; font: 500 15px/1.5 Arial, sans-serif; }}
+        .empty {{ margin-top: 18px; color: #60646a; font-weight: 500; font-size: 15px; line-height: 1.5; }}
         @media print {{
           body {{ background: #fff; }}
           main {{ max-width: none; padding: 0; }}
@@ -390,7 +383,7 @@ pub fn build_framework_contract_pdf(
 
     let effective_date_str = fmt_de_date(context.effective_date);
 
-    layout.text_block_centered(
+    layout.document_heading(
         "RAHMENDIENSTLEISTUNGSVERTRAG",
         20.0,
         true,
@@ -1244,21 +1237,14 @@ pub fn build_visa_invitation_html(context: &GeneratedVisaInvitationContext) -> S
 
     format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\" /><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" /><title>{title}</title><style>
-        :root {{ color-scheme: light; }}
-        * {{ box-sizing: border-box; }}
-        body {{ margin: 0; background: linear-gradient(180deg, #f8fafc 0%, #eef2ff 100%); color: #0f172a; font-family: Georgia, 'Times New Roman', serif; }}
+        {PREVIEW_STYLE}
         main {{ max-width: 900px; margin: 0 auto; padding: 28px; }}
-        .sheet {{ background: white; border-radius: 26px; padding: 34px; box-shadow: 0 18px 60px rgba(15, 23, 42, 0.1); }}
-        .badge {{ display: inline-block; border-radius: 999px; background: #e0f2fe; color: #075985; padding: 6px 12px; font: 700 12px/1.2 Arial, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; }}
-        h1 {{ margin: 16px 0 10px; font-size: 34px; line-height: 1.15; }}
+        h1 {{ margin: 16px 0 10px; font-size: 28px; line-height: 1.15; }}
         h2 {{ margin: 0 0 10px; font-size: 18px; line-height: 1.25; }}
         p {{ margin: 0; line-height: 1.65; }}
         .meta-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-top: 20px; }}
-        .meta-card {{ border: 1px solid #dbe4ef; border-radius: 18px; background: #f8fafc; padding: 14px 16px; }}
-        .meta-card .label {{ display: block; margin-bottom: 6px; color: #475569; font: 700 11px/1.2 Arial, sans-serif; text-transform: uppercase; letter-spacing: 0.08em; }}
-        .intro, .body, .closing {{ margin-top: 24px; padding: 20px 22px; border-radius: 20px; border: 1px solid #dbe4ef; background: #ffffff; }}
-        .body {{ display: grid; gap: 12px; background: #f8fafc; }}
-        .footer {{ margin-top: 28px; color: #64748b; font: 500 12px/1.5 Arial, sans-serif; }}
+        .intro, .body, .closing {{ margin-top: 24px; padding: 20px 22px; border: 1px solid #d6dbe0; background: #ffffff; }}
+        .body {{ display: grid; gap: 12px; background: #f6f8fa; }}
         @media print {{
           body {{ background: #fff; }}
           main {{ max-width: none; padding: 0; }}

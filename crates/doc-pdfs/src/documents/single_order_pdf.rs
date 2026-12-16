@@ -217,7 +217,7 @@ pub fn build_single_order_pdf(
             fmt_de_date(context.contract_date)
         )
     });
-    layout.text_block_centered(&title, 16.0, true, TreatmentPlanPdfColor::Body, 0.0, 3.5);
+    layout.document_heading(&title, 16.0, true, TreatmentPlanPdfColor::Body, 0.0, 3.5);
     let contract_number = context
         .contract_number
         .as_deref()
@@ -235,7 +235,7 @@ pub fn build_single_order_pdf(
     if !meta_lines.is_empty() {
         let last_index = meta_lines.len() - 1;
         for (index, line) in meta_lines.iter().enumerate() {
-            layout.text_block_centered(
+            layout.document_heading(
                 line,
                 10.0,
                 false,

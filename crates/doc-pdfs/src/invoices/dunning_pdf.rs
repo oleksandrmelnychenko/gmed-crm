@@ -1,5 +1,5 @@
 use chrono::NaiveDate;
-use gmed_pdf_core::pdf_text::{add_unicode_pdf_fonts, pdf_text_save_options};
+use gmed_pdf_core::pdf_text::{add_onest_pdf_fonts, pdf_text_save_options};
 use printpdf::{PdfDocument, PdfWarnMsg};
 use rust_decimal::Decimal;
 
@@ -168,8 +168,8 @@ pub fn build_dunning_letter_pdf(context: &DunningLetterContext) -> Result<Vec<u8
     let language = context.language.as_str();
     let title = dunning_letter_title(language, &context.level);
     let mut pdf = PdfDocument::new(title);
-    let (regular, bold) = add_unicode_pdf_fonts(&mut pdf)?;
-    let mut layout = InvoicePdfLayout::new(
+    let (regular, bold) = add_onest_pdf_fonts(&mut pdf)?;
+    let mut layout = InvoicePdfLayout::new_onest(
         context.invoice_number.clone(),
         invoice_pdf_brand(&context.agency),
         invoice_pdf_label(language, "page_label").to_string(),
@@ -177,30 +177,6 @@ pub fn build_dunning_letter_pdf(context: &DunningLetterContext) -> Result<Vec<u8
         bold,
     );
 
-    layout.text_block(
-        &invoice_pdf_sender_line(&context.agency),
-        7.0,
-        false,
-        0.0,
-        InvoicePdfColor::Muted,
-        0.0,
-        1.5,
-    );
-    layout.text_block(
-        &context.recipient.name,
-        10.5,
-        true,
-        0.0,
-        InvoicePdfColor::Body,
-        0.0,
-        0.0,
-    );
-    for line in context.recipient.address_lines() {
-        layout.text_block(&line, 10.0, false, 0.0, InvoicePdfColor::Body, 0.0, 0.0);
-    }
-    layout.spacer(8.0);
-
-    layout.text_block(title, 16.0, true, 0.0, InvoicePdfColor::Body, 0.0, 1.0);
     let money = |amount: Decimal| format_invoice_pdf_money(&amount.to_string(), &context.currency);
     let settled = (context.total_gross - context.balance_due).max(Decimal::ZERO);
     let mut cells = vec![
@@ -235,7 +211,15 @@ pub fn build_dunning_letter_pdf(context: &DunningLetterContext) -> Result<Vec<u8
             context.patient_pid.clone(),
         ));
     }
-    layout.meta_grid(&cells);
+    layout.din5008_header(
+        &invoice_pdf_sender_line(&context.agency),
+        invoice_pdf_label(language, "recipient_heading"),
+        &context.recipient.name,
+        &context.recipient.address_lines(),
+        None,
+        &cells,
+    );
+    layout.text_block(title, 19.5, true, 0.0, InvoicePdfColor::Body, 0.0, 3.0);
 
     layout.text_block(
         dunning_letter_label(language, "salutation"),
@@ -411,6 +395,17 @@ mod tests {
     }
 
     #[test]
+    fn reminder_uses_invoice_typography() {
+        let bytes = build_dunning_letter_pdf(&context("first", "de")).unwrap();
+        let raw = String::from_utf8_lossy(&bytes);
+        assert!(raw.contains("/BaseFont/Onest/"));
+        assert!(raw.contains("/BaseFont/Onest#20SemiBold/"));
+        if let Ok(dir) = std::env::var("GMED_SAMPLE_PDF_DIR") {
+            std::fs::write(std::path::Path::new(&dir).join("reminder-de.pdf"), bytes).unwrap();
+        }
+    }
+
+    #[test]
     fn letters_name_the_level_invoice_open_amount_and_new_deadline() {
         let reminder = text(&context("first", "de"));
         assert!(reminder.contains("Zahlungserinnerung"), "{reminder}");
@@ -420,16 +415,13 @@ mod tests {
         assert!(reminder.contains("1.190,00 €"));
         assert!(reminder.contains("-500,00 €"));
         assert!(reminder.contains("690,00 €"));
-        assert!(reminder.contains("Datum\n20.10.2026"), "{reminder}");
+        assert!(reminder.contains("Datum 20.10.2026"), "{reminder}");
+        assert!(reminder.contains("Rechnungsdatum 27.09.2026"), "{reminder}");
         assert!(
-            reminder.contains("Rechnungsdatum\n27.09.2026"),
+            reminder.contains("Ursprünglich fällig am 11.10.2026"),
             "{reminder}"
         );
-        assert!(
-            reminder.contains("Ursprünglich fällig am\n11.10.2026"),
-            "{reminder}"
-        );
-        assert!(reminder.contains("Zahlbar bis\n03.11.2026"), "{reminder}");
+        assert!(reminder.contains("Zahlbar bis 03.11.2026"), "{reminder}");
         let flowing = reminder.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
             flowing.contains("Bitte überweisen Sie den offenen Betrag bis zum 03.11.2026."),
@@ -447,11 +439,11 @@ mod tests {
 
         let russian = text(&context("second", "ru"));
         assert!(russian.contains("Первое требование об оплате"));
-        assert!(russian.contains("Оплатить до\n03.11.2026"), "{russian}");
+        assert!(russian.contains("Оплатить до 03.11.2026"), "{russian}");
         let english = text(&context("first", "en"));
-        assert!(english.contains("Payable by\n03.11.2026"), "{english}");
+        assert!(english.contains("Payable by 03.11.2026"), "{english}");
         let ukrainian = text(&context("first", "uk"));
-        assert!(ukrainian.contains("Сплатити до\n03.11.2026"), "{ukrainian}");
+        assert!(ukrainian.contains("Сплатити до 03.11.2026"), "{ukrainian}");
     }
 
     #[test]

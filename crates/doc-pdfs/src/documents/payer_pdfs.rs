@@ -147,15 +147,15 @@ pub fn build_payer_cost_estimate_pdf_with_terms(
         .unwrap_or_else(|| legal_document_reference(None, fallback_document_reference));
     let mut layout = legal_document_pdf_layout(&document_reference, &context.agency, regular, bold);
 
-    layout.text_block_centered(
+    layout.document_heading(
         "Anlage zur Kostenübernahmeerklärung",
         11.0,
         true,
         TreatmentPlanPdfColor::Primary,
         0.0,
-        1.0,
+        3.0,
     );
-    layout.text_block_centered(
+    layout.document_heading(
         "KOSTENVORANSCHLAG",
         18.0,
         true,
@@ -163,7 +163,7 @@ pub fn build_payer_cost_estimate_pdf_with_terms(
         0.0,
         0.5,
     );
-    layout.text_block_centered(
+    layout.document_heading(
         &format!("ZUM {}. EINZELAUFTRAG", context.order_sequence),
         13.0,
         true,
@@ -171,7 +171,7 @@ pub fn build_payer_cost_estimate_pdf_with_terms(
         0.0,
         1.0,
     );
-    layout.text_block_centered(
+    layout.document_heading(
         "Ausfertigung für die zahlende Person (Zahler/in)",
         9.5,
         false,
@@ -255,7 +255,6 @@ pub fn build_payer_cost_estimate_pdf_with_terms(
     );
     const TYPE_WIDTH_MM: f32 = 134.0;
     const TOTAL_WIDTH_MM: f32 = 40.0;
-    const LABEL_WIDTH_MM: f32 = 70.0;
     layout.spacer(6.0);
     layout.table_header_row(&[
         ("Leistungsart", TYPE_WIDTH_MM, PdfCellAlign::Left),
@@ -289,55 +288,33 @@ pub fn build_payer_cost_estimate_pdf_with_terms(
         .as_ref()
         .map(|(label, _)| format!("{label}:"))
         .unwrap_or_default();
-    let totals = std::iter::once(("Nettowert:", displayed_net.as_deref(), false, false))
+    let totals = std::iter::once(("Nettowert:", displayed_net.as_deref(), false))
         .chain(
             vat_rows
                 .iter()
-                .map(|(label, value)| (label.as_str(), Some(value.as_str()), false, false)),
+                .map(|(label, value)| (label.as_str(), Some(value.as_str()), false)),
         )
         .chain([
             (
                 zero_vat_label.as_str(),
                 zero_vat.as_ref().map(|(_, value)| *value),
                 false,
-                false,
             ),
             (
                 "Voraussichtliche Auslagen:",
                 displayed_outlays.as_deref(),
                 false,
-                false,
             ),
-            ("Gesamtsumme:", context.total_gross.as_deref(), true, true),
+            ("Gesamtsumme:", context.total_gross.as_deref(), true),
         ])
-        .filter_map(|(label, value, bold, shaded)| {
+        .filter_map(|(label, value, emphasized)| {
             value
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
-                .map(|value| (label, value, bold, shaded))
-        })
-        .collect::<Vec<_>>();
-    for (index, (label, value, bold, shaded)) in totals.iter().copied().enumerate() {
-        if shaded {
-            layout.spacer(1.5);
-        }
-        let summary = format!("{label} {value}");
-        let cells = [
-            (
-                "",
-                TYPE_WIDTH_MM + TOTAL_WIDTH_MM - LABEL_WIDTH_MM,
-                PdfCellAlign::Left,
-            ),
-            (summary.as_str(), LABEL_WIDTH_MM, PdfCellAlign::Right),
-        ];
-        if totals
-            .get(index + 1)
-            .is_some_and(|(_, _, _, next_shaded)| *next_shaded)
-        {
-            layout.table_row_aligned_middle_compact_without_rule(&cells, bold, shaded);
-        } else {
-            layout.table_row_aligned_middle_compact(&cells, bold, shaded);
-        }
+                .map(|value| (label, value, emphasized))
+        });
+    for (label, value, emphasized) in totals {
+        layout.accounting_total(label, value, emphasized);
     }
     admin_block(&mut layout, PAYER_COST_ESTIMATE_PRIVACY_SENTENCE, 6.0, 0.0);
     let listed = context
@@ -526,7 +503,7 @@ pub fn build_patient_payer_statement_pdf(
 ) -> Result<GeneratedPdf, &'static str> {
     let (document, regular, bold) = new_admin_pdf()?;
     let mut layout = legal_document_pdf_layout(document_reference, agency, regular, bold);
-    layout.text_block_centered(
+    layout.document_heading(
         "Erklärung zur Kostenübernahme durch Dritte",
         16.0,
         true,
@@ -534,7 +511,7 @@ pub fn build_patient_payer_statement_pdf(
         0.0,
         1.0,
     );
-    layout.text_block_centered(
+    layout.document_heading(
         "Angaben der Patientenseite zur zahlenden Person und Bestätigung der zahlenden Person",
         10.0,
         false,

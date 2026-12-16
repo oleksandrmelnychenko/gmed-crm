@@ -100,15 +100,15 @@ pub fn build_order_cost_estimate_pdf_with_terms(
         legal_document_reference(context.quote_number.as_deref(), fallback_document_reference);
     let mut layout = legal_document_pdf_layout(&document_reference, &context.agency, regular, bold);
 
-    layout.text_block_centered(
+    layout.document_heading(
         "Anlage 1 zum Einzelauftrag",
         11.0,
         true,
         TreatmentPlanPdfColor::Primary,
         0.0,
-        1.0,
+        3.0,
     );
-    layout.text_block_centered(
+    layout.document_heading(
         "KOSTENVORANSCHLAG",
         18.0,
         true,
@@ -116,7 +116,7 @@ pub fn build_order_cost_estimate_pdf_with_terms(
         0.0,
         0.5,
     );
-    layout.text_block_centered(
+    layout.document_heading(
         &format!("ZUM {}. EINZELAUFTRAG", context.order_sequence),
         13.0,
         true,
@@ -258,56 +258,33 @@ pub fn build_order_cost_estimate_pdf_with_terms(
         .as_ref()
         .map(|(label, _)| format!("{label}:"))
         .unwrap_or_default();
-    let totals = std::iter::once(("Nettowert:", displayed_net.as_deref(), false, false))
+    let totals = std::iter::once(("Nettowert:", displayed_net.as_deref(), false))
         .chain(
             vat_rows
                 .iter()
-                .map(|(label, value)| (label.as_str(), Some(value.as_str()), false, false)),
+                .map(|(label, value)| (label.as_str(), Some(value.as_str()), false)),
         )
         .chain([
             (
                 zero_vat_label.as_str(),
                 zero_vat.as_ref().map(|(_, value)| *value),
                 false,
-                false,
             ),
             (
                 "Voraussichtliche Auslagen:",
                 displayed_outlays.as_deref(),
                 false,
-                false,
             ),
-            ("Gesamtsumme:", context.total_gross.as_deref(), true, true),
+            ("Gesamtsumme:", context.total_gross.as_deref(), true),
         ])
-        .filter_map(|(label, value, bold, shaded)| {
+        .filter_map(|(label, value, emphasized)| {
             value
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
-                .map(|value| (label, value, bold, shaded))
-        })
-        .collect::<Vec<_>>();
-    for (index, (label, value, bold, shaded)) in totals.iter().copied().enumerate() {
-        if shaded {
-            layout.spacer(1.5);
-        }
-        let summary = format!("{label} {value}");
-        let cells = [
-            ("", SERVICE_WIDTH_MM, PdfCellAlign::Left),
-            ("", UNIT_PRICE_WIDTH_MM, PdfCellAlign::Left),
-            (
-                summary.as_str(),
-                QUANTITY_WIDTH_MM + TOTAL_WIDTH_MM,
-                PdfCellAlign::Right,
-            ),
-        ];
-        if totals
-            .get(index + 1)
-            .is_some_and(|(_, _, _, next_shaded)| *next_shaded)
-        {
-            layout.table_row_aligned_middle_compact_without_rule(&cells, bold, shaded);
-        } else {
-            layout.table_row_aligned_middle_compact(&cells, bold, shaded);
-        }
+                .map(|value| (label, value, emphasized))
+        });
+    for (label, value, emphasized) in totals {
+        layout.accounting_total(label, value, emphasized);
     }
     if let Some(note) = mixed_contract_vat_note(&listed_items) {
         admin_block(&mut layout, &note, 3.0, 0.0);
@@ -787,7 +764,7 @@ pub fn build_cost_coverage_pdf(
         .title_override
         .clone()
         .unwrap_or_else(|| admin_doc_label(&context.language, "cost_coverage_title").to_string());
-    layout.text_block_centered(
+    layout.document_heading(
         &title.to_uppercase(),
         18.0,
         true,
@@ -967,14 +944,7 @@ pub fn build_cost_coverage_pdf(
             );
         }
         if let Some(gross) = gross {
-            layout.table_row_aligned_middle(
-                &[
-                    ("Gesamtsumme", TYPE_WIDTH_MM, PdfCellAlign::Left),
-                    (gross, TOTAL_WIDTH_MM, PdfCellAlign::Right),
-                ],
-                true,
-                true,
-            );
+            layout.accounting_total("Gesamtsumme", gross, true);
         }
         let listed = context
             .line_items
@@ -1315,7 +1285,7 @@ pub fn build_cost_estimate_pdf(
         .title_override
         .clone()
         .unwrap_or_else(|| cost_estimate_default_title(&context.language).to_string());
-    layout.text_block_centered(&title, 15.0, true, TreatmentPlanPdfColor::Body, 0.0, 4.0);
+    layout.document_heading(&title, 15.0, true, TreatmentPlanPdfColor::Body, 0.0, 4.0);
 
     let (date_label, patient_label, birth_label, order_label) = match context.language.as_str() {
         "ru" => ("Дата:", "Пациент:", "Дата рождения:", "Номер заказа:"),
@@ -1429,17 +1399,9 @@ pub fn build_cost_estimate_pdf(
         .filter(|v| !v.is_empty())
         .map(cost_estimate_price_text)
         .unwrap_or_else(|| "____________".to_string());
-    layout.spacer(1.5);
-    layout.table_row_aligned_middle_compact(
-        &[
-            (
-                cost_estimate_total_label(&context.language),
-                SERVICE_WIDTH_MM,
-                PdfCellAlign::Left,
-            ),
-            (&total_text, PRICE_WIDTH_MM, PdfCellAlign::Right),
-        ],
-        true,
+    layout.accounting_total(
+        cost_estimate_total_label(&context.language),
+        &total_text,
         true,
     );
 
@@ -1569,7 +1531,7 @@ pub fn build_appointment_confirmation_pdf(
         };
         format!("Terminbestätigung für {addressee}{birth}")
     });
-    layout.text_block_centered(&heading, 13.0, true, TreatmentPlanPdfColor::Body, 0.0, 2.0);
+    layout.document_heading(&heading, 13.0, true, TreatmentPlanPdfColor::Body, 0.0, 2.0);
     admin_block(&mut layout, "Sehr geehrte Damen und Herren,", 0.0, 1.5);
 
     let body_birth = context

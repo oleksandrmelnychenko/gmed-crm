@@ -1,5 +1,5 @@
 use crate::pdf_text::{
-    add_unicode_pdf_fonts, pdf_text_save_options, unicode_pdf_font_face, unicode_show_text_op,
+    add_onest_pdf_fonts, onest_text_width_mm, pdf_text_save_options, unicode_show_text_op,
 };
 use printpdf::{
     Color, Mm, Op, PaintMode, PdfDocument, PdfFontHandle, PdfPage, Point, Pt, Rect, Rgb,
@@ -10,14 +10,14 @@ use serde_json::Value;
 use crate::allergy_categories::{
     NO_KNOWN_ALLERGIES, allergy_category_sort_rank, is_critical_allergy_category,
 };
-use crate::patient_pdf_brand::{PatientPdfBrand, append_company_chrome, append_company_footer};
+use crate::patient_pdf_brand::{self as brand, PatientPdfBrand};
 use crate::specialization_labels::SpecializationLabels;
 use gmed_shared::medication_labels::{dosage_form_label, route_label};
 
-const LEFT: f32 = 25.0;
-const RIGHT: f32 = 185.0;
+const LEFT: f32 = brand::A4_LETTERHEAD.left;
+const RIGHT: f32 = brand::A4_LETTERHEAD.right;
 const WIDTH: f32 = RIGHT - LEFT;
-const CONTINUATION_TOP: f32 = 277.0;
+const CONTINUATION_TOP: f32 = 262.5;
 const BOTTOM: f32 = 34.0;
 
 pub struct ClinicalReportContext {
@@ -963,7 +963,6 @@ struct Layout<'a> {
     context: &'a ClinicalReportContext,
     regular: PdfFontHandle,
     bold: PdfFontHandle,
-    metrics: [ttf_parser::Face<'static>; 2],
     ops: Vec<Op>,
     pages: Vec<PdfPage>,
     y: f32,
@@ -972,16 +971,7 @@ struct Layout<'a> {
 
 impl Layout<'_> {
     fn width(&self, text: &str, size: f32, bold: bool) -> f32 {
-        let face = &self.metrics[usize::from(bold)];
-        let units: f32 = text
-            .chars()
-            .map(|c| {
-                face.glyph_index(c)
-                    .and_then(|g| face.glyph_hor_advance(g))
-                    .unwrap_or(face.units_per_em()) as f32
-            })
-            .sum();
-        units / face.units_per_em() as f32 * size * 25.4 / 72.0
+        onest_text_width_mm(text, size, bold)
     }
     fn wrap(&self, text: &str, size: f32, width: f32, bold: bool) -> Vec<String> {
         let mut lines = Vec::new();
@@ -1036,9 +1026,9 @@ impl Layout<'_> {
     }
     fn text(&mut self, x: f32, y: f32, text: &str, size: f32, bold: bool, muted: bool) {
         let col = if muted {
-            color(0.38, 0.39, 0.41)
+            brand::graphite()
         } else {
-            color(0.08, 0.09, 0.10)
+            brand::ink()
         };
         self.text_with_color(x, y, text, size, bold, col);
     }
@@ -1057,43 +1047,12 @@ impl Layout<'_> {
         });
     }
     fn header(&mut self) -> Result<(), &'static str> {
-        append_company_chrome(
-            &mut self.ops,
-            &self.context.brand,
-            &self.regular,
-            LEFT,
-            RIGHT,
-            274.5,
-            21.5,
-            18.5,
-        );
         let patient = &self.context.data["patient"];
         let identifier = value(patient, "patient_id");
-        if !identifier.is_empty() {
-            let reference = format!(
-                "{}: {identifier}",
-                self.context.tx("ID пациента", "Patienten-ID")
-            );
-            self.text(
-                RIGHT - self.width(&reference, 8.5, false),
-                278.0,
-                &reference,
-                8.5,
-                false,
-                false,
-            );
-        }
         let title = self
             .context
             .tx("Медицинская сводка", "Medizinische Zusammenfassung");
-        self.text(
-            (210.0 - self.width(title, 17.0, true)) / 2.0,
-            258.5,
-            title,
-            17.0,
-            true,
-            false,
-        );
+        self.text(LEFT, 258.5, title, 19.5, true, false);
         let name = format!(
             "{} {}",
             value(patient, "first_name"),
@@ -1129,7 +1088,7 @@ impl Layout<'_> {
             card_top - card_height,
             WIDTH,
             card_height,
-            color(0.975, 0.975, 0.978),
+            brand::paper_tint(),
         );
         self.y = card_top - 5.0;
         for line in lines {
@@ -1145,15 +1104,6 @@ impl Layout<'_> {
             Mm(297.0),
             std::mem::take(&mut self.ops),
         ));
-        append_company_footer(
-            &mut self.ops,
-            &self.context.brand,
-            &self.regular,
-            LEFT,
-            RIGHT,
-            21.5,
-            18.5,
-        );
         self.y = CONTINUATION_TOP;
         if !self.current_section.is_empty() {
             let title = format!(
@@ -1172,9 +1122,8 @@ impl Layout<'_> {
         Ok(())
     }
     fn section_heading(&mut self, title: &str) {
-        self.rect(LEFT, self.y - 6.0, WIDTH, 8.0, color(0.97, 0.97, 0.97));
-        self.rect(LEFT, self.y - 6.0, 0.8, 8.0, color(1.0, 0.43, 0.06));
-        self.text(LEFT + 3.0, self.y - 3.0, title, 10.5, true, false);
+        self.rect(LEFT, self.y - 6.0, WIDTH, 0.25, brand::graphite());
+        self.text(LEFT, self.y - 3.0, title, 11.0, true, false);
         self.y -= 12.0;
     }
     fn indented_paragraph(
@@ -1275,23 +1224,20 @@ impl Layout<'_> {
             Mm(297.0),
             std::mem::take(&mut self.ops),
         ));
-        let count = self.pages.len();
-        for index in 0..count {
-            let page = format!(
-                "{} {} / {count}",
-                self.context.tx("Страница", "Seite"),
-                index + 1
-            );
-            self.text(
-                RIGHT - self.width(&page, 8.0, false),
-                16.8,
-                &page,
-                8.0,
-                false,
-                true,
-            );
-            self.pages[index].ops.append(&mut self.ops);
-        }
+        let id = value(&self.context.data["patient"], "patient_id");
+        let reference = if id.is_empty() {
+            String::new()
+        } else {
+            format!("{}: {id}", self.context.tx("ID пациента", "Patienten-ID"))
+        };
+        brand::A4_LETTERHEAD.report_pages(
+            &mut self.pages,
+            &self.regular,
+            &self.bold,
+            &self.context.brand,
+            &reference,
+            self.context.tx("Страница", "Seite"),
+        );
         self.pages
     }
 }
@@ -1299,12 +1245,11 @@ impl Layout<'_> {
 pub fn build_clinical_report_pdf(context: &ClinicalReportContext) -> Result<Vec<u8>, &'static str> {
     let mut document =
         PdfDocument::new(context.tx("Медицинская сводка", "Medizinische Zusammenfassung"));
-    let (regular, bold) = add_unicode_pdf_fonts(&mut document)?;
+    let (regular, bold) = add_onest_pdf_fonts(&mut document)?;
     let mut layout = Layout {
         context,
         regular,
         bold,
-        metrics: [unicode_pdf_font_face(false)?, unicode_pdf_font_face(true)?],
         ops: Vec::new(),
         pages: Vec::new(),
         y: 0.0,
@@ -1379,15 +1324,11 @@ mod tests {
     fn a_section_heading_stays_with_its_first_entry() {
         let context = example(false);
         let mut document = PdfDocument::new("Medizinische Zusammenfassung");
-        let (regular, bold) = add_unicode_pdf_fonts(&mut document).unwrap();
+        let (regular, bold) = add_onest_pdf_fonts(&mut document).unwrap();
         let mut layout = Layout {
             context: &context,
             regular,
             bold,
-            metrics: [
-                unicode_pdf_font_face(false).unwrap(),
-                unicode_pdf_font_face(true).unwrap(),
-            ],
             ops: Vec::new(),
             pages: Vec::new(),
             y: BOTTOM + 40.0,
@@ -1827,16 +1768,12 @@ mod tests {
     fn clinical_report_wraps_exact_font_width_and_rejects_unbounded_header() {
         let mut context = example(true);
         let mut doc = PdfDocument::new("test");
-        let (regular, bold) = add_unicode_pdf_fonts(&mut doc).unwrap();
+        let (regular, bold) = add_onest_pdf_fonts(&mut doc).unwrap();
         {
             let layout = Layout {
                 context: &context,
                 regular,
                 bold,
-                metrics: [
-                    unicode_pdf_font_face(false).unwrap(),
-                    unicode_pdf_font_face(true).unwrap(),
-                ],
                 ops: Vec::new(),
                 pages: Vec::new(),
                 y: 0.0,

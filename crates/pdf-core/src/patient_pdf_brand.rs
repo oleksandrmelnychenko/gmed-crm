@@ -1,8 +1,4 @@
-//! Shared company letterhead used by PDFs exported from the patient workspace.
-//!
-//! Lead documents use the same orange rules, vector GMED wordmark and agency
-//! identity footer. Keeping the chrome here prevents the portrait clinical
-//! report and landscape medication plan from drifting apart again.
+//! GMED letterhead, typography and graphite palette for generated PDFs.
 
 use printpdf::{Color, Mm, Op, PaintMode, PdfFontHandle, Point, Pt, Rect, Rgb, WindingOrder};
 
@@ -130,6 +126,26 @@ fn rect(ops: &mut Vec<Op>, x: f32, y: f32, width: f32, height: f32, color: Color
 }
 
 fn text(ops: &mut Vec<Op>, font: &PdfFontHandle, x: f32, y: f32, value: &str) {
+    draw_text(
+        ops,
+        font,
+        x,
+        y,
+        value,
+        FOOTER_FONT_SIZE_PT,
+        rgb(0.38, 0.39, 0.41),
+    );
+}
+
+fn draw_text(
+    ops: &mut Vec<Op>,
+    font: &PdfFontHandle,
+    x: f32,
+    y: f32,
+    value: &str,
+    size: f32,
+    col: Color,
+) {
     if value.is_empty() {
         return;
     }
@@ -137,14 +153,12 @@ fn text(ops: &mut Vec<Op>, font: &PdfFontHandle, x: f32, y: f32, value: &str) {
         Op::StartTextSection,
         Op::SetFont {
             font: font.clone(),
-            size: Pt(6.3),
+            size: Pt(size),
         },
         Op::SetTextCursor {
             pos: Point::new(Mm(x), Mm(y)),
         },
-        Op::SetFillColor {
-            col: rgb(0.38, 0.39, 0.41),
-        },
+        Op::SetFillColor { col },
         unicode_show_text_op(value),
         Op::EndTextSection,
     ]);
@@ -234,8 +248,136 @@ fn wrap_side_footer_line(line: &str, max_width_mm: f32, use_onest: bool) -> Vec<
     wrap_footer_words(line, max_width_mm, use_onest)
 }
 
-const CHROME_HEADER_RULE_GRAY: (f32, f32, f32) = (0.84, 0.86, 0.88);
-const CHROME_FOOTER_RULE_GRAY: (f32, f32, f32) = (0.80, 0.82, 0.85);
+pub fn ink() -> Color {
+    rgb(0.08, 0.09, 0.10)
+}
+pub fn graphite() -> Color {
+    rgb(0.28, 0.31, 0.36)
+}
+pub fn muted() -> Color {
+    rgb(0.41, 0.44, 0.48)
+}
+pub fn paper_tint() -> Color {
+    rgb(0.966, 0.971, 0.978)
+}
+pub fn hairline() -> Color {
+    rgb(0.88, 0.89, 0.91)
+}
+
+/// Coordinates in millimetres from the bottom left. Body margins remain
+/// template-specific to preserve signature fields and physical print areas.
+#[derive(Clone, Copy)]
+pub struct Letterhead {
+    pub left: f32,
+    pub right: f32,
+    pub header_rule: f32,
+    pub footer_rule: f32,
+    pub footer_top: f32,
+}
+
+impl Letterhead {
+    /// The identifier belongs on the first page only. Continuations
+    /// retain the branding and the total, without repeating patient data.
+    pub(crate) fn report_pages(
+        &self,
+        pages: &mut [printpdf::PdfPage],
+        regular: &PdfFontHandle,
+        bold: &PdfFontHandle,
+        brand: &PatientPdfBrand,
+        reference: &str,
+        page_label: &str,
+    ) {
+        let count = pages.len();
+        let footer = brand.footer_lines();
+        for (index, page) in pages.iter_mut().enumerate() {
+            self.header(&mut page.ops, bold, if index == 0 { reference } else { "" });
+            self.footer(&mut page.ops, regular, &footer);
+            self.page_number(
+                &mut page.ops,
+                regular,
+                &format!("{page_label} {} / {count}", index + 1),
+            );
+        }
+    }
+
+    pub fn header(&self, ops: &mut Vec<Op>, bold: &PdfFontHandle, reference: &str) {
+        ops.extend(gmed_shared::pdf_logo::gmed_logo_ops(
+            self.left,
+            self.header_rule + 10.0,
+            7.0,
+            rgb(0.05, 0.06, 0.07),
+        ));
+        rect(
+            ops,
+            self.left,
+            self.header_rule,
+            self.right - self.left,
+            0.22,
+            header_rule_color(),
+        );
+        let available =
+            self.right - self.left - 7.0 * gmed_shared::pdf_logo::GMED_LOGO_ASPECT - 5.0;
+        let width = onest_text_width_mm(reference, 8.2, true);
+        let size = 8.2 * (available / width.max(1.0)).min(1.0);
+        draw_text(
+            ops,
+            bold,
+            self.right - onest_text_width_mm(reference, size, true),
+            self.header_rule + 3.5,
+            reference,
+            size,
+            ink(),
+        );
+    }
+
+    pub fn page_number(&self, ops: &mut Vec<Op>, regular: &PdfFontHandle, label: &str) {
+        draw_text(
+            ops,
+            regular,
+            self.right - onest_text_width_mm(label, 7.0, false),
+            self.header_rule + 8.0,
+            label,
+            7.0,
+            muted(),
+        );
+    }
+
+    pub fn footer(&self, ops: &mut Vec<Op>, regular: &PdfFontHandle, lines: &[String]) {
+        append_footer_lines(
+            ops,
+            lines,
+            regular,
+            self.left,
+            self.right,
+            self.footer_rule,
+            self.footer_top,
+            true,
+        );
+    }
+}
+
+pub const A4_LETTERHEAD: Letterhead = Letterhead {
+    left: 18.0,
+    right: 192.0,
+    header_rule: 274.5,
+    footer_rule: 21.5,
+    footer_top: 18.8,
+};
+
+pub const LANDSCAPE_REPORT: Letterhead = Letterhead {
+    left: 14.0,
+    right: 283.0,
+    header_rule: 194.5,
+    footer_rule: 17.0,
+    footer_top: 14.0,
+};
+
+fn header_rule_color() -> Color {
+    rgb(0.84, 0.86, 0.88)
+}
+fn footer_rule_color() -> Color {
+    rgb(0.80, 0.82, 0.85)
+}
 
 /// Subtle DIN 5008 B fold marks (105 mm / 210 mm from top) and center punch mark
 /// (148.5 mm) along the outer left margin of an A4 letter sheet.
@@ -313,11 +455,7 @@ fn append_company_chrome_inner(
         header_rule_y_mm,
         right_mm - left_mm,
         0.22,
-        rgb(
-            CHROME_HEADER_RULE_GRAY.0,
-            CHROME_HEADER_RULE_GRAY.1,
-            CHROME_HEADER_RULE_GRAY.2,
-        ),
+        header_rule_color(),
     );
     append_company_footer_inner(
         ops,
@@ -409,11 +547,7 @@ fn append_company_chrome_with_side_column_inner(
         header_rule_y_mm,
         right_mm - left_mm,
         0.22,
-        rgb(
-            CHROME_HEADER_RULE_GRAY.0,
-            CHROME_HEADER_RULE_GRAY.1,
-            CHROME_HEADER_RULE_GRAY.2,
-        ),
+        header_rule_color(),
     );
     rect(
         ops,
@@ -421,11 +555,7 @@ fn append_company_chrome_with_side_column_inner(
         footer_rule_y_mm,
         right_mm - left_mm,
         0.25,
-        rgb(
-            CHROME_FOOTER_RULE_GRAY.0,
-            CHROME_FOOTER_RULE_GRAY.1,
-            CHROME_FOOTER_RULE_GRAY.2,
-        ),
+        footer_rule_color(),
     );
 
     let logo_height_mm = 7.6;
@@ -507,17 +637,36 @@ fn append_company_footer_inner(
     footer_content_top_mm: f32,
     use_onest: bool,
 ) {
+    append_footer_lines(
+        ops,
+        &brand.footer_lines(),
+        font,
+        left_mm,
+        right_mm,
+        footer_rule_y_mm,
+        footer_content_top_mm,
+        use_onest,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_footer_lines(
+    ops: &mut Vec<Op>,
+    lines: &[String],
+    font: &PdfFontHandle,
+    left_mm: f32,
+    right_mm: f32,
+    footer_rule_y_mm: f32,
+    footer_content_top_mm: f32,
+    use_onest: bool,
+) {
     rect(
         ops,
         left_mm,
         footer_rule_y_mm,
         right_mm - left_mm,
         0.25,
-        rgb(
-            CHROME_FOOTER_RULE_GRAY.0,
-            CHROME_FOOTER_RULE_GRAY.1,
-            CHROME_FOOTER_RULE_GRAY.2,
-        ),
+        footer_rule_color(),
     );
 
     let logo_height_mm = 7.6;
@@ -528,8 +677,11 @@ fn append_company_footer_inner(
         rgb(0.06, 0.07, 0.08),
     ));
     let text_x_mm = left_mm + logo_height_mm * gmed_shared::pdf_logo::GMED_LOGO_ASPECT + 4.0;
-    let max_text_width_mm = (right_mm - text_x_mm - 24.0).max(40.0);
-    for (index, line) in brand.footer_lines().iter().take(3).enumerate() {
+    // The Onest page counter sits in the header. Only the older footer
+    // layout needs to reserve space at the right.
+    let counter_width_mm = if use_onest { 0.0 } else { 24.0 };
+    let max_text_width_mm = (right_mm - text_x_mm - counter_width_mm).max(40.0);
+    for (index, line) in lines.iter().take(3).enumerate() {
         text(
             ops,
             font,

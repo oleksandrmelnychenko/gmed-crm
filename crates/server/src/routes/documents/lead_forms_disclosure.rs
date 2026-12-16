@@ -762,7 +762,7 @@ pub(super) fn build_lead_self_disclosure_pdf(
     let minor = data.minor;
     let patient_noun = PatientNoun::of(data.legal_sex.as_deref());
 
-    layout.text_block_centered(
+    layout.document_heading(
         "Patientenformular",
         16.0,
         true,
@@ -770,7 +770,7 @@ pub(super) fn build_lead_self_disclosure_pdf(
         0.0,
         1.0,
     );
-    layout.text_block_centered(
+    layout.document_heading(
         "Angaben und Erklärungen – freiwillige GwG-Sorgfaltsmaßnahmen",
         10.0,
         false,

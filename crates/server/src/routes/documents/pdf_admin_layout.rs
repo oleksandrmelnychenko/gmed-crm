@@ -210,7 +210,7 @@ pub(super) fn build_agency_template_document_pdf(
     let (document, regular, bold) = new_admin_pdf()?;
     let mut layout = legal_document_pdf_layout(document_reference, agency, regular, bold);
     if !template_text_starts_with_heading(text) {
-        layout.text_block_centered(title, 16.0, true, TreatmentPlanPdfColor::Body, 0.0, 4.0);
+        layout.document_heading(title, 16.0, true, TreatmentPlanPdfColor::Body, 0.0, 4.0);
     }
     for line in generated_manual_text_paragraphs(text) {
         if line.trim().is_empty() {
@@ -221,7 +221,7 @@ pub(super) fn build_agency_template_document_pdf(
         let color = TreatmentPlanPdfColor::Body;
         match line.kind {
             TemplateLineKind::Heading => {
-                layout.text_block_centered(line.text, 16.0, true, color, 0.0, 4.0);
+                layout.document_heading(line.text, 16.0, true, color, 0.0, 4.0);
             }
             TemplateLineKind::Center => {
                 layout.text_block_centered(line.text, 11.0, line.bold, color, 0.0, 1.0);

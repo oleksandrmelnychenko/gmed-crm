@@ -1,23 +1,25 @@
-use gmed_pdf_core::pdf_text::win_ansi_show_text_op;
-use gmed_shared::pdf_logo::{GMED_LOGO_ASPECT, gmed_logo_ops};
+use gmed_pdf_core::patient_pdf_brand::{self as brand, A4_LETTERHEAD as LETTERHEAD};
+use gmed_pdf_core::pdf_text::{
+    onest_text_width_mm, truncate_onest_text_mm, win_ansi_show_text_op, wrap_onest_text,
+};
 use printpdf::{
-    Color, Mm, Op, PaintMode, PdfFontHandle, PdfPage, Point, Pt, Rect, Rgb, TextItem, WindingOrder,
+    Color, Mm, Op, PaintMode, PdfFontHandle, PdfPage, Point, Pt, Rect, TextItem, WindingOrder,
 };
 
 use super::pdf_admin_layout::SignatureAnchor;
 
 pub const PDF_PAGE_WIDTH_MM: f32 = 210.0;
 pub const PDF_PAGE_HEIGHT_MM: f32 = 297.0;
-pub const PDF_LEFT_MARGIN_MM: f32 = 25.0;
-pub const PDF_RIGHT_MARGIN_MM: f32 = 20.0;
-pub const PDF_TOP_MARGIN_MM: f32 = 18.0;
-pub const PDF_LEGAL_TOP_MARGIN_MM: f32 = 36.5;
-pub const PDF_LEGAL_HEADER_REFERENCE_Y_MM: f32 = 278.0;
-pub const PDF_LEGAL_HEADER_RULE_Y_MM: f32 = 274.5;
+pub const PDF_LEFT_MARGIN_MM: f32 = LETTERHEAD.left;
+pub const PDF_RIGHT_MARGIN_MM: f32 = PDF_PAGE_WIDTH_MM - LETTERHEAD.right;
+pub const PDF_TOP_MARGIN_MM: f32 = 36.5;
+pub const PDF_LEGAL_TOP_MARGIN_MM: f32 = PDF_TOP_MARGIN_MM;
+pub const PDF_LEGAL_HEADER_REFERENCE_Y_MM: f32 = LETTERHEAD.header_rule + 3.5;
+pub const PDF_LEGAL_HEADER_RULE_Y_MM: f32 = LETTERHEAD.header_rule;
 pub const PDF_LEGAL_CONTENT_BOTTOM_MM: f32 = 34.0;
-pub const PDF_LEGAL_FOOTER_RULE_Y_MM: f32 = 21.5;
-pub const PDF_LEGAL_FOOTER_CONTENT_TOP_MM: f32 = 18.5;
-pub const PDF_BOTTOM_MARGIN_MM: f32 = 16.0;
+pub const PDF_LEGAL_FOOTER_RULE_Y_MM: f32 = LETTERHEAD.footer_rule;
+pub const PDF_LEGAL_FOOTER_CONTENT_TOP_MM: f32 = LETTERHEAD.footer_top;
+pub const PDF_BOTTOM_MARGIN_MM: f32 = 25.5;
 pub const PDF_FOOTER_GAP_MM: f32 = 6.0;
 pub const PDF_CONTENT_WIDTH_MM: f32 = PDF_PAGE_WIDTH_MM - PDF_LEFT_MARGIN_MM - PDF_RIGHT_MARGIN_MM;
 
@@ -30,9 +32,9 @@ pub enum TreatmentPlanPdfColor {
 
 pub fn treatment_plan_pdf_color(kind: TreatmentPlanPdfColor) -> Color {
     match kind {
-        TreatmentPlanPdfColor::Primary => Color::Rgb(Rgb::new(0.976, 0.451, 0.086, None)),
-        TreatmentPlanPdfColor::Muted => Color::Rgb(Rgb::new(0.47, 0.44, 0.42, None)),
-        TreatmentPlanPdfColor::Body => Color::Rgb(Rgb::new(0.11, 0.10, 0.09, None)),
+        TreatmentPlanPdfColor::Primary => brand::graphite(),
+        TreatmentPlanPdfColor::Muted => brand::muted(),
+        TreatmentPlanPdfColor::Body => brand::ink(),
     }
 }
 
@@ -41,20 +43,7 @@ pub fn pt_to_mm(value: f32) -> f32 {
 }
 
 pub fn approx_text_width_mm(text: &str, font_size_pt: f32) -> f32 {
-    let em_total: f32 = text
-        .chars()
-        .map(|ch| match ch {
-            ' ' => 0.28,
-            '.' | ',' | ':' | ';' | '!' | '|' | 'i' | 'j' | 'l' => 0.28,
-            '-' | '/' | '(' | ')' | 'f' | 't' | 'r' | 'I' => 0.36,
-            '0'..='9' => 0.556,
-            'm' | 'w' | 'M' | 'W' => 0.86,
-            'A'..='Z' | 'Ä' | 'Ö' | 'Ü' => 0.70,
-            'a'..='z' | 'ä' | 'ö' | 'ü' | 'ß' => 0.52,
-            _ => 0.58,
-        })
-        .sum();
-    pt_to_mm(font_size_pt) * em_total
+    onest_text_width_mm(text, font_size_pt, false)
 }
 
 pub fn pdf_line_height_mm(size_pt: f32, multiplier: f32) -> f32 {
@@ -133,133 +122,13 @@ pub fn render_translation_markup(layout: &mut TreatmentPlanPdfLayout, text: &str
 }
 
 pub fn wrap_text_to_width(text: &str, font_size_pt: f32, available_width_mm: f32) -> Vec<String> {
-    let normalized = text.trim();
-    if normalized.is_empty() {
-        return Vec::new();
-    }
-
-    let average_char_width_mm = pt_to_mm(font_size_pt) * 0.54;
-    let max_chars = ((available_width_mm / average_char_width_mm).floor() as usize).max(18);
-    let mut lines = Vec::new();
-    let mut current = String::new();
-
-    for word in normalized.split_whitespace() {
-        let projected_len = if current.is_empty() {
-            word.chars().count()
-        } else {
-            current.chars().count() + 1 + word.chars().count()
-        };
-
-        if projected_len <= max_chars {
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
-            continue;
-        }
-
-        if !current.is_empty() {
-            lines.push(current);
-            current = String::new();
-        }
-
-        if word.chars().count() <= max_chars {
-            current.push_str(word);
-            continue;
-        }
-
-        let mut chunk = String::new();
-        for ch in word.chars() {
-            chunk.push(ch);
-            if chunk.chars().count() >= max_chars {
-                lines.push(chunk.clone());
-                chunk.clear();
-            }
-        }
-        current = chunk;
-    }
-
-    if !current.is_empty() {
-        lines.push(current);
-    }
-
-    lines
+    wrap_onest_text(text, font_size_pt, available_width_mm, false)
 }
 
-pub fn wrap_text_to_width_precise(
-    text: &str,
-    font_size_pt: f32,
-    available_width_mm: f32,
-) -> Vec<String> {
-    wrap_text_measured(text, available_width_mm, |line| {
-        approx_text_width_mm(line, font_size_pt)
-    })
-}
-
-pub fn wrap_text_measured(
-    text: &str,
-    available_width_mm: f32,
-    measure: impl Fn(&str) -> f32,
-) -> Vec<String> {
-    let normalized = text.trim();
-    if normalized.is_empty() {
-        return Vec::new();
-    }
-
-    let mut lines = Vec::new();
-    let mut current = String::new();
-
-    for word in normalized.split_whitespace() {
-        let candidate = if current.is_empty() {
-            word.to_string()
-        } else {
-            format!("{current} {word}")
-        };
-        if measure(&candidate) <= available_width_mm {
-            current = candidate;
-            continue;
-        }
-
-        if !current.is_empty() {
-            lines.push(std::mem::take(&mut current));
-        }
-
-        if measure(word) <= available_width_mm {
-            current.push_str(word);
-            continue;
-        }
-
-        let mut chunk = String::new();
-        for ch in word.chars() {
-            let candidate = format!("{chunk}{ch}");
-            if !chunk.is_empty() && measure(&candidate) > available_width_mm {
-                lines.push(std::mem::take(&mut chunk));
-            }
-            chunk.push(ch);
-        }
-        current = chunk;
-    }
-
-    if !current.is_empty() {
-        lines.push(current);
-    }
-
-    lines
-}
+pub use wrap_text_to_width as wrap_text_to_width_precise;
 
 pub fn truncate_text_to_width(text: &str, font_size_pt: f32, available_width_mm: f32) -> String {
-    let normalized = text.trim();
-    let average_char_width_mm = pt_to_mm(font_size_pt) * 0.54;
-    let max_chars = ((available_width_mm / average_char_width_mm).floor() as usize).max(18);
-    if normalized.chars().count() <= max_chars {
-        return normalized.to_string();
-    }
-
-    let visible_chars = max_chars.saturating_sub(3);
-    format!(
-        "{}...",
-        normalized.chars().take(visible_chars).collect::<String>()
-    )
+    truncate_onest_text_mm(text.trim(), font_size_pt, available_width_mm, false)
 }
 
 pub fn append_pdf_text_line(
@@ -448,78 +317,20 @@ impl TreatmentPlanPdfLayout {
             return;
         }
 
-        if !self.document_reference.is_empty() {
-            let header_text = format!("Dokument-Nr.: {}", self.document_reference);
-            let font_size_pt = 8.5;
-            let text_width_mm = approx_text_width_mm(&header_text, font_size_pt);
-            let text_x_mm =
-                (PDF_PAGE_WIDTH_MM - PDF_RIGHT_MARGIN_MM - text_width_mm).max(PDF_LEFT_MARGIN_MM);
-            let reference_y_mm = if self.page_style == PdfPageStyle::Legal {
-                PDF_LEGAL_HEADER_REFERENCE_Y_MM
-            } else {
-                288.0
-            };
-            append_pdf_text_line(
-                &mut self.page_ops,
-                &header_text,
-                text_x_mm,
-                reference_y_mm,
-                font_size_pt,
-                &self.regular_font,
-                TreatmentPlanPdfColor::Body,
-            );
-        }
-
-        if self.page_style == PdfPageStyle::Legal {
-            let accent = treatment_plan_pdf_color(TreatmentPlanPdfColor::Primary);
-            append_pdf_filled_rect(
-                &mut self.page_ops,
-                PDF_LEFT_MARGIN_MM,
-                PDF_LEGAL_HEADER_RULE_Y_MM,
-                PDF_CONTENT_WIDTH_MM,
-                0.25,
-                accent.clone(),
-            );
-            append_pdf_filled_rect(
-                &mut self.page_ops,
-                PDF_LEFT_MARGIN_MM,
-                PDF_LEGAL_FOOTER_RULE_Y_MM,
-                PDF_CONTENT_WIDTH_MM,
-                0.25,
-                accent,
-            );
-
-            let logo_height_mm = 8.5;
-            self.page_ops.extend(gmed_logo_ops(
-                PDF_LEFT_MARGIN_MM,
-                PDF_LEGAL_FOOTER_CONTENT_TOP_MM,
-                logo_height_mm,
-                Color::Rgb(Rgb::new(0.0, 0.0, 0.0, None)),
-            ));
-            let footer_text_x_mm = PDF_LEFT_MARGIN_MM + logo_height_mm * GMED_LOGO_ASPECT + 4.0;
-            for (index, line) in self.legal_footer_lines.iter().take(3).enumerate() {
-                let line = truncate_text_to_width(line, 6.3, 112.0);
-                append_pdf_text_line(
-                    &mut self.page_ops,
-                    &line,
-                    footer_text_x_mm,
-                    16.8 - index as f32 * 3.35,
-                    6.3,
-                    &self.regular_font,
-                    TreatmentPlanPdfColor::Muted,
-                );
-            }
+        let reference = if self.document_reference.is_empty() {
+            String::new()
         } else {
-            append_pdf_text_line(
-                &mut self.page_ops,
-                &format!("{} · Page {}", self.footer_text, self.page_number),
-                PDF_LEFT_MARGIN_MM,
-                PDF_BOTTOM_MARGIN_MM,
-                8.0,
-                &self.regular_font,
-                TreatmentPlanPdfColor::Muted,
-            );
+            format!("Dokument-Nr.: {}", self.document_reference)
+        };
+        if self.page_style == PdfPageStyle::Legal {
+            brand::append_din5008_fold_marks(&mut self.page_ops);
         }
+        LETTERHEAD.header(&mut self.page_ops, &self.bold_font, &reference);
+        let lines = match self.page_style {
+            PdfPageStyle::Legal => self.legal_footer_lines.as_slice(),
+            PdfPageStyle::Standard => std::slice::from_ref(&self.footer_text),
+        };
+        LETTERHEAD.footer(&mut self.page_ops, &self.regular_font, lines);
 
         self.pages.push(PdfPage::new(
             Mm(PDF_PAGE_WIDTH_MM),
@@ -555,7 +366,7 @@ impl TreatmentPlanPdfLayout {
         let mut lines = Vec::<(String, bool, f32, f32)>::new();
         for (title, body) in sections {
             let section_gap_mm = if lines.is_empty() { 0.0 } else { 2.0 };
-            let title_lines = wrap_text_to_width_precise(title, TITLE_SIZE_PT, text_width_mm);
+            let title_lines = wrap_onest_text(title, TITLE_SIZE_PT, text_width_mm, true);
             for (index, line) in title_lines.iter().enumerate() {
                 lines.push((
                     line.clone(),
@@ -628,7 +439,7 @@ impl TreatmentPlanPdfLayout {
                 box_top_mm - box_height_mm,
                 PDF_CONTENT_WIDTH_MM,
                 box_height_mm,
-                Color::Rgb(Rgb::new(0.975, 0.975, 0.978, None)),
+                brand::paper_tint(),
             );
             append_pdf_filled_rect(
                 &mut self.page_ops,
@@ -702,7 +513,7 @@ impl TreatmentPlanPdfLayout {
         before_mm: f32,
         after_mm: f32,
     ) {
-        let lines = wrap_text_to_width(text, size_pt, self.available_width(indent_mm));
+        let lines = wrap_onest_text(text, size_pt, self.available_width(indent_mm), bold);
         if lines.is_empty() {
             return;
         }
@@ -750,39 +561,32 @@ impl TreatmentPlanPdfLayout {
         if runs.iter().all(|(value, _)| value.trim().is_empty()) {
             return;
         }
-        let char_width_mm = pt_to_mm(size_pt) * 0.54;
         let available = self.available_width(indent_mm);
         let line_height_mm = pdf_line_height_mm(size_pt, 1.45);
         let x_start = PDF_LEFT_MARGIN_MM + indent_mm;
-
-        let mut words: Vec<(String, bool)> = Vec::new();
-        for (value, bold) in runs {
-            for word in value.split_whitespace() {
-                words.push((word.to_string(), bold));
-            }
-        }
         let mut lines: Vec<Vec<(String, bool)>> = vec![Vec::new()];
-        let mut used_mm = 0.0f32;
-        for (word, bold) in words {
-            let width = word.chars().count() as f32 * char_width_mm * if bold { 1.14 } else { 1.0 };
-            let space = if lines.last().is_some_and(|line| line.is_empty()) {
-                0.0
-            } else {
-                char_width_mm
-            };
-            if used_mm + space + width > available
-                && !lines.last().is_some_and(|line| line.is_empty())
-            {
-                lines.push(Vec::new());
-                used_mm = 0.0;
+        let mut used_mm = 0.0;
+        for (run, bold) in runs {
+            for word in run.split_whitespace() {
+                for (index, chunk) in wrap_onest_text(word, size_pt, available, bold)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let width = onest_text_width_mm(&chunk, size_pt, bold);
+                    let space = lines
+                        .last()
+                        .and_then(|l| l.last())
+                        .map_or(0.0, |(_, prev)| onest_text_width_mm(" ", size_pt, *prev));
+                    if index > 0 || used_mm + space + width > available {
+                        lines.push(Vec::new());
+                        used_mm = 0.0;
+                    } else {
+                        used_mm += space;
+                    }
+                    used_mm += width;
+                    lines.last_mut().expect("line exists").push((chunk, bold));
+                }
             }
-            used_mm += if lines.last().is_some_and(|line| line.is_empty()) {
-                0.0
-            } else {
-                char_width_mm
-            };
-            used_mm += width;
-            lines.last_mut().expect("line exists").push((word, bold));
         }
 
         for line in lines {
@@ -802,9 +606,7 @@ impl TreatmentPlanPdfLayout {
                 }
                 let font = if bold { bold_font } else { regular };
                 append_pdf_text_line(ops, segment, *x_mm, y_mm, size_pt, font, color);
-                *x_mm +=
-                    segment.chars().count() as f32 * char_width_mm * if bold { 1.14 } else { 1.0 }
-                        + char_width_mm * 0.35;
+                *x_mm += onest_text_width_mm(segment, size_pt, bold);
                 segment.clear();
             };
             for (index, (word, bold)) in line.iter().enumerate() {
@@ -853,7 +655,7 @@ impl TreatmentPlanPdfLayout {
         after_mm: f32,
     ) {
         let available_width_mm = self.available_width(indent_mm);
-        let lines = wrap_text_to_width_precise(text, size_pt, available_width_mm);
+        let lines = wrap_onest_text(text, size_pt, available_width_mm, bold);
         if lines.is_empty() {
             return;
         }
@@ -933,22 +735,19 @@ impl TreatmentPlanPdfLayout {
         self.table_row_styled(cells, bold, emphasized, false, true, true, 4.0);
     }
 
-    pub fn table_row_aligned_middle_compact(
-        &mut self,
-        cells: &[(&str, f32, PdfCellAlign)],
-        bold: bool,
-        emphasized: bool,
-    ) {
-        self.table_row_styled(cells, bold, emphasized, false, true, true, 2.0);
-    }
-
-    pub fn table_row_aligned_middle_compact_without_rule(
-        &mut self,
-        cells: &[(&str, f32, PdfCellAlign)],
-        bold: bool,
-        emphasized: bool,
-    ) {
-        self.table_row_styled(cells, bold, emphasized, false, false, true, 2.0);
+    pub fn accounting_total(&mut self, label: &str, value: &str, emphasized: bool) {
+        let row =
+            crate::invoices::pdf_layout::AccountingRow::new(label, value, emphasized, emphasized);
+        if emphasized {
+            self.spacer(1.2);
+        }
+        self.ensure_space(row.height_mm + 0.4);
+        self.y_mm = row.draw(
+            &mut self.page_ops,
+            self.y_mm,
+            &self.regular_font,
+            &self.bold_font,
+        );
     }
 
     pub fn table_localized_service_row(
@@ -971,8 +770,7 @@ impl TreatmentPlanPdfLayout {
         let mut has_previous_section = false;
 
         for (heading, description) in sections {
-            let heading_lines =
-                wrap_text_to_width_precise(heading, 9.0, available_service_width_mm);
+            let heading_lines = wrap_onest_text(heading, 9.0, available_service_width_mm, true);
             let description_lines =
                 wrap_text_to_width_precise(description, 9.5, available_service_width_mm);
             if heading_lines.is_empty() && description_lines.is_empty() {
@@ -1072,7 +870,7 @@ impl TreatmentPlanPdfLayout {
                     segment_bottom_mm,
                     PDF_CONTENT_WIDTH_MM,
                     0.2,
-                    Color::Rgb(Rgb::new(0.84, 0.83, 0.82, None)),
+                    brand::hairline(),
                 );
             }
 
@@ -1164,7 +962,7 @@ impl TreatmentPlanPdfLayout {
         let wrapped_cells = cells
             .iter()
             .map(|(text, width_mm, _)| {
-                wrap_text_to_width(text, font_size_pt, (width_mm - 4.0).max(12.0))
+                wrap_onest_text(text, font_size_pt, (width_mm - 4.0).max(2.0), bold)
             })
             .collect::<Vec<_>>();
         let line_count = wrapped_cells.iter().map(Vec::len).max().unwrap_or(1).max(1);
@@ -1180,7 +978,7 @@ impl TreatmentPlanPdfLayout {
                 row_bottom_mm,
                 PDF_CONTENT_WIDTH_MM,
                 row_height_mm,
-                Color::Rgb(Rgb::new(1.0, 0.957, 0.929, None)),
+                brand::paper_tint(),
             );
             append_pdf_filled_rect(
                 &mut self.page_ops,
@@ -1192,6 +990,14 @@ impl TreatmentPlanPdfLayout {
             );
         }
         if header {
+            append_pdf_filled_rect(
+                &mut self.page_ops,
+                PDF_LEFT_MARGIN_MM,
+                row_top_mm,
+                PDF_CONTENT_WIDTH_MM,
+                0.3,
+                brand::ink(),
+            );
             append_pdf_filled_rect(
                 &mut self.page_ops,
                 PDF_LEFT_MARGIN_MM,
@@ -1207,7 +1013,7 @@ impl TreatmentPlanPdfLayout {
                 row_bottom_mm,
                 PDF_CONTENT_WIDTH_MM,
                 0.2,
-                Color::Rgb(Rgb::new(0.84, 0.83, 0.82, None)),
+                brand::hairline(),
             );
         }
 
@@ -1238,7 +1044,7 @@ impl TreatmentPlanPdfLayout {
                 let text_x_mm = match align {
                     PdfCellAlign::Left => x_mm + 2.0,
                     PdfCellAlign::Right => {
-                        (x_mm + width_mm - 2.0 - approx_text_width_mm(line, font_size_pt))
+                        (x_mm + width_mm - 2.0 - onest_text_width_mm(line, font_size_pt, bold))
                             .max(x_mm + 2.0)
                     }
                 };
@@ -1258,6 +1064,29 @@ impl TreatmentPlanPdfLayout {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Left edge and heading scale match the invoice, without changing
+    /// explicit alignment directives in imported templates.
+    pub fn document_heading(
+        &mut self,
+        text: &str,
+        size_pt: f32,
+        bold: bool,
+        color: TreatmentPlanPdfColor,
+        before_mm: f32,
+        after_mm: f32,
+    ) {
+        let size = if bold && size_pt >= 15.0 {
+            if wrap_onest_text(text, 19.5, PDF_CONTENT_WIDTH_MM, true).len() > 2 {
+                16.0
+            } else {
+                19.5
+            }
+        } else {
+            size_pt
+        };
+        self.text_block(text, size, bold, 0.0, color, before_mm, after_mm);
+    }
+
     pub fn text_block_centered(
         &mut self,
         text: &str,
@@ -1267,7 +1096,7 @@ impl TreatmentPlanPdfLayout {
         before_mm: f32,
         after_mm: f32,
     ) {
-        let lines = wrap_text_to_width(text, size_pt, self.available_width(0.0));
+        let lines = wrap_onest_text(text, size_pt, self.available_width(0.0), bold);
         if lines.is_empty() {
             return;
         }
@@ -1284,7 +1113,7 @@ impl TreatmentPlanPdfLayout {
         };
         for line in lines {
             self.ensure_space(line_height_mm);
-            let width_mm = approx_text_width_mm(&line, size_pt);
+            let width_mm = onest_text_width_mm(&line, size_pt, bold);
             let x_mm = PDF_LEFT_MARGIN_MM + ((PDF_CONTENT_WIDTH_MM - width_mm) / 2.0).max(0.0);
             append_pdf_text_line(
                 &mut self.page_ops,
@@ -1312,7 +1141,7 @@ impl TreatmentPlanPdfLayout {
         before_mm: f32,
         after_mm: f32,
     ) {
-        let lines = wrap_text_to_width(text, size_pt, self.available_width(0.0));
+        let lines = wrap_onest_text(text, size_pt, self.available_width(0.0), bold);
         if lines.is_empty() {
             return;
         }
@@ -1329,7 +1158,7 @@ impl TreatmentPlanPdfLayout {
         };
         for line in lines {
             self.ensure_space(line_height_mm);
-            let width_mm = approx_text_width_mm(&line, size_pt);
+            let width_mm = onest_text_width_mm(&line, size_pt, bold);
             let x_mm = PDF_LEFT_MARGIN_MM + (PDF_CONTENT_WIDTH_MM - width_mm).max(0.0);
             append_pdf_text_line(
                 &mut self.page_ops,
@@ -1412,24 +1241,13 @@ impl TreatmentPlanPdfLayout {
 
     pub fn finish(mut self) -> Vec<PdfPage> {
         self.finish_page();
-        if self.page_style == PdfPageStyle::Legal {
-            let total_pages = self.pages.len();
-            let regular_font = self.regular_font.clone();
-            for (index, page) in self.pages.iter_mut().enumerate() {
-                let label = format!("Seite: {}/{}", index + 1, total_pages);
-                let width_mm = label.chars().count() as f32 * pt_to_mm(7.0) * 0.54;
-                let x_mm =
-                    (PDF_PAGE_WIDTH_MM - PDF_RIGHT_MARGIN_MM - width_mm).max(PDF_LEFT_MARGIN_MM);
-                append_pdf_text_line(
-                    &mut page.ops,
-                    &label,
-                    x_mm,
-                    16.8,
-                    7.0,
-                    &regular_font,
-                    TreatmentPlanPdfColor::Muted,
-                );
-            }
+        let total_pages = self.pages.len();
+        for (index, page) in self.pages.iter_mut().enumerate() {
+            let label = match self.page_style {
+                PdfPageStyle::Legal => format!("Seite: {}/{}", index + 1, total_pages),
+                PdfPageStyle::Standard => format!("Page {} / {}", index + 1, total_pages),
+            };
+            LETTERHEAD.page_number(&mut page.ops, &self.regular_font, &label);
         }
         self.pages
     }

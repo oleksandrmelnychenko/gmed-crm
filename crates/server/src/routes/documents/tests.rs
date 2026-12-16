@@ -269,6 +269,9 @@ fn normalized_pdf_pages(bytes: &[u8]) -> Vec<String> {
 }
 
 fn assert_legal_pdf_chrome(bytes: &[u8], document_reference: &str) -> String {
+    let raw_pdf = String::from_utf8_lossy(bytes);
+    assert!(raw_pdf.contains("/BaseFont/Onest/"));
+    assert!(raw_pdf.contains("/BaseFont/Onest#20SemiBold/"));
     let text = normalized_pdf_text(bytes);
     let pages = normalized_pdf_pages(bytes);
     let page_count = pages.len();
@@ -652,6 +655,10 @@ fn write_consent_review_sample(name: &str, pdf: &super::GeneratedPdf) {
             assert!(page.contains("Ja, folgende Person(en)"), "{page}");
         }
     }
+    write_pdf_review_sample(name, pdf);
+}
+
+fn write_pdf_review_sample(name: &str, pdf: &[u8]) {
     if let Ok(dir) = std::env::var("GMED_SAMPLE_PDF_DIR") {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(std::path::Path::new(&dir).join(name), pdf).unwrap();
@@ -1011,11 +1018,15 @@ fn patient_sticker_pdf_uses_renderable_unicode_font_text() {
         generated_at: chrono::Utc::now(),
     };
 
+    let preview = super::build_patient_sticker_html(&context);
+    assert!(preview.contains("Onest"));
+    assert!(!preview.contains("gradient("));
     let bytes = build_patient_sticker_pdf(&context).unwrap();
+    write_pdf_review_sample("sticker.pdf", &bytes);
     let raw_pdf = String::from_utf8_lossy(&bytes);
 
-    assert!(raw_pdf.contains("/BaseFont/Arial/"));
-    assert!(raw_pdf.contains("/BaseFont/Arial#20Bold/"));
+    assert!(raw_pdf.contains("/BaseFont/Onest/"));
+    assert!(raw_pdf.contains("/BaseFont/Onest#20SemiBold/"));
     assert!(!raw_pdf.contains("[] TJ"));
 
     let extracted_text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
@@ -1139,8 +1150,8 @@ fn manual_generated_document_pdf_preserves_editable_text() {
     .unwrap();
 
     let raw_pdf = String::from_utf8_lossy(&bytes);
-    assert!(raw_pdf.contains("/BaseFont/Arial/"));
-    assert!(raw_pdf.contains("/BaseFont/Arial#20Bold/"));
+    assert!(raw_pdf.contains("/BaseFont/Onest/"));
+    assert!(raw_pdf.contains("/BaseFont/Onest#20SemiBold/"));
 
     let extracted_text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
     assert!(extracted_text.contains("Dokument-Nr."));
@@ -1526,14 +1537,7 @@ fn adult_privacy_consent_omits_recipient_placeholder_when_no_recipients_exist() 
     ));
     assert!(!text.contains("______________________________"));
 
-    if let Ok(dir) = std::env::var("GMED_SAMPLE_PDF_DIR") {
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            std::path::Path::new(&dir).join("gmed-sample-data-consent-empty-recipients.pdf"),
-            &bytes,
-        )
-        .unwrap();
-    }
+    write_pdf_review_sample("gmed-sample-data-consent-empty-recipients.pdf", &bytes);
 }
 
 #[test]
@@ -3561,7 +3565,9 @@ fn a_long_header_value_wraps_at_seven_points_instead_of_shrinking() {
     let label_width = super::approx_text_width_mm("Behandelte Person", long.label_size_pt);
     for line in &long.value_lines {
         assert!(
-            super::approx_text_width_mm(line, long.value_size_pt) + label_width + 2.0
+            gmed_pdf_core::pdf_text::onest_text_width_mm(line, long.value_size_pt, true)
+                + label_width
+                + 2.0
                 <= width + 0.01,
             "{line}"
         );
@@ -3628,7 +3634,7 @@ fn signature_caption_stays_inside_the_right_margin() {
     let within = |size: f32, lines: &[String]| {
         lines
             .iter()
-            .all(|line| super::approx_text_width_mm(line, size) * super::BOLD_WIDTH_FACTOR <= width)
+            .all(|line| gmed_pdf_core::pdf_text::onest_text_width_mm(line, size, true) <= width)
     };
     let (size, lines) = super::legal_signature_caption_lines("Anna Muster", width);
     assert_eq!(size, 9.0);
@@ -6529,6 +6535,7 @@ fn cost_estimate_pdf_continues_long_rows_and_sets_the_notice_apart() {
     };
 
     let bytes = build_cost_estimate_pdf(&context, "VKS-20260716-LONGROWS0001").unwrap();
+    write_pdf_review_sample("long-rows.pdf", &bytes);
     let text = assert_legal_pdf_chrome(&bytes, "VKS-20260716-LONGROWS0001");
     let pages = normalized_pdf_pages(&bytes);
 

@@ -1,10 +1,8 @@
 use chrono::NaiveDate;
 use gmed_doc_engine::app_time;
 use gmed_doc_engine::docx_render::PageFrame;
-use gmed_pdf_core::pdf_text::{
-    add_unicode_pdf_fonts as core_add_unicode_pdf_fonts, pdf_text_save_options,
-};
-use printpdf::{Color, Op, PdfDocument, PdfFontHandle, PdfWarnMsg, Rgb};
+use gmed_pdf_core::pdf_text::{onest_text_width_mm, pdf_text_save_options, wrap_onest_text};
+use printpdf::{Op, PdfDocument, PdfFontHandle, PdfWarnMsg};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -26,11 +24,7 @@ use super::types::{
     AgencyContractSettings, DocPartyBlock, DocumentBindingOverrides, DocumentTemplateDefinition,
 };
 
-pub fn add_unicode_pdf_fonts(
-    document: &mut PdfDocument,
-) -> Result<(PdfFontHandle, PdfFontHandle), &'static str> {
-    core_add_unicode_pdf_fonts(document)
-}
+pub use gmed_pdf_core::pdf_text::add_onest_pdf_fonts as add_unicode_pdf_fonts;
 
 pub fn default_generated_document_name(
     template: DocumentTemplateDefinition,
@@ -444,7 +438,7 @@ pub fn admin_block(layout: &mut TreatmentPlanPdfLayout, text: &str, before: f32,
 }
 
 pub fn admin_heading(layout: &mut TreatmentPlanPdfLayout, text: &str) {
-    let heading_lines = wrap_text_to_width_precise(text, 13.0, layout.available_width(0.0))
+    let heading_lines = wrap_onest_text(text, 13.0, layout.available_width(0.0), true)
         .len()
         .max(1);
     layout.ensure_space(5.0 + heading_lines as f32 * pdf_line_height_mm(13.0, 1.2) + 18.0);
@@ -457,16 +451,14 @@ pub fn legal_meta_grid(layout: &mut TreatmentPlanPdfLayout, cells: &[(&str, Stri
     }
 
     const COLUMN_GAP_MM: f32 = 10.0;
-    const CARD_PADDING_X_MM: f32 = 5.0;
-    const CARD_PADDING_Y_MM: f32 = 4.0;
-    const ROW_HEIGHT_MM: f32 = 8.5;
+    const CARD_PADDING_Y_MM: f32 = 1.0;
+    const ROW_HEIGHT_MM: f32 = 7.0;
 
-    layout.spacer(4.0);
+    layout.spacer(2.0);
     let column_width_mm = (PDF_CONTENT_WIDTH_MM - COLUMN_GAP_MM) / 2.0;
-    let available_text_width_mm = column_width_mm - CARD_PADDING_X_MM * 2.0;
     let fitted = cells
         .iter()
-        .map(|(label, value)| legal_meta_cell(label, value, available_text_width_mm))
+        .map(|(label, value)| legal_meta_cell(label, value, column_width_mm))
         .collect::<Vec<_>>();
     let row_heights = fitted
         .chunks(2)
@@ -485,55 +477,28 @@ pub fn legal_meta_grid(layout: &mut TreatmentPlanPdfLayout, cells: &[(&str, Stri
 
     let card_top_mm = layout.y_mm;
     let card_bottom_mm = card_top_mm - card_height_mm;
-    let background = Color::Rgb(Rgb::new(0.98, 0.976, 0.973, None));
-    let border = Color::Rgb(Rgb::new(0.91, 0.90, 0.89, None));
-    append_pdf_filled_rect(
-        &mut layout.page_ops,
-        PDF_LEFT_MARGIN_MM,
-        card_bottom_mm,
-        PDF_CONTENT_WIDTH_MM,
-        card_height_mm,
-        background,
-    );
-    for (x, y, width, height) in [
-        (
-            PDF_LEFT_MARGIN_MM,
-            card_top_mm - 0.2,
-            PDF_CONTENT_WIDTH_MM,
-            0.2,
-        ),
-        (
-            PDF_LEFT_MARGIN_MM,
-            card_bottom_mm,
-            PDF_CONTENT_WIDTH_MM,
-            0.2,
-        ),
-        (PDF_LEFT_MARGIN_MM, card_bottom_mm, 0.2, card_height_mm),
-        (
-            PDF_LEFT_MARGIN_MM + PDF_CONTENT_WIDTH_MM - 0.2,
-            card_bottom_mm,
-            0.2,
-            card_height_mm,
-        ),
-    ] {
-        append_pdf_filled_rect(&mut layout.page_ops, x, y, width, height, border.clone());
-    }
-
     let regular_font = layout.regular_font.clone();
     let bold_font = layout.bold_font.clone();
     for (index, cell) in fitted.iter().enumerate() {
         let row = index / 2;
         let column = index % 2;
         let column_left_mm = PDF_LEFT_MARGIN_MM + column as f32 * (column_width_mm + COLUMN_GAP_MM);
-        let text_x_mm = column_left_mm + CARD_PADDING_X_MM;
-        let column_right_mm = column_left_mm + column_width_mm - CARD_PADDING_X_MM;
+        let column_right_mm = column_left_mm + column_width_mm;
         let row_top_mm = card_top_mm - CARD_PADDING_Y_MM - row_heights[..row].iter().sum::<f32>();
         let baseline_y_mm = row_top_mm - 3.2;
 
+        append_pdf_filled_rect(
+            &mut layout.page_ops,
+            column_left_mm,
+            row_top_mm - row_heights[row] + 1.0,
+            column_width_mm,
+            0.18,
+            gmed_pdf_core::patient_pdf_brand::hairline(),
+        );
         append_pdf_text_line(
             &mut layout.page_ops,
             cell.label,
-            text_x_mm,
+            column_left_mm,
             baseline_y_mm,
             cell.label_size_pt,
             &regular_font,
@@ -541,8 +506,8 @@ pub fn legal_meta_grid(layout: &mut TreatmentPlanPdfLayout, cells: &[(&str, Stri
         );
         let value_line_height_mm = pdf_line_height_mm(cell.value_size_pt, 1.3);
         for (line_index, line) in cell.value_lines.iter().enumerate() {
-            let value_width_mm = approx_text_width_mm(line, cell.value_size_pt);
-            let value_x_mm = (column_right_mm - value_width_mm).max(text_x_mm);
+            let value_width_mm = onest_text_width_mm(line, cell.value_size_pt, true);
+            let value_x_mm = (column_right_mm - value_width_mm).max(column_left_mm);
             append_pdf_text_line(
                 &mut layout.page_ops,
                 line,
@@ -577,7 +542,7 @@ pub fn legal_meta_cell<'a>(
     const VALUE_PT: f32 = 9.5;
     const GAP_MM: f32 = 2.0;
     let natural_width_mm =
-        approx_text_width_mm(label, LABEL_PT) + approx_text_width_mm(value, VALUE_PT);
+        approx_text_width_mm(label, LABEL_PT) + onest_text_width_mm(value, VALUE_PT, true);
     let scale = if natural_width_mm + GAP_MM > available_width_mm {
         ((available_width_mm - GAP_MM) / natural_width_mm).max(LEGAL_META_MIN_VALUE_PT / VALUE_PT)
     } else {
@@ -586,16 +551,15 @@ pub fn legal_meta_cell<'a>(
     let label_size_pt = LABEL_PT * scale;
     let value_size_pt = VALUE_PT * scale;
     let fits = approx_text_width_mm(label, label_size_pt)
-        + approx_text_width_mm(value, value_size_pt)
+        + onest_text_width_mm(value, value_size_pt, true)
         + GAP_MM
         <= available_width_mm + 0.01;
     let value_lines = if fits {
         vec![value.to_string()]
     } else {
         let value_width_mm =
-            (available_width_mm - approx_text_width_mm(label, label_size_pt) - GAP_MM)
-                .max(available_width_mm * 0.5);
-        let lines = wrap_text_to_width_precise(value, value_size_pt, value_width_mm);
+            (available_width_mm - approx_text_width_mm(label, label_size_pt) - GAP_MM).max(2.0);
+        let lines = wrap_onest_text(value, value_size_pt, value_width_mm, true);
         if lines.is_empty() {
             vec![value.to_string()]
         } else {
@@ -625,7 +589,7 @@ pub fn build_manual_generated_text_pdf(
     };
     let mut layout = TreatmentPlanPdfLayout::new(footer.to_string(), regular, bold);
     layout.set_document_reference(document_reference);
-    layout.text_block_centered(title, 13.0, true, TreatmentPlanPdfColor::Body, 3.0, 2.0);
+    layout.document_heading(title, 13.0, true, TreatmentPlanPdfColor::Body, 3.0, 2.0);
     for line in generated_manual_text_paragraphs(text) {
         if line.trim().is_empty() {
             layout.spacer(3.0);
@@ -644,7 +608,7 @@ pub fn build_agency_free_text_document_pdf(
 ) -> Result<Vec<u8>, &'static str> {
     let (document, regular, bold) = new_admin_pdf()?;
     let mut layout = legal_document_pdf_layout(document_reference, agency, regular, bold);
-    layout.text_block_centered(title, 16.0, true, TreatmentPlanPdfColor::Body, 0.0, 4.0);
+    layout.document_heading(title, 16.0, true, TreatmentPlanPdfColor::Body, 0.0, 4.0);
     for line in generated_manual_text_paragraphs(text) {
         if line.trim().is_empty() {
             layout.spacer(3.0);

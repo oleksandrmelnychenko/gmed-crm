@@ -239,7 +239,7 @@ pub(super) fn build_payer_self_disclosure_pdf(
         );
     };
 
-    layout.text_block_centered(
+    layout.document_heading(
         "Selbstauskunft",
         16.0,
         true,
@@ -255,7 +255,7 @@ pub(super) fn build_payer_self_disclosure_pdf(
     } else {
         ("der zahlenden Person (Zahler/in)", "der zahlenden Person")
     };
-    layout.text_block_centered(
+    layout.document_heading(
         &format!(
             "{payer_party} – freiwillige Anwendung der GwG-Sorgfaltsmaßnahmen durch GMED (kein Verpflichteter nach § 2 GwG)"
         ),

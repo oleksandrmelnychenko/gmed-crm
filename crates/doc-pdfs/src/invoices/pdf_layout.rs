@@ -1,3 +1,4 @@
+use gmed_pdf_core::patient_pdf_brand::A4_LETTERHEAD;
 use gmed_pdf_core::patient_pdf_brand::{
     PatientPdfBrand, append_company_chrome, append_company_chrome_onest,
     append_company_chrome_with_side_column, append_company_chrome_with_side_column_onest,
@@ -19,9 +20,9 @@ pub const INVOICE_PDF_PAGE_WIDTH_MM: f32 = 210.0;
 
 pub const INVOICE_PDF_PAGE_HEIGHT_MM: f32 = 297.0;
 
-pub const INVOICE_PDF_LEFT_MARGIN_MM: f32 = 18.0;
+pub const INVOICE_PDF_LEFT_MARGIN_MM: f32 = A4_LETTERHEAD.left;
 
-pub const INVOICE_PDF_RIGHT_MARGIN_MM: f32 = 18.0;
+pub const INVOICE_PDF_RIGHT_MARGIN_MM: f32 = INVOICE_PDF_PAGE_WIDTH_MM - A4_LETTERHEAD.right;
 
 pub const INVOICE_PDF_TOP_MARGIN_MM: f32 = 34.5;
 
@@ -29,11 +30,11 @@ pub const INVOICE_PDF_CONTENT_BOTTOM_MM: f32 = 31.5;
 
 pub const INVOICE_PDF_HEADER_REFERENCE_Y_MM: f32 = 278.0;
 
-pub const INVOICE_PDF_HEADER_RULE_Y_MM: f32 = 274.5;
+pub const INVOICE_PDF_HEADER_RULE_Y_MM: f32 = A4_LETTERHEAD.header_rule;
 
-pub const INVOICE_PDF_FOOTER_RULE_Y_MM: f32 = 21.5;
+pub const INVOICE_PDF_FOOTER_RULE_Y_MM: f32 = A4_LETTERHEAD.footer_rule;
 
-pub const INVOICE_PDF_FOOTER_CONTENT_TOP_MM: f32 = 18.8;
+pub const INVOICE_PDF_FOOTER_CONTENT_TOP_MM: f32 = A4_LETTERHEAD.footer_top;
 
 /// Bank details and tax registration: the right footer column.
 pub const INVOICE_PDF_FOOTER_SIDE_X_MM: f32 = 118.0;
@@ -53,9 +54,9 @@ pub const INVOICE_PDF_CONTENT_WIDTH_MM: f32 =
 
 pub fn invoice_pdf_color(kind: InvoicePdfColor) -> Color {
     match kind {
-        InvoicePdfColor::Primary => Color::Rgb(Rgb::new(0.28, 0.31, 0.36, None)),
-        InvoicePdfColor::Muted => Color::Rgb(Rgb::new(0.41, 0.44, 0.48, None)),
-        InvoicePdfColor::Body => Color::Rgb(Rgb::new(0.08, 0.09, 0.10, None)),
+        InvoicePdfColor::Primary => gmed_pdf_core::patient_pdf_brand::graphite(),
+        InvoicePdfColor::Muted => gmed_pdf_core::patient_pdf_brand::muted(),
+        InvoicePdfColor::Body => gmed_pdf_core::patient_pdf_brand::ink(),
     }
 }
 
@@ -145,6 +146,136 @@ pub fn append_invoice_pdf_text_line(
 
 pub fn invoice_pdf_footer_line(page_label: &str, page_number: usize, total_pages: usize) -> String {
     format!("{page_label}: {page_number}/{total_pages}")
+}
+
+/// Munich DIN 5008 totals for invoices, payment reminders and estimates.
+/// Measure both columns before pagination. Some estimates use ranges and
+/// a complete sentence as the label, so they need more than half a page width.
+pub(crate) struct AccountingRow {
+    pub(crate) height_mm: f32,
+    x_mm: f32,
+    font_size_pt: f32,
+    baseline_mm: f32,
+    line_height_mm: f32,
+    top_rule_mm: f32,
+    bottom_rule_mm: f32,
+    label_lines: Vec<String>,
+    value_lines: Vec<String>,
+    bold: bool,
+    emphasized: bool,
+}
+
+impl AccountingRow {
+    pub(crate) fn new(label: &str, value: &str, bold: bool, emphasized: bool) -> Self {
+        let font_size_pt = if emphasized { 10.6 } else { 8.9 };
+        let bold = bold || emphasized;
+        let line_height_mm = invoice_pdf_line_height_mm(font_size_pt, 1.3);
+        let cap_mm = onest_cap_height_mm(font_size_pt, bold);
+        let desc_mm = onest_descender_mm(font_size_pt, bold);
+        let value_width = onest_text_width_mm(value, font_size_pt, bold).clamp(34.0, 60.0);
+        let x_mm = if value_width > 34.0 || onest_text_width_mm(label, font_size_pt, bold) > 104.0 {
+            A4_LETTERHEAD.left
+        } else {
+            A4_LETTERHEAD.left + 86.0
+        };
+        let label_width = A4_LETTERHEAD.right - x_mm - value_width - 2.0;
+        let label_lines = wrap_onest_text(label, font_size_pt, label_width, bold);
+        let value_lines = wrap_onest_text(value, font_size_pt, value_width, bold);
+        let line_count = label_lines.len().max(value_lines.len()).max(1);
+        let pad = if emphasized { 2.8 } else { 1.9 };
+        let top_rule_mm = if emphasized { 0.45 } else { 0.0 };
+        let bottom_rule_mm = if emphasized { 1.15 } else { 0.16 };
+        let baseline_mm = top_rule_mm + pad + cap_mm;
+        let height_mm =
+            baseline_mm + (line_count - 1) as f32 * line_height_mm + desc_mm + pad + bottom_rule_mm;
+        Self {
+            height_mm,
+            x_mm,
+            font_size_pt,
+            baseline_mm,
+            line_height_mm,
+            top_rule_mm,
+            bottom_rule_mm,
+            label_lines,
+            value_lines,
+            bold,
+            emphasized,
+        }
+    }
+
+    pub(crate) fn draw(
+        &self,
+        ops: &mut Vec<Op>,
+        row_top_mm: f32,
+        regular: &PdfFontHandle,
+        bold: &PdfFontHandle,
+    ) -> f32 {
+        let row_bottom_mm = row_top_mm - self.height_mm;
+        let ink = invoice_pdf_color(InvoicePdfColor::Body);
+
+        if self.emphasized {
+            append_invoice_pdf_filled_rect(
+                ops,
+                self.x_mm,
+                row_top_mm - self.top_rule_mm,
+                A4_LETTERHEAD.right - self.x_mm,
+                self.top_rule_mm,
+                ink.clone(),
+            );
+            // Classic German accounting double underline below the final payable total.
+            append_invoice_pdf_filled_rect(
+                ops,
+                self.x_mm,
+                row_bottom_mm + 0.85,
+                A4_LETTERHEAD.right - self.x_mm,
+                0.28,
+                ink.clone(),
+            );
+            append_invoice_pdf_filled_rect(
+                ops,
+                self.x_mm,
+                row_bottom_mm,
+                A4_LETTERHEAD.right - self.x_mm,
+                0.35,
+                ink,
+            );
+        } else {
+            append_invoice_pdf_filled_rect(
+                ops,
+                self.x_mm,
+                row_bottom_mm,
+                A4_LETTERHEAD.right - self.x_mm,
+                self.bottom_rule_mm,
+                Color::Rgb(Rgb::new(0.92, 0.93, 0.95, None)),
+            );
+        }
+
+        let font = if self.bold { bold } else { regular };
+        let first_baseline = row_top_mm - self.baseline_mm;
+        for (lines, right) in [(&self.label_lines, false), (&self.value_lines, true)] {
+            for (idx, line) in lines.iter().enumerate() {
+                let x = if right {
+                    A4_LETTERHEAD.right - onest_text_width_mm(line, self.font_size_pt, self.bold)
+                } else {
+                    self.x_mm
+                };
+                append_invoice_pdf_text_line(
+                    ops,
+                    line,
+                    x,
+                    first_baseline - idx as f32 * self.line_height_mm,
+                    self.font_size_pt,
+                    font,
+                    if right || self.bold {
+                        InvoicePdfColor::Body
+                    } else {
+                        InvoicePdfColor::Muted
+                    },
+                );
+            }
+        }
+        row_bottom_mm
+    }
 }
 
 impl InvoicePdfLayout {
@@ -1058,109 +1189,17 @@ impl InvoicePdfLayout {
             );
             return;
         }
-        // Munich DIN 5008 Option A: compact right-half accounting summary block
-        // (x = 104..192 mm, width = 88 mm), with double accounting underline on
-        // the final payable total and zero gray/orange box fill.
-        const SUMMARY_X_MM: f32 = INVOICE_PDF_LEFT_MARGIN_MM + 86.0; // 104.0 mm
-        const SUMMARY_WIDTH_MM: f32 = INVOICE_PDF_CONTENT_WIDTH_MM - 86.0; // 88.0 mm
-        const VALUE_COL_MM: f32 = 34.0;
-        const LABEL_COL_MM: f32 = SUMMARY_WIDTH_MM - VALUE_COL_MM - 2.0; // 52.0 mm
-
-        let font_size_pt = if emphasized { 10.6 } else { 8.9 };
-        let effective_bold = bold || emphasized;
-        let line_height_mm = invoice_pdf_line_height_mm(font_size_pt, 1.3);
-        let cap_mm = self.cap_height(font_size_pt, effective_bold);
-        let desc_mm = self.descender(font_size_pt, effective_bold);
-        let label_lines = self.wrap_text(label, font_size_pt, LABEL_COL_MM, effective_bold);
-        let line_count = label_lines.len().max(1);
-        let pad_top_mm = if emphasized { 2.8 } else { 1.9 };
-        let pad_bottom_mm = if emphasized { 2.8 } else { 1.9 };
-        let top_rule_mm = if emphasized { 0.45 } else { 0.0 };
-        let bottom_rule_mm = if emphasized { 1.15 } else { 0.16 };
-        let text_block_mm =
-            (line_count.saturating_sub(1) as f32) * line_height_mm + cap_mm + desc_mm;
-        let row_height_mm =
-            top_rule_mm + pad_top_mm + text_block_mm + pad_bottom_mm + bottom_rule_mm;
-
+        let row = AccountingRow::new(label, value, bold, emphasized);
         if emphasized {
             self.spacer(1.2);
         }
-        self.ensure_space(row_height_mm + 0.4);
-        let row_top_mm = self.y_mm;
-        let row_bottom_mm = row_top_mm - row_height_mm;
-        let ink = invoice_pdf_color(InvoicePdfColor::Body);
-
-        if emphasized {
-            append_invoice_pdf_filled_rect(
-                &mut self.page_ops,
-                SUMMARY_X_MM,
-                row_top_mm - top_rule_mm,
-                SUMMARY_WIDTH_MM,
-                top_rule_mm,
-                ink.clone(),
-            );
-            // Classic German accounting double underline below the final payable total.
-            append_invoice_pdf_filled_rect(
-                &mut self.page_ops,
-                SUMMARY_X_MM,
-                row_bottom_mm + 0.85,
-                SUMMARY_WIDTH_MM,
-                0.28,
-                ink.clone(),
-            );
-            append_invoice_pdf_filled_rect(
-                &mut self.page_ops,
-                SUMMARY_X_MM,
-                row_bottom_mm,
-                SUMMARY_WIDTH_MM,
-                0.35,
-                ink,
-            );
-        } else {
-            append_invoice_pdf_filled_rect(
-                &mut self.page_ops,
-                SUMMARY_X_MM,
-                row_bottom_mm,
-                SUMMARY_WIDTH_MM,
-                bottom_rule_mm,
-                Color::Rgb(Rgb::new(0.92, 0.93, 0.95, None)),
-            );
-        }
-
-        let font = if effective_bold {
-            self.bold_font.clone()
-        } else {
-            self.regular_font.clone()
-        };
-        let label_color = if effective_bold {
-            InvoicePdfColor::Body
-        } else {
-            InvoicePdfColor::Muted
-        };
-        let first_baseline = row_top_mm - top_rule_mm - pad_top_mm - cap_mm;
-        for (idx, line) in label_lines.iter().enumerate() {
-            append_invoice_pdf_text_line(
-                &mut self.page_ops,
-                line,
-                SUMMARY_X_MM,
-                first_baseline - idx as f32 * line_height_mm,
-                font_size_pt,
-                &font,
-                label_color,
-            );
-        }
-        let val_w = self.text_width(value, font_size_pt, effective_bold);
-        let val_x = (SUMMARY_X_MM + SUMMARY_WIDTH_MM - val_w).max(SUMMARY_X_MM + LABEL_COL_MM);
-        append_invoice_pdf_text_line(
+        self.ensure_space(row.height_mm + 0.4);
+        self.y_mm = row.draw(
             &mut self.page_ops,
-            value,
-            val_x,
-            first_baseline,
-            font_size_pt,
-            &font,
-            InvoicePdfColor::Body,
+            self.y_mm,
+            &self.regular_font,
+            &self.bold_font,
         );
-        self.y_mm = row_bottom_mm;
     }
 
     pub fn finish(mut self) -> Vec<PdfPage> {

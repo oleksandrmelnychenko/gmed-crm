@@ -685,7 +685,7 @@ pub(super) fn build_translation_document_pdf(
     let (document, regular, bold) = new_admin_pdf()?;
     let mut layout = legal_document_pdf_layout(document_reference, agency, regular, bold);
     let heading = translation_pdf_heading(content.source_language, content.target_language);
-    layout.text_block_centered(&heading, 16.0, true, TreatmentPlanPdfColor::Body, 0.0, 4.0);
+    layout.document_heading(&heading, 16.0, true, TreatmentPlanPdfColor::Body, 0.0, 4.0);
     admin_block(
         &mut layout,
         &format!(
@@ -715,7 +715,7 @@ pub(super) fn build_translation_document_pdf(
         .filter(|value| !value.is_empty())
     {
         layout.page_break();
-        layout.text_block_centered(
+        layout.document_heading(
             &translation_original_heading(content.target_language, content.source_language),
             14.0,
             true,

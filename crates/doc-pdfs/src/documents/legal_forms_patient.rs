@@ -1,4 +1,5 @@
 use chrono::NaiveDate;
+use gmed_pdf_core::pdf_text::{onest_text_width_mm, wrap_onest_text};
 use printpdf::PdfFontHandle;
 
 use super::clinical_contract_pdfs::{
@@ -11,7 +12,7 @@ use super::pdf_admin_layout::{
 use super::pdf_layout::{
     PDF_LEFT_MARGIN_MM, PDF_PAGE_WIDTH_MM, PDF_RIGHT_MARGIN_MM, TreatmentPlanPdfColor,
     TreatmentPlanPdfLayout, append_pdf_text_line, approx_text_width_mm, pdf_line_height_mm,
-    pt_to_mm, truncate_text_to_width, wrap_text_to_width_precise,
+    truncate_text_to_width, wrap_text_to_width_precise,
 };
 use super::types::{
     AgencyContractSettings, ConsentDisclosurePdfView, ConsentPdfChoices, ConsentPdfInput,
@@ -42,16 +43,12 @@ pub fn consent_caption(layout: &mut TreatmentPlanPdfLayout, text: &str) {
 
 pub fn fitted_consent_blank(before: &str, after: &str, size_pt: f32, width_mm: f32) -> String {
     const MIN: usize = 8;
-    let max_chars = ((width_mm / (pt_to_mm(size_pt) * 0.54)).floor() as usize).max(18);
-    let used = before.chars().count() + after.chars().count();
-    let mut count = max_chars.saturating_sub(used + 1).clamp(MIN, 80);
-    while count > MIN
-        && approx_text_width_mm(&format!("{before}{}{after}", "_".repeat(count)), size_pt)
-            > width_mm - 1.0
-    {
-        count -= 1;
-    }
-    "_".repeat(count)
+    let left = width_mm
+        - 1.0
+        - approx_text_width_mm(before, size_pt)
+        - approx_text_width_mm(after, size_pt);
+    let count = (left / approx_text_width_mm("_", size_pt)).floor() as usize;
+    "_".repeat(count.clamp(MIN, 80))
 }
 
 pub fn consent_labelled_value(
@@ -271,8 +268,8 @@ pub fn legal_document_pdf_layout(
 }
 
 pub fn adult_legal_document_header(layout: &mut TreatmentPlanPdfLayout, annex: &str, title: &str) {
-    layout.text_block_centered(annex, 11.0, true, TreatmentPlanPdfColor::Primary, 0.0, 1.0);
-    layout.text_block_centered(title, 16.0, true, TreatmentPlanPdfColor::Body, 0.0, 4.0);
+    layout.document_heading(annex, 11.0, true, TreatmentPlanPdfColor::Primary, 0.0, 3.0);
+    layout.document_heading(title, 16.0, true, TreatmentPlanPdfColor::Body, 0.0, 4.0);
 }
 
 pub fn adult_legal_identity_block(
@@ -411,19 +408,16 @@ pub const LEGAL_SIGNATURE_FRAME_X_MM: f32 = 147.0;
 pub const LEGAL_SIGNATURE_FRAME_WIDTH_MM: f32 = 45.0;
 pub const LEGAL_SIGNATURE_FRAME_HEIGHT_MM: f32 = 15.0;
 
-pub const BOLD_WIDTH_FACTOR: f32 = 1.1;
-
 pub fn legal_signature_caption_lines(caption: &str, width_mm: f32) -> (f32, Vec<String>) {
     let caption = caption.split_whitespace().collect::<Vec<_>>().join(" ");
-    let fits =
-        |text: &str, size: f32| approx_text_width_mm(text, size) * BOLD_WIDTH_FACTOR <= width_mm;
+    let fits = |text: &str, size: f32| onest_text_width_mm(text, size, true) <= width_mm;
     for size in [9.0, 8.0, 7.0] {
         if fits(&caption, size) {
             return (size, vec![caption]);
         }
     }
     let size = 7.0;
-    let mut lines = wrap_text_to_width_precise(&caption, size, width_mm / BOLD_WIDTH_FACTOR);
+    let mut lines = wrap_onest_text(&caption, size, width_mm, true);
     if lines.len() > 2 {
         let mut rest = lines[1..].join(" ");
         lines.truncate(1);
@@ -437,15 +431,14 @@ pub fn legal_signature_caption_lines(caption: &str, width_mm: f32) -> (f32, Vec<
 
 pub fn admin_signature_name_lines(name: &str, width_mm: f32) -> (f32, Vec<String>) {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let fits =
-        |text: &str, size: f32| approx_text_width_mm(text, size) * BOLD_WIDTH_FACTOR <= width_mm;
+    let fits = |text: &str, size: f32| onest_text_width_mm(text, size, true) <= width_mm;
     for size in [8.5, 7.5] {
         if fits(&name, size) {
             return (size, vec![name]);
         }
     }
     let size = 6.5;
-    let mut lines = wrap_text_to_width_precise(&name, size, width_mm / BOLD_WIDTH_FACTOR);
+    let mut lines = wrap_onest_text(&name, size, width_mm, true);
     if lines.len() > 2 {
         let mut rest = lines[1..].join(" ");
         lines.truncate(1);
@@ -1200,7 +1193,7 @@ pub fn build_consent_pdf(context: &ConsentPdfInput) -> Result<GeneratedPdf, &'st
     };
     let us_dat = if context.sole_guardian { "Mir" } else { "Uns" };
 
-    layout.text_block_centered(
+    layout.document_heading(
         "Einverständniserklärung zur Datenübermittlung und Schweigepflichtsentbindung",
         15.0,
         true,

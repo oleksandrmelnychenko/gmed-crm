@@ -15,6 +15,20 @@ use super::types::{
 };
 use crate::country::german_document_country;
 
+/// Shared base for the printable HTML previews. Do not fetch remote fonts
+/// from a document containing patient information.
+pub(super) const PREVIEW_STYLE: &str = r#"
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f3f5f7; color: #14171a; font-family: 'Onest Variable', Onest, Arial, sans-serif; }
+    h1, h2, h3, strong { font-weight: 600; }
+    .sheet, article { background: white; padding: clamp(18px, 4vw, 38px); }
+    .badge { color: #474f5c; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+    .meta-card { border-bottom: 1px solid #d6dbe0; padding: 10px 0; }
+    .meta-card .label { display: block; margin-bottom: 6px; color: #474f5c; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+    .footer { margin-top: 28px; padding-top: 12px; border-top: 1px solid #ccd1d9; color: #60646a; font-size: 12px; line-height: 1.5; }
+"#;
+
 pub fn escape_html(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for ch in value.chars() {
