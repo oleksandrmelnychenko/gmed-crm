@@ -1,17 +1,18 @@
 import { memo, startTransition, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
+  BriefcaseBusiness,
   CalendarClock,
   ClipboardList,
   Clock3,
   Plus,
-  Sparkles,
   Wallet,
 } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { SectionHeading } from "@/components/ui/section-heading";
 import { apiFetch } from "@/lib/api";
 import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
 import { localizeBlockedAppointmentTitle } from "@/lib/blocked-appointment";
@@ -200,13 +201,12 @@ export const PatientOperationalSpotlight = memo(function PatientOperationalSpotl
   return (
     <section
       data-testid="patient-operational-spotlight"
-      className="rounded-xl border border-primary/20 bg-gradient-to-br from-primary/[0.03] via-card to-card p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+      className="rounded-2xl border border-border/70 bg-card p-4 shadow-sm"
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-primary" />
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-foreground">
-            {tx("Сейчас в работе", "Aktuell in Arbeit")}
+          <h2>
+            <SectionHeading icon={BriefcaseBusiness}>{tx("Сейчас в работе", "Aktuell in Arbeit")}</SectionHeading>
           </h2>
           {activeOrdersCount > 1 ? (
             <button
@@ -348,12 +348,11 @@ export const PatientOperationalSpotlight = memo(function PatientOperationalSpotl
         ) : null}
 
         {canViewAppointments ? (
-          <div className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border/70 bg-card p-3.5">
+          <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-card p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                <CalendarClock className="size-3.5 text-muted-foreground" />
-                {tx("Ближайшие приёмы", "Nächste Termine")}
-              </div>
+              <h3>
+                <SectionHeading icon={CalendarClock}>{tx("Ближайшие приёмы", "Nächste Termine")}</SectionHeading>
+              </h3>
               <button
                 type="button"
                 onClick={onOpenAppointmentsTab}

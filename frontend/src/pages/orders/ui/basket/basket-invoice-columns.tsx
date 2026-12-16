@@ -585,8 +585,7 @@ export function BasketInvoiceColumns({
 
       <div className="space-y-2 rounded-xl border border-primary/40 bg-card p-3">
         <h4 className="flex items-center gap-1.5 text-xs font-semibold">
-          <ReceiptText className="size-3.5" />
-          {tx("В счёт", "In die Rechnung")} <span className={cn(NUMBER, "text-muted-foreground")}>{activeLines.length}</span>
+          <SectionHeading icon={ReceiptText}>{tx("В счёт", "In die Rechnung")}</SectionHeading> <span className={cn(NUMBER, "text-muted-foreground")}>{activeLines.length}</span>
         </h4>
         {activeLines.length === 0 ? <p className="text-xs text-muted-foreground">—</p> : null}
         <ul className="space-y-1.5">

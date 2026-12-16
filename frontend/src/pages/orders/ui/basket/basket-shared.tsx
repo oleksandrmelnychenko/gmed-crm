@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { Download, FileText, ReceiptText } from "lucide-react";
 
+import { SectionHeading } from "@/components/ui/section-heading";
 import { StaffLink } from "@/components/staff-link";
 import { StatusChip, type StatusChipTone } from "@/components/ui/status-chip";
 import { toast } from "@/components/ui/toast";
@@ -214,8 +215,7 @@ export const BasketConciergeRows = memo(function BasketConciergeRows({
   return (
     <div className="space-y-1 rounded-xl border border-border/70 bg-card p-3" data-testid="basket-concierge-rows">
       <h4 className="flex items-center gap-1.5 text-xs font-semibold">
-        <ReceiptText className="size-3.5" />
-        {tx("Консьерж", "Concierge")} <span className={cn(NUMBER, "text-muted-foreground")}>{receipts.length + waiting.length}</span>
+        <SectionHeading icon={ReceiptText}>{tx("Консьерж", "Concierge")}</SectionHeading> <span className={cn(NUMBER, "text-muted-foreground")}>{receipts.length + waiting.length}</span>
       </h4>
       <ul className="divide-y divide-border/60">
         {waiting.map((service) => (

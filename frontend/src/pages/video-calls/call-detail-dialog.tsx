@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import { Banner } from "@/components/ui-shell";
+import { SectionHeading } from "@/components/ui/section-heading";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -273,10 +274,7 @@ export function VideoCallDetailDialog({
             {/* Recordings playback & management (playback-only, no download) */}
             <section className="grid gap-2.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                  <Film aria-hidden="true" className="size-4" />
-                  {staffTexts.recordings}
-                </h3>
+                <h3><SectionHeading icon={Film}>{staffTexts.recordings}</SectionHeading></h3>
                 {details.recordings.length > 0 ? (
                   <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                     <Lock aria-hidden="true" className="size-3" />
@@ -410,10 +408,7 @@ export function VideoCallDetailDialog({
 
             {/* Encrypted Title & Notes */}
             <section className="grid gap-3 border-t border-border pt-4">
-              <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                <FileText aria-hidden="true" className="size-4" />
-                {staffTexts.call_notes}
-              </h3>
+              <h3><SectionHeading icon={FileText}>{staffTexts.call_notes}</SectionHeading></h3>
               <label className="grid gap-1">
                 <span className="text-xs font-medium text-muted-foreground">{staffTexts.call_title}</span>
                 <Input

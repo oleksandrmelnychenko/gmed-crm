@@ -2,6 +2,7 @@ import { PortalInfoRow as InfoRow, PortalSummary, PortalSection as Section, Port
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, CalendarClock, CircleCheck, Layers, LoaderCircle, PackageCheck, Pause, ReceiptText, RefreshCw } from "lucide-react";
 
+import { SectionHeading } from "@/components/ui/section-heading";
 import { Button } from "@/components/ui/button";
 import {
   Banner,
@@ -358,10 +359,7 @@ function SubscriptionCard({ subscription }: { subscription: PortalSubscriptionIt
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-            <PackageCheck className="size-4 text-primary" />
-            {t.portal_subscriptions_usage}
-          </h3>
+          <h3><SectionHeading icon={PackageCheck}>{t.portal_subscriptions_usage}</SectionHeading></h3>
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <ReceiptText aria-hidden="true" className="size-4 shrink-0" />
             {replaceCount(t.portal_subscriptions_invoice_count, subscription.financial.visible_invoice_count)}

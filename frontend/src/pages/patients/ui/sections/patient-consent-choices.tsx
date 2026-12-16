@@ -4,6 +4,7 @@ import { Clock3, FilePlus2, LoaderCircle, MessageSquare, PencilLine, RefreshCw, 
 import { AdminDialogScaffold } from "@/components/admin-dialog-scaffold";
 import { checkboxClass } from "@/components/record-workspace/primitives/design-tokens";
 import { StaffLink } from "@/components/staff-link";
+import { SectionHeading } from "@/components/ui/section-heading";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { StatusChip } from "@/components/ui/status-chip";
@@ -538,8 +539,7 @@ export function PatientConsentChoicesCard({ patientId }: { patientId: string }) 
   return (
     <section className="overflow-hidden rounded-lg border border-border/70 bg-card" data-testid="patient-consent-card">
       <div className="flex min-w-0 items-center gap-2 border-b border-border/70 bg-muted/20 px-3.5 py-2.5">
-        <ShieldCheck aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-        <h3 className="min-w-0 break-words text-[13px] font-semibold tracking-tight text-foreground">{text.title}</h3>
+        <h3 className="min-w-0"><SectionHeading icon={ShieldCheck}>{text.title}</SectionHeading></h3>
       </div>
       <div className="px-3.5 py-3">
         <PatientConsentChoicesView
@@ -589,7 +589,7 @@ export function PortalConsentChoicesSection() {
   if (!state || !state.requested) return null;
   return (
     <section className="space-y-3 rounded-xl border border-border/70 bg-card p-4" data-testid="portal-consent-card">
-      <h2 className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck aria-hidden="true" className="size-4" />{text.title}</h2>
+      <h2><SectionHeading icon={ShieldCheck}>{text.title}</SectionHeading></h2>
       <PatientConsentChoicesView state={state} portal onEdit={state.can_edit ? () => setEditing(true) : undefined} />
       {state.can_edit ? (
         <PatientConsentChoicesDialog state={state} patientId={null} open={editing} onOpenChange={setEditing} onSaved={onSaved} />
