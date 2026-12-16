@@ -19,6 +19,10 @@ export interface CallScreen {
   portal: boolean;
   meId: string | null;
   isStaff: boolean;
+  /** The open notes window belongs to this call (staff only). */
+  notesOpen: boolean;
+  /** Opens the notes of this call, or saves and closes them. */
+  toggleNotes: () => void;
   /** Binds a tile's video to an element; returns the detach. */
   attach: (trackKey: string, element: HTMLMediaElement) => () => void;
 }

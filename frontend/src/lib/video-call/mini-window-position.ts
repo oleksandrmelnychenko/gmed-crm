@@ -27,10 +27,10 @@ export function clampMiniWindowPosition(
 }
 
 /** The position kept for this browser tab's session, or null (default place). */
-export function readMiniWindowPosition(): MiniWindowPosition | null {
+export function readMiniWindowPosition(storageKey = STORAGE_KEY): MiniWindowPosition | null {
   try {
     if (typeof window === "undefined") return null;
-    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    const raw = window.sessionStorage.getItem(storageKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
     if (typeof parsed.x !== "number" || typeof parsed.y !== "number") return null;
@@ -41,9 +41,9 @@ export function readMiniWindowPosition(): MiniWindowPosition | null {
   }
 }
 
-export function storeMiniWindowPosition(position: MiniWindowPosition) {
+export function storeMiniWindowPosition(position: MiniWindowPosition, storageKey = STORAGE_KEY) {
   try {
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ x: position.x, y: position.y }));
+    window.sessionStorage.setItem(storageKey, JSON.stringify({ x: position.x, y: position.y }));
   } catch {
     // Storage full or blocked: the position then lasts only until the window unmounts.
   }

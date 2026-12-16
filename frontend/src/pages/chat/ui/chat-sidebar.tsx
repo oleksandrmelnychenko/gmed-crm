@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { initials, roleDisplay, timeAgo, truncate } from "../model/chat-model";
 import { portalChatTime } from "../model/chat-page-state";
 import type { Conversation, UserItem } from "../model/types";
+import { ChatNewCallButton } from "./chat-new-call-button";
 
 export function ChatSidebar({
   t,
@@ -64,20 +65,23 @@ export function ChatSidebar({
         activePeer ? "hidden md:flex" : "flex",
       )}
     >
-      <div className="flex min-h-14 items-center justify-between border-b px-3 py-2">
+      <div className="flex min-h-14 items-center justify-between gap-2 border-b px-3 py-2">
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <SectionHeading icon={MessageSquare}>{t.chat_title}</SectionHeading>
         </h2>
-        <button
-          onClick={onToggleNewChat}
-          aria-label={t.chat_new}
-          aria-expanded={showNewChat}
-          aria-controls="chat-new-peer-picker"
-          title={t.chat_new}
-          className="flex size-11 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-9 pointer-coarse:size-11"
-        >
-          <MessageSquarePlus className="size-[18px]" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <ChatNewCallButton />
+          <button
+            onClick={onToggleNewChat}
+            aria-label={t.chat_new}
+            aria-expanded={showNewChat}
+            aria-controls="chat-new-peer-picker"
+            title={t.chat_new}
+            className="flex size-11 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-9 pointer-coarse:size-11"
+          >
+            <MessageSquarePlus className="size-[18px]" />
+          </button>
+        </div>
       </div>
 
       <div className="px-3 py-2 sm:px-4">

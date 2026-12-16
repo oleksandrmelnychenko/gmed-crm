@@ -5,6 +5,7 @@ import {
   FAKE_MEDIA,
   PASSWORD,
   RU,
+  RU_STAFF,
   activeCalls,
   barMetrics,
   endOpenCalls,
@@ -39,8 +40,8 @@ const PATIENT_USER_ID = process.env.VIDEO_PATIENT_USER_ID ?? "";
 /** Comma-separated e-mails of other staff of the same seed (same password), for the crowded top bar. */
 const STAFF_EMAILS = process.env.VIDEO_STAFF_EMAILS ?? "";
 
-/** The staff widths of check (d); the panel shows its words from 1800 px. */
-const BAR_WIDTHS = [1024, 1280, 1536, 1800];
+/** The staff widths of check (d); the panel shows its words from 1920 px. */
+const BAR_WIDTHS = [1024, 1280, 1536, 1920];
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -246,8 +247,8 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
     // 5. «Экран»: the patient gets a screen tile.
     await panel(pm).getByRole("button", { name: RU.screen }).click();
     await expect(panel(pm).getByRole("button", { name: RU.stop_sharing })).toBeVisible({ timeout: 20_000 });
-    // (d) The widest panels: sharing at 1536 (icons) and at 1800 (worded buttons).
-    for (const width of [1536, 1800]) {
+    // (d) The widest panels: sharing at 1536 (icons) and at 1920 (worded buttons).
+    for (const width of [1536, 1920]) {
       await expectBarFits(pm, width, idleBars.get(width), "manager bar while sharing");
     }
     await shot(pm, "4-manager-sharing-screen.png");
@@ -368,6 +369,107 @@ test.fixme("the portal top bar keeps its logo next to a call at 360 px", async (
     await patient.page.setViewportSize(DESKTOP);
     await connectCall(manager.page, patient.page);
     await expectBarFits(patient.page, 360, idle, "patient bar");
+  } finally {
+    await endOpenCalls(manager);
+    await endOpenCalls(patient);
+    await manager.context.close();
+    await patient.context.close();
+  }
+});
+
+test("notes of a running call go into the medical record and are read later with the call", async ({ browser }) => {
+  test.setTimeout(240_000);
+  requireLocalStack();
+  const manager = await signIn(browser, PM_EMAIL);
+  const patient = await signIn(browser, PATIENT_EMAIL);
+  const pm = manager.page;
+  const pt = patient.page;
+  const complaint = `Synthetische Beschwerde ${Date.now()}`;
+  const diagnosis = `Synthetische Diagnose ${Date.now()}`;
+
+  try {
+    await pt.goto("/");
+    await connectCall(pm, pt);
+    const [call] = (await activeCalls(pm)) as { id: string }[];
+    expect(call, "the running call").toBeTruthy();
+
+    // The patient has no notes button.
+    await expect(panel(pt).getByRole("button", { name: "Заметки", exact: true })).toHaveCount(0);
+
+    await panel(pm).getByRole("button", { name: "Заметки", exact: true }).click();
+    const notes = pm.getByRole("textbox", { name: "Заметки" });
+    await expect(notes).toBeEditable();
+    await notes.click();
+    await pm.keyboard.type(`${complaint}\n${diagnosis}`);
+    await expect(notes).toHaveValue(`${complaint}\n${diagnosis}`);
+
+    const record = pm.getByRole("group", { name: RU_STAFF.record_to });
+    await expect(record.getByRole("button", { name: "Жалобы" })).toBeDisabled();
+    await pm.keyboard.press("Shift+Home");
+    await record.getByRole("button", { name: "Диагноз" }).click();
+    await expect(pm.getByText("Добавлено в карту: Диагноз")).toBeVisible();
+    await notes.press("Control+Home");
+    await pm.keyboard.press("Shift+End");
+    await record.getByRole("button", { name: "Жалобы" }).click();
+    await expect(pm.getByText("Добавлено в карту: Жалобы")).toBeVisible();
+    await shot(pm, "notes-window.png");
+
+    // The same notes inside the expanded call, still typed into.
+    await miniWindow(pm).getByRole("button", { name: RU.expand }).click();
+    const overlay = pm.getByTestId("video-call-overlay");
+    await expect(overlay).toBeVisible();
+    const inCall = overlay.getByRole("textbox", { name: "Заметки" });
+    await expect(inCall).toBeEditable();
+    await inCall.press("Control+End");
+    await pm.keyboard.type(" weiter");
+    await expect(inCall).toHaveValue(`${complaint}\n${diagnosis} weiter`);
+    await shot(pm, "notes-expanded.png");
+    await pm.setViewportSize({ width: 390, height: 780 });
+    await expect(inCall).toBeVisible();
+    await shot(pm, "notes-expanded-phone.png");
+    await pm.setViewportSize(DESKTOP);
+
+    // Hanging up right after typing keeps the last words.
+    await inCall.press("Control+End");
+    await pm.keyboard.type(" Ende");
+    await overlay.getByRole("button", { name: RU.leave, exact: true }).click();
+    await expect(panel(pm)).toHaveCount(0, { timeout: 30_000 });
+
+    const details = await pm.evaluate(async (id) => {
+      const token = window.localStorage.getItem("gmed_access_token");
+      const response = await fetch(`/api/v1/video-calls/${id}/details`, { headers: { authorization: `Bearer ${token}` } });
+      return (await response.json()) as {
+        patient_id: string;
+        notes: string | null;
+        clinical_entries: { target: string; text: string }[];
+      };
+    }, call.id);
+    expect(details.clinical_entries.map(({ target, text }) => ({ target, text }))).toEqual([
+      { target: "diagnosis", text: diagnosis },
+      { target: "complaints", text: complaint },
+    ]);
+    await expect
+      .poll(async () =>
+        pm.evaluate(async (id) => {
+          const token = window.localStorage.getItem("gmed_access_token");
+          const response = await fetch(`/api/v1/video-calls/${id}/details`, { headers: { authorization: `Bearer ${token}` } });
+          return ((await response.json()) as { notes: string | null }).notes;
+        }, call.id), { timeout: 15_000, intervals: [5_000] })
+      .toBe(`${complaint}\n${diagnosis} weiter Ende`);
+
+    await pm.goto(`/patients/${details.patient_id}?tab=clinical`);
+    await expect(pm.getByText(complaint).first()).toBeVisible({ timeout: 30_000 });
+    await expect(pm.getByText(diagnosis).first()).toBeVisible();
+    await shot(pm, "notes-patient-card.png");
+
+    await pm.goto("/video-calls");
+    await pm.getByRole("button", { name: RU_STAFF.open_details }).first().click();
+    const history = pm.getByRole("dialog");
+    await expect(history.getByRole("heading", { name: RU_STAFF.record_entries })).toBeVisible();
+    await expect(history.getByText(complaint, { exact: true })).toBeVisible();
+    await expect(history.getByText(diagnosis, { exact: true })).toBeVisible();
+    await history.getByRole("heading", { name: RU_STAFF.record_entries }).scrollIntoViewIfNeeded();
+    await shot(pm, "notes-history.png");
   } finally {
     await endOpenCalls(manager);
     await endOpenCalls(patient);

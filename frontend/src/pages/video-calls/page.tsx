@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
 import { toast } from "@/components/ui/toast";
+import { NewCallDialog } from "@/components/video-call/new-call-dialog";
 import { useVideoCall } from "@/components/video-call/video-call-provider";
 import { formatAppDate, formatAppTime } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
@@ -27,7 +28,6 @@ import { isInCall, otherPartyLabel, participantOf } from "@/lib/video-call/view-
 
 import { VideoCallDetailDialog } from "./call-detail-dialog";
 import { formatCallLength, outcomeWord, videoCallsPageMode } from "./model";
-import { NewCallDialog } from "./new-call-dialog";
 
 const SEARCH_DEBOUNCE_MS = 250;
 

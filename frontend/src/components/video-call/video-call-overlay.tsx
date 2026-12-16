@@ -8,6 +8,7 @@ import {
   Minimize2,
   MonitorOff,
   MonitorUp,
+  NotebookPen,
   PhoneOff,
   Settings2,
   Square,
@@ -39,6 +40,7 @@ import {
 
 import { TrackView } from "./track-view";
 import { useCallClock, useCallScreen } from "./use-call-screen";
+import { VideoCallNotesColumn } from "./video-call-notes";
 
 const VideoCallAddParticipant = lazy(() =>
   import("./video-call-add-participant").then((module) => ({
@@ -246,10 +248,15 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           </ul>
         ) : null}
 
-        <div className={cn("grid min-h-0 flex-1 auto-rows-fr gap-2 overflow-y-auto", columns)}>
-          {snapshot.tiles.map((tile) => (
-            <CallTileView key={tile.key} tile={tile} screen={screen} />
-          ))}
+        <div className="flex min-h-0 flex-1 flex-col gap-2 lg:flex-row">
+          <div className={cn("grid min-h-0 flex-1 auto-rows-fr gap-2 overflow-y-auto", columns)}>
+            {snapshot.tiles.map((tile) => (
+              <CallTileView key={tile.key} tile={tile} screen={screen} />
+            ))}
+          </div>
+          {staffTexts && screen.notesOpen ? (
+            <VideoCallNotesColumn texts={texts} staffTexts={staffTexts} onOpenRecord={() => actions.setView("panel")} />
+          ) : null}
         </div>
 
         {devicesOpen ? (
@@ -304,6 +311,14 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
               icon={<UserPlus aria-hidden="true" />}
               variant="default"
               onClick={() => setAddOpen(true)}
+            />
+          ) : null}
+          {staffTexts ? (
+            <ControlButton
+              label={staffTexts.notes}
+              icon={<NotebookPen aria-hidden="true" />}
+              variant={screen.notesOpen ? "default" : "secondary"}
+              onClick={screen.toggleNotes}
             />
           ) : null}
           {canToggleRecording ? (

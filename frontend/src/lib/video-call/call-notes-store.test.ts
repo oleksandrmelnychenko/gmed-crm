@@ -1,0 +1,132 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { VideoCallDetails } from "./api";
+import { mergeCallNotes, shiftCursor } from "./call-notes-merge";
+import { NOTES_SAVE_AFTER_MS, createCallNotesStore } from "./call-notes-store";
+
+const TARGET = { callId: "call-1", userId: "u-1", name: "Probe Patientin", patientId: "p-1" };
+
+/** A server with the same rule as `PATCH /video-calls/{id}`: an outdated base is refused. */
+function setup(initial = "") {
+  const server = { notes: initial, failWith: null as unknown };
+  const details = () => ({ notes: server.notes || null }) as VideoCallDetails;
+  const api = {
+    fetchVideoCallDetails: vi.fn(async () => details()),
+    updateVideoCallMetadata: vi.fn(async (_id: string, input: { notes?: string | null; notes_base?: string }) => {
+      if (server.failWith) throw server.failWith;
+      if ((input.notes_base ?? "").trim() !== server.notes) {
+        throw Object.assign(new Error("changed"), { status: 409, body: { code: "video_call_notes_changed" } });
+      }
+      server.notes = (input.notes ?? "").trim();
+      return details();
+    }),
+  };
+  const store = createCallNotesStore({
+    api,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    now: () => Date.now(),
+  });
+  return { server, api, store };
+}
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+describe("mergeCallNotes", () => {
+  it("takes a change of one side and keeps both texts where both wrote", () => {
+    expect(mergeCallNotes("a\nb", "a\nb\nmine", "a2\nb")).toBe("a2\nb\nmine");
+    expect(mergeCallNotes("a", "a\nmine", "a\ntheirs")).toBe("a\nmine\ntheirs");
+    expect(mergeCallNotes("", "mine", "theirs")).toBe("mine\ntheirs");
+    expect(mergeCallNotes("a\nmine", "a\nmine", "a\nmine\ntheirs")).toBe("a\nmine\ntheirs");
+    expect(mergeCallNotes("a", "a\nx", "a\nx")).toBe("a\nx");
+  });
+
+  it("keeps the cursor next to the same words", () => {
+    expect(shiftCursor("a\nmine", "a\nmine\ntheirs", 6)).toBe(6);
+    expect(shiftCursor("a\nmine", "a2\nmine", 6)).toBe(7);
+  });
+});
+
+describe("call notes store", () => {
+  it("saves once after a pause in typing", async () => {
+    const { server, api, store } = setup("Alt");
+    await store.open(TARGET);
+    store.setText("Alt\nN");
+    store.setText("Alt\nNeu");
+    expect(store.getSnapshot()?.save).toBe("unsaved");
+    expect(api.updateVideoCallMetadata).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(NOTES_SAVE_AFTER_MS);
+    expect(api.updateVideoCallMetadata).toHaveBeenCalledTimes(1);
+    expect(server.notes).toBe("Alt\nNeu");
+    expect(store.getSnapshot()?.save).toBe("saved");
+  });
+
+  it("does not wait for a pause forever", async () => {
+    const { server, store } = setup();
+    await store.open(TARGET);
+    for (let second = 0; second < 21; second += 1) {
+      store.setText(`Zeile ${second}`);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(server.notes).not.toBe("");
+  });
+
+  it("keeps the colleague's text when both write", async () => {
+    const { server, store } = setup("Alt");
+    await store.open(TARGET);
+    store.setText("Alt\nMeins");
+    server.notes = "Alt\nKollege";
+    expect(await store.flush()).toBe(true);
+    expect(server.notes).toBe("Alt\nMeins\nKollege");
+    expect(store.getSnapshot()?.text).toBe("Alt\nMeins\nKollege");
+  });
+
+  it("closing saves first, and a failed save keeps the window and the text", async () => {
+    const { server, store } = setup();
+    await store.open(TARGET);
+    store.setText("Wichtig");
+    server.failWith = new TypeError("offline");
+    expect(await store.close()).toBe(false);
+    expect(store.getSnapshot()).toMatchObject({ text: "Wichtig", save: "failed" });
+    // Another call's notes do not push the unsaved text away.
+    await store.open({ ...TARGET, callId: "call-2" });
+    expect(store.getSnapshot()?.callId).toBe("call-1");
+    server.failWith = null;
+    expect(await store.close()).toBe(true);
+    expect(server.notes).toBe("Wichtig");
+    expect(store.getSnapshot()).toBeNull();
+  });
+
+  it("saves text typed while a save is running", async () => {
+    const { server, store } = setup();
+    await store.open(TARGET);
+    store.setText("Eins");
+    const saving = store.flush();
+    store.setText("Eins zwei");
+    await saving;
+    expect(server.notes).toBe("Eins zwei");
+  });
+
+  it("hanging up does not wait for a save that hangs", async () => {
+    const { api, store } = setup();
+    await store.open(TARGET);
+    store.setText("Text");
+    api.updateVideoCallMetadata.mockReturnValueOnce(new Promise<never>(() => undefined));
+    const done = vi.fn();
+    void store.flushWithin(1_500).then(done);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(done).toHaveBeenCalled();
+  });
+
+  it("notes that could not be loaded cannot be written over", async () => {
+    const { api, store } = setup("Alt");
+    api.fetchVideoCallDetails.mockRejectedValueOnce(new TypeError("offline"));
+    await store.open(TARGET);
+    expect(store.getSnapshot()?.load).toBe("failed");
+    store.setText("Neu");
+    expect(store.getSnapshot()?.text).toBe("");
+    await store.reload();
+    expect(store.getSnapshot()).toMatchObject({ load: "ready", text: "Alt" });
+  });
+});

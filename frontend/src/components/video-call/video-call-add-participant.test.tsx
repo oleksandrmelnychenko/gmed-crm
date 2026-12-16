@@ -35,6 +35,7 @@ vi.mock("lucide-react", () => {
       "Minimize2",
       "MonitorOff",
       "MonitorUp",
+      "NotebookPen",
       "PhoneOff",
       "Settings2",
       "Square",

@@ -33,6 +33,7 @@ use uuid::Uuid;
 
 mod acl;
 mod clinical;
+mod clinical_append;
 mod clinical_narrative;
 mod clinical_warnings;
 mod clinical_writes;
@@ -88,6 +89,7 @@ pub(crate) use clinical::{
     load_patient_clinical_record_export, load_patient_clinical_retention_years,
     load_patient_section_snapshot, patient_version_log,
 };
+pub(crate) use clinical_append::{ClinicalAppendTarget, append_clinical_text};
 #[allow(unused_imports)]
 pub(crate) use clinical_warnings::{
     ALLERGY_CATEGORIES, CRITICAL_ALLERGY_CATEGORIES, NO_KNOWN_ALLERGIES,

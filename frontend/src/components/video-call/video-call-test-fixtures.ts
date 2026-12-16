@@ -115,6 +115,8 @@ export function makeScreen(
     portal,
     meId: options.meId ?? ME,
     isStaff: options.isStaff ?? true,
+    notesOpen: false,
+    toggleNotes: vi.fn(),
     attach: () => () => undefined,
   };
 }

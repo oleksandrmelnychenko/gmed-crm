@@ -20,7 +20,8 @@ use gmed_server::video::reconcile;
 
 use crate::video_calls_api::{
     VideoTest, audit_count, call_api, call_id_of, connected_call, join, patient_case,
-    removed_identities, room_name, seed_user, sign_in, unique_tag, video_test,
+    removed_identities, room_name, seed_patient_assignment, seed_user, sign_in, unique_tag,
+    video_test,
 };
 
 const TEST_SECRET: &str = "test-secret-at-least-32-characters-long!!";
@@ -680,6 +681,41 @@ async fn video_call_crud_encrypted_notes_ceo_scope_delete_and_gdpr_erasure() {
     assert!(!audit_rows[0].contains(secret_title));
     assert!(!audit_rows[0].contains(secret_notes));
 
+    // An edit that started from older notes is refused and writes nothing.
+    let (status, body) = call_api(
+        &test.app,
+        "PATCH",
+        &format!("/{call_id}"),
+        &ceo_bearer,
+        Some(json!({ "notes": "Overwritten", "notes_base": "" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "video_call_notes_changed");
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE entity_id = $1 AND action = 'video_call_updated'",
+    )
+    .bind(call_id)
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1);
+
+    // From the current notes it is saved.
+    let secret_notes = format!("{secret_notes}\nВторая строка");
+    let (status, updated) = call_api(
+        &test.app,
+        "PATCH",
+        &format!("/{call_id}"),
+        &case.manager_bearer,
+        Some(json!({ "notes": secret_notes, "notes_base": updated["notes"] })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["notes"], json!(secret_notes));
+
     // 2. GET /recent?scope=all: forbidden for non-CEO, allowed for CEO
     let (status, _) = call_api(
         &test.app,
@@ -869,4 +905,150 @@ async fn video_call_crud_encrypted_notes_ceo_scope_delete_and_gdpr_erasure() {
         deleted_rooms.iter().any(|c| c["room"] == gdpr_room),
         "GDPR erasure must tear down live LiveKit room {gdpr_room}: {deleted_rooms:?}"
     );
+}
+
+#[tokio::test]
+async fn call_notes_go_into_the_medical_record_and_stay_linked_to_the_call() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "clinical-entry").await;
+    let (call_id, _room) = connected_call(&test, &case).await;
+    let path = format!("/{call_id}/clinical-entries");
+
+    sqlx::query(
+        "INSERT INTO patient_clinical_narrative
+             (id, patient_id, anamnese_aktuelle, beurteilung, anamnese_at, is_active)
+         VALUES ($1, $2, 'Alter Befund', 'Bleibt', now() - interval '40 days', true)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(case.patient)
+    .execute(&test.pool)
+    .await
+    .unwrap();
+
+    for (target, text) in [
+        ("complaints", "- Kopfschmerzen\n\n- Schwindel"),
+        ("anamnese_aktuelle", "Seit drei Tagen Fieber"),
+        ("diagnosis", "Migräne"),
+    ] {
+        let (status, body) = call_api(
+            &test.app,
+            "POST",
+            &path,
+            &case.manager_bearer,
+            Some(json!({ "target": target, "text": text })),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{target}: {body}");
+    }
+
+    let complaints: Vec<String> = sqlx::query_scalar(
+        "SELECT beschreibung FROM symptome WHERE patient_id = $1 ORDER BY sort_order",
+    )
+    .bind(case.patient)
+    .fetch_all(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(complaints, ["Kopfschmerzen", "Schwindel"]);
+    let (current, assessment): (String, String) = sqlx::query_as(
+        "SELECT anamnese_aktuelle, beurteilung FROM patient_clinical_narrative
+         WHERE patient_id = $1 AND is_active",
+    )
+    .bind(case.patient)
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    let today = gmed_server::app_time::today().format("%d.%m.%Y");
+    assert_eq!(
+        current,
+        format!("Alter Befund\n{today}: Seit drei Tagen Fieber")
+    );
+    assert_eq!(assessment, "Bleibt");
+    let (label, certainty): (String, String) =
+        sqlx::query_as("SELECT label, certainty FROM patient_diagnoses WHERE patient_id = $1")
+            .bind(case.patient)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (label.as_str(), certainty.as_str()),
+        ("Migräne", "verdacht")
+    );
+
+    // Readable later with the call.
+    let (status, details) = call_api(
+        &test.app,
+        "GET",
+        &format!("/{call_id}/details"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{details}");
+    let targets: Vec<&str> = details["clinical_entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["target"].as_str().unwrap())
+        .collect();
+    assert_eq!(targets, ["complaints", "anamnese_aktuelle", "diagnosis"]);
+    assert_eq!(
+        details["clinical_entries"][1]["text"],
+        "Seit drei Tagen Fieber"
+    );
+
+    // Audited without the text; the patient's own login has no way in.
+    let audited: Vec<String> = sqlx::query_scalar(
+        "SELECT COALESCE(new_value::text, '') || COALESCE(context::text, '')
+         FROM audit_log WHERE entity_id = $1 AND action = 'video_call_clinical_entry_added'",
+    )
+    .bind(case.patient)
+    .fetch_all(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(audited.len(), 3);
+    assert!(audited.iter().all(|row| !row.contains("Fieber")));
+    let entry = json!({ "target": "complaints", "text": "X" });
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &path,
+        &case.portal_bearer,
+        Some(entry.clone()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // An interpreter in the call neither writes into the record nor sees the entries.
+    let tag = unique_tag("clinical-entry-int");
+    let interpreter = seed_user(&test.pool, &tag, "interpreter").await;
+    seed_patient_assignment(&test.pool, case.patient, interpreter, test.admin_id).await;
+    sqlx::query(
+        "INSERT INTO video_call_participants (call_id, user_id, invited_by)
+         VALUES ($1, $2, $3)",
+    )
+    .bind(call_id)
+    .bind(interpreter)
+    .bind(case.manager)
+    .execute(&test.pool)
+    .await
+    .unwrap();
+    let bearer = sign_in(&test.pool, interpreter, "interpreter").await;
+    let (status, body) = call_api(&test.app, "POST", &path, &bearer, Some(entry), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, details) = call_api(
+        &test.app,
+        "GET",
+        &format!("/{call_id}/details"),
+        &bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{details}");
+    assert_eq!(details["clinical_entries"], json!([]));
 }

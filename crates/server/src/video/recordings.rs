@@ -32,11 +32,13 @@ use super::privacy::{RECORDINGS_UPLOAD_DIR, remove_recording_blob};
 use crate::audit::{self, AuditContext};
 use crate::auth::middleware::AuthUser;
 use crate::mail::coded;
+use crate::routes::patients;
 use crate::state::AppState;
 
 const MAX_RECORDING_BYTES: usize = 150 * 1024 * 1024;
 const MAX_TITLE_CHARS: usize = 200;
 const MAX_NOTES_CHARS: usize = 10_000;
+const MAX_CLINICAL_ENTRY_CHARS: usize = 5_000;
 const RECORDING_POST_END_GRACE_SECONDS: i64 = 300;
 
 pub fn router() -> Router<AppState> {
@@ -54,6 +56,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/video-calls/{call_id}",
             axum::routing::patch(update_call_metadata).delete(delete_call),
+        )
+        .route(
+            "/video-calls/{call_id}/clinical-entries",
+            post(add_clinical_entry),
         )
         .route(
             "/video-calls/{call_id}/recording/request",
@@ -113,6 +119,10 @@ fn title_aad(call_id: Uuid) -> String {
 
 fn notes_aad(call_id: Uuid) -> String {
     format!("video_call_notes:{call_id}")
+}
+
+fn clinical_entry_aad(entry_id: Uuid) -> String {
+    format!("video_call_clinical_entry:{entry_id}")
 }
 
 /// Ensures `call_id` has a 256-bit CSPRNG E2EE media key sealed in `video_calls`
@@ -291,6 +301,15 @@ pub struct RecordingView {
 }
 
 #[derive(Debug, Clone, Serialize)]
+struct ClinicalEntryView {
+    id: Uuid,
+    target: String,
+    text: String,
+    created_by_name: Option<String>,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 struct CallDetailsView {
     id: Uuid,
     kind: String,
@@ -310,6 +329,8 @@ struct CallDetailsView {
     notes_updated_by_name: Option<String>,
     participants: Vec<DetailedParticipantView>,
     recordings: Vec<RecordingView>,
+    /// What went from this call into the medical record, oldest first.
+    clinical_entries: Vec<ClinicalEntryView>,
     can_edit: bool,
     can_delete: bool,
     can_end: bool,
@@ -349,6 +370,49 @@ async fn load_recordings_for_call(
                 consent_count,
                 created_at: row.get("created_at"),
             }
+        })
+        .collect())
+}
+
+/// Empty for roles that never read the medical record (interpreters).
+async fn load_clinical_entries(
+    state: &AppState,
+    auth: &AuthUser,
+    call_id: Uuid,
+) -> Result<Vec<ClinicalEntryView>, Response> {
+    if patients::require_clinical_record_access(auth).is_err() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query(
+        r#"SELECT e.id, e.target, e.text_ciphertext, e.text_nonce, e.text_key_id,
+                  e.created_at, u.name AS created_by_name
+           FROM video_call_clinical_entries e
+           LEFT JOIN users u ON u.id = e.created_by
+           WHERE e.call_id = $1
+           ORDER BY e.created_at, e.id"#,
+    )
+    .bind(call_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load video call clinical entries"))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let id: Uuid = row.get("id");
+            let text = decrypt_optional_field(
+                &state.message_keys,
+                &clinical_entry_aad(id),
+                row.get("text_ciphertext"),
+                row.get("text_nonce"),
+                row.get("text_key_id"),
+            )?;
+            Some(ClinicalEntryView {
+                id,
+                target: row.get("target"),
+                text,
+                created_by_name: row.get("created_by_name"),
+                created_at: row.get("created_at"),
+            })
         })
         .collect())
 }
@@ -445,6 +509,7 @@ async fn build_call_details(
         .collect();
 
     let recordings = load_recordings_for_call(state, call.id).await?;
+    let clinical_entries = load_clinical_entries(state, auth, call.id).await?;
 
     Ok(CallDetailsView {
         id: base.id,
@@ -465,6 +530,7 @@ async fn build_call_details(
         notes_updated_by_name,
         participants,
         recordings,
+        clinical_entries,
         can_edit: true,
         can_delete: !call.is_open(),
         can_end: base.can_end,
@@ -492,6 +558,40 @@ struct UpdateCallMetadata {
     title: Option<Option<String>>,
     #[serde(default)]
     notes: Option<Option<String>>,
+    /// The notes this edit started from (`""` for none). When given and the
+    /// stored notes differ, nothing is saved (409 `video_call_notes_changed`):
+    /// two people writing in one call never erase each other's text.
+    #[serde(default)]
+    notes_base: Option<String>,
+}
+
+/// Whether the stored notes of the locked call still are `base`. Stored notes
+/// that cannot be decrypted never match, so they are not overwritten.
+async fn notes_unchanged_since(
+    keys: &KeyRegistry,
+    conn: &mut PgConnection,
+    call_id: Uuid,
+    base: &str,
+) -> Result<bool, Response> {
+    let row = sqlx::query(
+        "SELECT notes_ciphertext, notes_nonce, notes_key_id FROM video_calls WHERE id = $1",
+    )
+    .bind(call_id)
+    .fetch_one(conn)
+    .await
+    .map_err(|error| failed(error, "load video call notes for comparison"))?;
+    let ciphertext: Option<Vec<u8>> = row.get("notes_ciphertext");
+    if ciphertext.is_none() {
+        return Ok(base.trim().is_empty());
+    }
+    let stored = decrypt_optional_field(
+        keys,
+        &notes_aad(call_id),
+        ciphertext,
+        row.get("notes_nonce"),
+        row.get("notes_key_id"),
+    );
+    Ok(stored.is_some_and(|text| text.trim() == base.trim()))
 }
 
 /// `PATCH /video-calls/{call_id}` (and `PATCH /video-calls/{call_id}/details`):
@@ -568,6 +668,17 @@ async fn update_call_metadata(
     else {
         return Err(not_found());
     };
+
+    if notes_update.is_some()
+        && let Some(base) = body.notes_base.as_deref()
+        && !notes_unchanged_since(&state.message_keys, &mut tx, locked.id, base).await?
+    {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_notes_changed",
+            "The call notes were changed by someone else",
+        ));
+    }
 
     if let Some(next_title) = title_update {
         match next_title {
@@ -674,6 +785,130 @@ async fn update_call_metadata(
 
     let details = build_call_details(&state, &locked, &auth).await?;
     Ok(Json(details).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+struct AddClinicalEntry {
+    target: String,
+    text: String,
+}
+
+/// `POST /video-calls/{call_id}/clinical-entries`: adds a piece of the notes to
+/// the medical record of the call's patient and remembers it with the call, in
+/// one transaction. The patient always comes from the call, never from the
+/// request. The same right and patient access as editing the record by hand.
+async fn add_clinical_entry(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(call_id): Path<Uuid>,
+    body: Result<Json<AddClinicalEntry>, JsonRejection>,
+) -> Result<Response, Response> {
+    let call = load_manageable_staff_call(&state, &auth, call_id).await?;
+    auth.require_capability(Capability::PatientsMedicalEdit)?;
+    let Ok(Json(body)) = body else {
+        return Err(coded(
+            StatusCode::BAD_REQUEST,
+            "invalid_body",
+            "Invalid clinical entry payload",
+        ));
+    };
+    let Some(target) = patients::ClinicalAppendTarget::parse(&body.target) else {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "video_call_clinical_target_unknown",
+            "Unknown section of the medical record",
+        ));
+    };
+    let text = body.text.trim();
+    if !text.chars().any(char::is_alphanumeric) || text.chars().count() > MAX_CLINICAL_ENTRY_CHARS {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "video_call_clinical_text_invalid",
+            "The text must have 1 to 5000 characters",
+        ));
+    }
+    let Some(patient_id) = call.patient_id else {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_without_patient",
+            "The call has no patient",
+        ));
+    };
+    if !patients::has_patient_edit_access(&state, &auth, patient_id).await? {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Insufficient permissions",
+        ));
+    }
+
+    let entry_id = Uuid::new_v4();
+    let (ciphertext, nonce, key_id) = state
+        .message_keys
+        .encrypt_str_aad(
+            Domain::VideoCallNotes,
+            clinical_entry_aad(entry_id).as_bytes(),
+            text,
+        )
+        .map_err(|error| failed(error, "encrypt video call clinical entry"))?;
+    let retention_years = patients::load_patient_clinical_retention_years(&state, 30).await;
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| failed(error, "begin video call clinical entry"))?;
+    let source_note = format!("Videoanruf {}", crate::app_time::today().format("%d.%m.%Y"));
+    patients::append_clinical_text(
+        &mut tx,
+        patient_id,
+        auth.user_id,
+        target,
+        text,
+        &source_note,
+        retention_years,
+    )
+    .await
+    .map_err(|error| failed(error, "append to the medical record"))?;
+    sqlx::query(
+        "INSERT INTO video_call_clinical_entries
+             (id, call_id, target, text_ciphertext, text_nonce, text_key_id, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(entry_id)
+    .bind(call.id)
+    .bind(&body.target)
+    .bind(&ciphertext)
+    .bind(&nonce)
+    .bind(&key_id)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "save video call clinical entry"))?;
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_clinical_entry_added",
+            Some(auth.user_id),
+            "patient",
+            Some(patient_id),
+            json!({ "call_id": call.id, "entry_id": entry_id, "target": body.target }),
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit video call clinical entry"))?;
+    tx.commit()
+        .await
+        .map_err(|error| failed(error, "commit video call clinical entry"))?;
+
+    crate::realtime::publish_patient_event(
+        &state,
+        Some(auth.user_id),
+        "patient.clinical_updated",
+        patient_id,
+        json!({ "section": target.section() }),
+    )
+    .await;
+    Ok((StatusCode::CREATED, Json(json!({ "id": entry_id }))).into_response())
 }
 
 /// `DELETE /video-calls/{call_id}`: permanently deletes an ended call, its

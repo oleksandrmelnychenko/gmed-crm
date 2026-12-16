@@ -8,6 +8,7 @@ import {
   MicOff,
   MonitorOff,
   MonitorUp,
+  NotebookPen,
   PhoneOff,
   Video,
   VideoOff,
@@ -24,13 +25,13 @@ import { useCallClock, useCallScreen } from "./use-call-screen";
  * The call in the top bar: who, how long, and the controls. Its footprint is
  * fixed per breakpoint so the bar never grows or wraps: below `sm` only
  * duration, «Развернуть» and «Выйти»; the name is shown from 1536 px (below it
- * is read out, the mini window shows it); up to 1800 px
- * icon buttons named by their tooltip; from 1800 px the buttons carry their
+ * is read out, the mini window shows it); up to 1920 px
+ * icon buttons named by their tooltip; from 1920 px the buttons carry their
  * words (at 1536 px, `2xl`, the worded panel squeezed the logo while sharing:
- * live run 2026-12-14).
+ * live run 2026-12-14; with the staff’s «Заметки» it needs 1920 px: 2026-12-16).
  */
 export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; now: number }) {
-  const { snapshot, actions, texts } = screen;
+  const { snapshot, actions, texts, staffTexts } = screen;
 
   if (snapshot.phase === "idle") {
     const resumable = snapshot.resumable;
@@ -68,7 +69,7 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
       role="group"
       aria-label={texts.call}
       data-testid="video-call-panel"
-      className="flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-border bg-background pl-2 pr-0.5 sm:gap-1"
+      className="flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-border bg-background pl-2 pr-0.5 2xl:gap-1"
     >
       <span
         aria-hidden="true"
@@ -81,7 +82,7 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
         <span
           title={texts.e2ee_active}
           aria-label={texts.e2ee_active}
-          className="inline-flex shrink-0 items-center text-emerald-600 dark:text-emerald-400"
+          className="hidden shrink-0 items-center text-emerald-600 sm:inline-flex dark:text-emerald-400"
         >
           <Lock aria-hidden="true" className="size-3" />
         </span>
@@ -105,7 +106,7 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
       ) : reconnecting ? (
         <span title={texts.reconnecting} className="flex shrink-0 items-center gap-1 text-[12px] text-muted-foreground">
           <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
-          <span className="sr-only min-[1800px]:not-sr-only">{texts.reconnecting}</span>
+          <span className="sr-only min-[1920px]:not-sr-only">{texts.reconnecting}</span>
         </span>
       ) : snapshot.phase === "connected" ? (
         <span className="min-w-[6ch] shrink-0 font-mono text-[12px] tabular-nums text-muted-foreground">
@@ -150,6 +151,15 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
                 className="hidden sm:inline-flex"
               />
             )
+          ) : null}
+          {staffTexts ? (
+            <PanelButton
+              label={staffTexts.notes}
+              icon={<NotebookPen aria-hidden="true" />}
+              variant={screen.notesOpen ? "default" : "ghost"}
+              onClick={screen.toggleNotes}
+              className="hidden sm:inline-flex"
+            />
           ) : null}
           {snapshot.audioBlocked ? (
             <PanelButton
@@ -198,10 +208,10 @@ function PanelButton({
       title={label}
       aria-label={label}
       onClick={onClick}
-      className={cn("h-8 min-w-8 px-1.5 min-[1800px]:px-2", className)}
+      className={cn("h-8 min-w-8 px-1.5 min-[1920px]:px-2", className)}
     >
       {icon}
-      <span className="hidden min-[1800px]:inline">{label}</span>
+      <span className="hidden min-[1920px]:inline">{label}</span>
     </Button>
   );
 }

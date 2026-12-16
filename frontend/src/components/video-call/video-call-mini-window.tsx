@@ -1,79 +1,12 @@
 import { Maximize2, PhoneOff, Volume2 } from "lucide-react";
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  MINI_WINDOW_DRAG_THRESHOLD,
-  clampMiniWindowPosition,
-  readMiniWindowPosition,
-  storeMiniWindowPosition,
-  type MiniWindowPosition,
-} from "@/lib/video-call/mini-window-position";
+import { MINI_WINDOW_SIZE } from "@/lib/video-call/mini-window-position";
 import { isInCall, otherPartyLabel, type CallScreen } from "@/lib/video-call/view-model";
 
 import { TrackView } from "./track-view";
 import { useCallScreen } from "./use-call-screen";
-
-type Drag = { pointerId: number; startX: number; startY: number; originX: number; originY: number; moved: boolean };
-
-function viewportSize() {
-  return { width: window.innerWidth, height: window.innerHeight };
-}
-
-/**
- * Pointer drag (mouse, touch, pen) by the window's body, clamped inside the
- * viewport and kept for the session. A press that starts on a button never
- * drags, and a drag never ends in a button's click.
- */
-function useMiniWindowDrag() {
-  const [position, setPosition] = useState<MiniWindowPosition | null>(() => readMiniWindowPosition());
-  const [viewport, setViewport] = useState(() => (typeof window === "undefined" ? null : viewportSize()));
-  const drag = useRef<Drag | null>(null);
-  const latest = useRef<MiniWindowPosition | null>(position);
-
-  useEffect(() => {
-    const onResize = () => setViewport(viewportSize());
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
-    if (event.button !== 0 || (event.target as Element).closest("button, a, input, select, textarea")) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    drag.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: rect.left,
-      originY: rect.top,
-      moved: false,
-    };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
-  const onPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
-    const current = drag.current;
-    if (!current || current.pointerId !== event.pointerId) return;
-    const dx = event.clientX - current.startX;
-    const dy = event.clientY - current.startY;
-    if (!current.moved && Math.hypot(dx, dy) < MINI_WINDOW_DRAG_THRESHOLD) return;
-    current.moved = true;
-    const next = clampMiniWindowPosition({ x: current.originX + dx, y: current.originY + dy }, viewportSize());
-    latest.current = next;
-    setPosition(next);
-  };
-  const onPointerEnd = (event: ReactPointerEvent<HTMLElement>) => {
-    const current = drag.current;
-    if (!current || current.pointerId !== event.pointerId) return;
-    drag.current = null;
-    if (current.moved && latest.current) storeMiniWindowPosition(latest.current);
-  };
-
-  const placed = position && viewport ? clampMiniWindowPosition(position, viewport) : null;
-  return {
-    style: placed ? { left: placed.x, top: placed.y, right: "auto", bottom: "auto" } : undefined,
-    handlers: { onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd },
-  };
-}
+import { useWindowDrag } from "./use-window-drag";
 
 /**
  * The picture of a running call, bottom right above the portal's tab bar
@@ -84,7 +17,7 @@ function useMiniWindowDrag() {
 export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
   const { snapshot, actions, texts } = screen;
   const call = snapshot.call;
-  const { style, handlers } = useMiniWindowDrag();
+  const { style, handlers } = useWindowDrag(MINI_WINDOW_SIZE);
   if (!call || !isInCall(snapshot) || snapshot.view === "expanded") return null;
 
   // A remote screen first, then a remote camera (the store sorts them); never the own picture.
@@ -95,7 +28,7 @@ export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
     Boolean(call.recording?.requested_by) &&
     call.recording?.requested_by !== screen.meId &&
     (meParticipant?.recording_consent ?? null) === null;
-  // The own states in words: the header shows them as icons only below 1800 px.
+  // The own states in words: the header shows them as icons only below 1920 px.
   const states = [
     snapshot.phase === "reconnecting" ? texts.reconnecting : null,
     snapshot.recordingStatus === "recording" || call.recording?.all_present_consented

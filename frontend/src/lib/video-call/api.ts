@@ -192,6 +192,27 @@ export interface VideoCallRecording {
   created_at: string;
 }
 
+/** The sections of the medical record a piece of the notes can go to, in the order of the buttons. */
+export const VIDEO_CALL_RECORD_TARGETS = [
+  "complaints",
+  "anamnese_aktuelle",
+  "diagnosis",
+  "anamnese_vorgeschichte",
+  "anamnese_familie",
+  "anamnese_sozial",
+  "anamnese_vegetative",
+] as const;
+export type VideoCallRecordTarget = (typeof VIDEO_CALL_RECORD_TARGETS)[number];
+
+/** What went from a call into the patient's medical record. */
+export interface VideoCallClinicalEntry {
+  id: string;
+  target: VideoCallRecordTarget;
+  text: string;
+  created_by_name: string | null;
+  created_at: string;
+}
+
 export interface VideoCallDetails {
   id: string;
   kind: VideoCallKind;
@@ -211,6 +232,7 @@ export interface VideoCallDetails {
   notes_updated_by_name: string | null;
   participants: VideoCallDetailedParticipant[];
   recordings: VideoCallRecording[];
+  clinical_entries: VideoCallClinicalEntry[];
   can_edit: boolean;
   can_delete: boolean;
   can_end: boolean;
@@ -222,11 +244,20 @@ export function fetchVideoCallDetails(id: string): Promise<VideoCallDetails> {
 
 export function updateVideoCallMetadata(
   id: string,
-  input: { title?: string | null; notes?: string | null },
+  /** `notes_base`: the notes the edit started from; other ones on the server refuse it (`video_call_notes_changed`). */
+  input: { title?: string | null; notes?: string | null; notes_base?: string },
 ): Promise<VideoCallDetails> {
   return apiFetch<VideoCallDetails>(`/video-calls/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(input),
+  });
+}
+
+/** Adds `text` to the medical record of the call's patient (the server takes the patient from the call). */
+export async function addVideoCallClinicalEntry(id: string, target: VideoCallRecordTarget, text: string): Promise<void> {
+  await apiFetch(`/video-calls/${encodeURIComponent(id)}/clinical-entries`, {
+    method: "POST",
+    body: JSON.stringify({ target, text }),
   });
 }
 

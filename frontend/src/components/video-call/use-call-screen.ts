@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { usePortalLang } from "@/lib/portal-i18n";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
+import { callNotes } from "@/lib/video-call/call-notes-store";
 import { videoCallStaffTexts, videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
-import type { CallScreen } from "@/lib/video-call/view-model";
+import { otherPartyLabel, type CallScreen } from "@/lib/video-call/view-model";
 import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
 
 import { useVideoCall } from "./video-call-provider";
@@ -23,28 +24,62 @@ function useVideoCallLang(portal: boolean): VideoCallLang {
   return portalLang;
 }
 
+/** Hanging up waits this long at most for the last words of the notes. */
+const NOTES_FLUSH_MS = 1_500;
+
+const openNotesCallId = () => callNotes.getSnapshot()?.callId ?? null;
+
+/** The call whose notes window is open. */
+export function useOpenNotesCallId(): string | null {
+  return useSyncExternalStore(callNotes.subscribe, openNotesCallId, openNotesCallId);
+}
+
 /** Props for the call views, or `null` while video calls are off. */
 export function useCallScreen(): CallScreen | null {
   const call = useVideoCall();
   // Both patient portal and lead cabinet logins are non-staff.
   const portal = call.enabled && !call.isStaff;
   const lang = useVideoCallLang(portal);
+  const notesCallId = useOpenNotesCallId();
+  // Saved before leaving: once the call has ended, not everybody may still write into it.
+  const actions = useMemo(
+    () => ({
+      ...call.actions,
+      leave: () => callNotes.flushWithin(NOTES_FLUSH_MS).then(() => call.actions.leave()),
+      endForAll: () => callNotes.flushWithin(NOTES_FLUSH_MS).then(() => call.actions.endForAll()),
+    }),
+    [call.actions],
+  );
   return useMemo(
     () =>
       call.enabled
         ? {
             snapshot: call.snapshot,
-            actions: call.actions,
+            actions,
             texts: videoCallTexts(lang),
             staffTexts: portal ? null : videoCallStaffTexts(lang === "ru" ? "ru" : "de"),
             lang,
             portal,
             meId: call.meId,
             isStaff: call.isStaff,
+            notesOpen: !portal && notesCallId !== null && notesCallId === call.snapshot.call?.id,
+            toggleNotes: () => {
+              const current = call.snapshot.call;
+              if (portal || !current || !call.meId) return;
+              if (notesCallId === current.id) void callNotes.close();
+              else {
+                void callNotes.open({
+                  callId: current.id,
+                  userId: call.meId,
+                  name: otherPartyLabel(current, call.meId),
+                  patientId: current.patient_id,
+                });
+              }
+            },
             attach: call.attach,
           }
         : null,
-    [call, lang, portal],
+    [actions, call, lang, notesCallId, portal],
   );
 }
 

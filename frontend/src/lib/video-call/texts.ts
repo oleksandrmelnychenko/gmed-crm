@@ -371,6 +371,25 @@ export interface VideoCallStaffTexts {
   call_title_placeholder: string;
   call_notes: string;
   call_notes_placeholder: string;
+  /** The notes window during a call. */
+  notes: string;
+  saving: string;
+  not_saved: string;
+  notes_load_failed: string;
+  /** The notes of a patient call: the selected text goes into a section of the medical record. */
+  record_to: string;
+  record_added: string;
+  record_failed: string;
+  record_entries: string;
+  patient_card: string;
+  record_complaints: string;
+  record_anamnese_aktuelle: string;
+  record_diagnosis: string;
+  record_anamnese_vorgeschichte: string;
+  record_anamnese_familie: string;
+  record_anamnese_sozial: string;
+  record_anamnese_vegetative: string;
+  close: string;
   save: string;
   saved: string;
   cancel: string;
@@ -431,6 +450,23 @@ const STAFF_RU: VideoCallStaffTexts = {
   call_title_placeholder: "Например: Консультация по документам",
   call_notes: "Заметки по звонку",
   call_notes_placeholder: "Краткие итоги, договорённости…",
+  notes: "Заметки",
+  saving: "Сохраняется…",
+  not_saved: "Не сохранено",
+  notes_load_failed: "Не удалось загрузить заметки",
+  record_to: "Выделенное в карту",
+  record_added: "Добавлено в карту: {section}",
+  record_failed: "Не удалось добавить в карту",
+  record_entries: "Записано в карту пациента",
+  patient_card: "Карта пациента",
+  record_complaints: "Жалобы",
+  record_anamnese_aktuelle: "Анамнез",
+  record_diagnosis: "Диагноз",
+  record_anamnese_vorgeschichte: "Предыстория",
+  record_anamnese_familie: "Семейный анамнез",
+  record_anamnese_sozial: "Социальный анамнез",
+  record_anamnese_vegetative: "Вегетативный анамнез",
+  close: "Закрыть",
   save: "Сохранить",
   saved: "Сохранено",
   cancel: "Отмена",
@@ -491,6 +527,23 @@ const STAFF_DE: VideoCallStaffTexts = {
   call_title_placeholder: "z. B. Besprechung der Unterlagen",
   call_notes: "Notizen zum Anruf",
   call_notes_placeholder: "Zusammenfassung, Vereinbarungen …",
+  notes: "Notizen",
+  saving: "Wird gespeichert …",
+  not_saved: "Nicht gespeichert",
+  notes_load_failed: "Notizen konnten nicht geladen werden",
+  record_to: "Markiertes in die Akte",
+  record_added: "In die Akte übernommen: {section}",
+  record_failed: "Übernahme in die Akte fehlgeschlagen",
+  record_entries: "In die Patientenakte übernommen",
+  patient_card: "Patientenakte",
+  record_complaints: "Beschwerden",
+  record_anamnese_aktuelle: "Anamnese",
+  record_diagnosis: "Diagnose",
+  record_anamnese_vorgeschichte: "Vorgeschichte",
+  record_anamnese_familie: "Familienanamnese",
+  record_anamnese_sozial: "Sozialanamnese",
+  record_anamnese_vegetative: "Vegetative Anamnese",
+  close: "Schließen",
   save: "Speichern",
   saved: "Gespeichert",
   cancel: "Abbrechen",

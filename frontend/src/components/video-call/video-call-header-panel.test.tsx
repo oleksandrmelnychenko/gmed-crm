@@ -57,12 +57,22 @@ describe("VideoCallHeaderPanelView", () => {
     expect(html).toContain("01:05");
     // Room for up to 4 h ("3:59:59") without the panel growing.
     expect(html).toContain("min-w-[6ch]");
-    // Worded buttons only from 1800 px: at 1536 they squeezed the logo while sharing (live run 2026-12-14).
-    expect(html).toContain('<span class="hidden min-[1800px]:inline">Выйти</span>');
+    // Worded buttons only from 1920 px: at 1536 they squeezed the logo while sharing (live run 2026-12-14).
+    expect(html).toContain('<span class="hidden min-[1920px]:inline">Выйти</span>');
     expect(html).not.toContain("2xl:");
     expect(buttonNames(html)).toEqual(
       expect.arrayContaining(["Микрофон", "Камера", "Экран", "Развернуть", "Выйти"]),
     );
+  });
+
+  it("offers the notes to staff only", () => {
+    const overlay = (options: Parameters<typeof makeScreen>[1]) =>
+      buttonNames(renderToStaticMarkup(<VideoCallOverlayView screen={makeScreen({ view: "expanded" }, options)} now={NOW} />));
+    expect(buttonNames(panel())).toContain("Заметки");
+    expect(overlay({})).toContain("Заметки");
+    const portal = { portal: true, isStaff: false };
+    expect(buttonNames(panel(makeScreen({}, portal)))).not.toContain("Заметки");
+    expect(overlay(portal)).not.toContain("Заметки");
   });
 
   it("offers only leave while ringing out", () => {

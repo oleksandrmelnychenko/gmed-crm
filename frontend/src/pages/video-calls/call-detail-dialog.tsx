@@ -28,6 +28,7 @@ import {
   type VideoCallDetails,
   type VideoCallRecording,
 } from "@/lib/video-call/api";
+import { saveCallNotes } from "@/lib/video-call/call-notes-store";
 import { fillVideoCallText, type VideoCallStaffTexts, type VideoCallTexts } from "@/lib/video-call/texts";
 
 import { formatCallLength } from "./model";
@@ -186,10 +187,14 @@ export function VideoCallDetailDialog({
     if (!callId || !details || saving) return;
     setSaving(true);
     try {
-      const updated = await updateVideoCallMetadata(callId, {
-        title: title.trim() || null,
-        notes: notes.trim() || null,
-      });
+      let updated = details;
+      if (title.trim() !== (details.title ?? "").trim()) {
+        updated = await updateVideoCallMetadata(callId, { title: title.trim() || null });
+      }
+      if (notes.trim() !== (details.notes ?? "").trim()) {
+        const api = { fetchVideoCallDetails, updateVideoCallMetadata };
+        updated = (await saveCallNotes(api, callId, details.notes ?? "", notes)).details;
+      }
       setDetails(updated);
       setTitle(updated.title ?? "");
       setNotes(updated.notes ?? "");
@@ -452,6 +457,26 @@ export function VideoCallDetailDialog({
                 </div>
               ) : null}
             </section>
+
+            {details.clinical_entries.length > 0 ? (
+              <section className="grid gap-2 border-t border-border pt-4">
+                <h3 className="text-sm font-semibold text-foreground">{staffTexts.record_entries}</h3>
+                <ul className="grid gap-1.5">
+                  {details.clinical_entries.map((entry) => (
+                    <li key={entry.id} className="grid gap-0.5 rounded-md border border-border px-3 py-1.5 text-sm">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <span className="font-medium text-foreground">{staffTexts[`record_${entry.target}`]}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {formatAppTime(entry.created_at)}
+                          {entry.created_by_name ? ` · ${entry.created_by_name}` : ""}
+                        </span>
+                      </div>
+                      <p className="whitespace-pre-wrap text-foreground">{entry.text}</p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
 
             {/* Participants & Presence Timeline */}
             <section className="grid gap-2 border-t border-border pt-4">

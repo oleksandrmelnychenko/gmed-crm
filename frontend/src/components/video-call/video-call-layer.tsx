@@ -4,11 +4,13 @@ import { createPortal } from "react-dom";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
+import { callNotes } from "@/lib/video-call/call-notes-store";
 import type { VideoCallError, VideoCallNotice, VideoCallPhase } from "@/lib/video-call/call-store";
 import type { VideoCallLang, VideoCallTexts } from "@/lib/video-call/texts";
 import type { LeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-lang-helpers";
 import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
 
+import { useOpenNotesCallId } from "./use-call-screen";
 import { useVideoCall } from "./video-call-provider";
 
 const IncomingVideoCall = lazy(() =>
@@ -29,6 +31,11 @@ const VideoCallOverlay = lazy(() =>
 const VideoCallMiniWindow = lazy(() =>
   import("./video-call-mini-window").then((module) => ({
     default: module.VideoCallMiniWindow,
+  })),
+);
+const VideoCallNotesWindow = lazy(() =>
+  import("./video-call-notes").then((module) => ({
+    default: module.VideoCallNotesWindow,
   })),
 );
 
@@ -192,6 +199,14 @@ export function VideoCallLayer() {
       .catch(() => undefined);
   }, [enabled, idleError, lang, leadCabinet, leadCabinetLang, portal, preferredLanguage]);
 
+  // The text of one account never shows to the next one.
+  const notesCallId = useOpenNotesCallId();
+  const meId = call.meId;
+  useEffect(() => {
+    const open = callNotes.getSnapshot();
+    if (open && open.userId !== meId) callNotes.discard();
+  }, [meId, notesCallId]);
+
   if (!enabled || !snapshot) return null;
 
   const hasCall = Boolean(snapshot.call);
@@ -199,7 +214,13 @@ export function VideoCallLayer() {
   const showPrejoin = hasCall && (phase === "prejoin" || phase === "connecting");
   const showInCall = hasCall && (phase === "connected" || phase === "reconnecting");
 
-  if (!showIncoming && !showPrejoin && !showInCall) return null;
+  // Expanded, the notes are a column inside the call.
+  const showNotes =
+    notesCallId !== null &&
+    call.isStaff &&
+    !(showInCall && snapshot.view === "expanded" && snapshot.call?.id === notesCallId);
+
+  if (!showIncoming && !showPrejoin && !showInCall && !showNotes) return null;
 
   return (
     <>
@@ -213,7 +234,7 @@ export function VideoCallLayer() {
           <VideoCallOverlay />
         </Suspense>
       ) : null}
-      {showIncoming || showInCall ? (
+      {showIncoming || showInCall || showNotes ? (
         <VideoCallFloatingRoot>
           {showIncoming ? (
             <Suspense fallback={null}>
@@ -223,6 +244,11 @@ export function VideoCallLayer() {
           {showInCall ? (
             <Suspense fallback={null}>
               <VideoCallMiniWindow />
+            </Suspense>
+          ) : null}
+          {showNotes ? (
+            <Suspense fallback={null}>
+              <VideoCallNotesWindow />
             </Suspense>
           ) : null}
         </VideoCallFloatingRoot>
