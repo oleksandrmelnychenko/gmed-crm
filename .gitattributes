@@ -30,5 +30,6 @@
 *.webp binary
 *.ico binary
 *.wasm binary
+*.bin binary
 *.sh text eol=lf
 *.tsr binary

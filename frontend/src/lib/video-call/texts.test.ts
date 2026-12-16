@@ -6,7 +6,8 @@ const LANGS: VideoCallLang[] = ["de", "ru", "en", "es"];
 
 const KEYS = [
   "call", "call_with_gmed", "answer", "decline", "mic", "camera", "screen", "mic_off", "camera_off",
-  "devices", "enable_audio", "expand", "collapse", "leave", "end_for_all", "sharing", "stop_sharing",
+  "devices", "noise", "noise_normal", "noise_strong", "noise_off", "noise_unavailable",
+  "enable_audio", "expand", "collapse", "leave", "end_for_all", "sharing", "stop_sharing",
   "calling", "waiting_staff", "enter", "retry", "you", "return", "declined", "ended", "staff_left",
   "appointment_changed", "reconnecting", "device_denied", "camera_missing", "connect_failed", "call_full",
   "appointment_outside_window", "appointment_not_online", "lead_no_portal_access", "online", "join_call_short",

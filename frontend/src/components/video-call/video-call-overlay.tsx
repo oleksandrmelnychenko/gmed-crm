@@ -38,6 +38,7 @@ import {
   type CallScreen,
 } from "@/lib/video-call/view-model";
 
+import { CallNoiseSelect } from "./call-noise-select";
 import { TrackView } from "./track-view";
 import { useCallClock, useCallScreen } from "./use-call-screen";
 import { VideoCallNotesColumn } from "./video-call-notes";
@@ -260,7 +261,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
         </div>
 
         {devicesOpen ? (
-          <div className="grid gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-2">
+          <div className="grid items-start gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-3">
             <DeviceSelect
               label={texts.camera}
               devices={snapshot.devices.cameras}
@@ -271,6 +272,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
               devices={snapshot.devices.microphones}
               onChange={(id) => void actions.switchDevice("microphone", id)}
             />
+            <CallNoiseSelect texts={texts} />
           </div>
         ) : null}
 

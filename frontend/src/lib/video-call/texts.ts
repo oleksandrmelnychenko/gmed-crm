@@ -16,6 +16,12 @@ export interface VideoCallTexts {
   mic_off: string;
   camera_off: string;
   devices: string;
+  /** The microphone's noise filter: normal / strong / off, and what is said when it cannot run. */
+  noise: string;
+  noise_normal: string;
+  noise_strong: string;
+  noise_off: string;
+  noise_unavailable: string;
   enable_audio: string;
   expand: string;
   collapse: string;
@@ -85,6 +91,11 @@ const RU: VideoCallTexts = {
   mic_off: "Микрофон выключен",
   camera_off: "Камера выключена",
   devices: "Устройства",
+  noise: "Подавление шума",
+  noise_normal: "Обычное",
+  noise_strong: "Сильное",
+  noise_off: "Выключено",
+  noise_unavailable: "Не работает на этом устройстве",
   enable_audio: "Включить звук",
   expand: "Развернуть",
   collapse: "Свернуть",
@@ -146,6 +157,11 @@ const DE: VideoCallTexts = {
   mic_off: "Mikrofon aus",
   camera_off: "Kamera aus",
   devices: "Geräte",
+  noise: "Geräuschunterdrückung",
+  noise_normal: "Normal",
+  noise_strong: "Stark",
+  noise_off: "Aus",
+  noise_unavailable: "Funktioniert auf diesem Gerät nicht",
   enable_audio: "Ton einschalten",
   expand: "Vergrößern",
   collapse: "Verkleinern",
@@ -207,6 +223,11 @@ const EN: VideoCallTexts = {
   mic_off: "Microphone off",
   camera_off: "Camera off",
   devices: "Devices",
+  noise: "Noise suppression",
+  noise_normal: "Normal",
+  noise_strong: "Strong",
+  noise_off: "Off",
+  noise_unavailable: "Not working on this device",
   enable_audio: "Turn on sound",
   expand: "Enlarge",
   collapse: "Minimise",
@@ -268,6 +289,11 @@ const ES: VideoCallTexts = {
   mic_off: "Micrófono desactivado",
   camera_off: "Cámara desactivada",
   devices: "Dispositivos",
+  noise: "Supresión de ruido",
+  noise_normal: "Normal",
+  noise_strong: "Alta",
+  noise_off: "Desactivada",
+  noise_unavailable: "No funciona en este dispositivo",
   enable_audio: "Activar sonido",
   expand: "Ampliar",
   collapse: "Reducir",

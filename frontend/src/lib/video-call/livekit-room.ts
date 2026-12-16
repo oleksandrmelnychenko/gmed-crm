@@ -8,6 +8,8 @@ import type {
   Track,
 } from "livekit-client";
 
+import { createMicNoise } from "./noise/mic-noise";
+
 /**
  * The only place that touches LiveKit objects and the browser's media APIs.
  * The call store sees a `CallRoom` and plain events, never a LiveKit type;
@@ -148,6 +150,12 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
   let heldMic: LocalAudioTrack | null = null;
   let heldCam: LocalVideoTrack | null = null;
 
+  const micNoise = createMicNoise(() => {
+    if (closed) return undefined;
+    const track = room.localParticipant.getTrackPublication(Source.Microphone)?.track;
+    return track as LocalAudioTrack | undefined;
+  });
+
   const emit = (event: CallRoomEvent) => {
     for (const listener of listeners) listener(event);
   };
@@ -269,13 +277,17 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
     })
     .on("trackMuted", sync)
     .on("trackUnmuted", sync)
-    .on("localTrackPublished", sync)
+    .on("localTrackPublished", () => {
+      micNoise.refresh();
+      sync();
+    })
     .on("localTrackUnpublished", sync)
     .on("audioPlaybackChanged", emitAudio)
     .on("reconnecting", () => emit({ type: "connection", state: "reconnecting" }))
     .on("signalReconnecting", () => emit({ type: "connection", state: "reconnecting" }))
     .on("reconnected", () => {
       emit({ type: "connection", state: "connected" });
+      micNoise.refresh();
       sync();
     })
     .on("disconnected", (reason) => {
@@ -337,6 +349,7 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
     async disconnect() {
       closed = true;
       connected = false;
+      micNoise.close();
       stopHeld();
       for (const [element, track] of bound) track.detach(element);
       bound.clear();
@@ -369,6 +382,7 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
         return;
       }
       await room.localParticipant.setMicrophoneEnabled(on, deviceId ? { deviceId } : undefined);
+      micNoise.refresh();
       sync();
     },
 
@@ -413,6 +427,7 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
 
     async startAudio() {
       await room.startAudio();
+      micNoise.refresh();
       emitAudio();
     },
 
