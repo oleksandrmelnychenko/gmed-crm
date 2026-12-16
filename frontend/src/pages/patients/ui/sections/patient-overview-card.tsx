@@ -1,6 +1,8 @@
 import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { mainDiagnosesFirst } from "@/pages/patients/model/diagnosis-order";
 import {
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Flower2,
   Pill,
@@ -10,6 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { NO_KNOWN_ALLERGIES_TEXT, withoutNoKnownAllergies } from "@/pages/patients/model/allergy-categories";
+import { Button } from "@/components/ui/button";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { memo, startTransition, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -291,6 +294,60 @@ export function ColumnTitle({ icon, children, count }: { icon: LucideIcon; child
         <span className="text-[10px] font-medium text-muted-foreground/60">{count}</span>
       ) : null}
     </div>
+  );
+}
+
+const COLLAPSED_ITEMS = 5;
+// One or two more rows are shown right away: a button would take the same room.
+const COLLAPSE_FROM = COLLAPSED_ITEMS + 3;
+
+function ListToggle({ expanded, hidden, onToggle, tx }: { expanded: boolean; hidden: number; onToggle: () => void; tx: Bilingual }) {
+  const Icon = expanded ? ChevronUp : ChevronDown;
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      aria-expanded={expanded}
+      className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground pointer-coarse:min-h-11"
+      onClick={onToggle}
+    >
+      <Icon aria-hidden="true" className="size-3.5" />
+      {expanded ? tx("Свернуть", "Weniger anzeigen") : tx(`Показать ещё ${hidden}`, `${hidden} weitere anzeigen`)}
+    </Button>
+  );
+}
+
+/** A long list shows its first entries; the rest open on request. Allergies and CAVE never use it. */
+export function CollapsibleOverviewList<T>({
+  title,
+  items,
+  renderItem,
+  className,
+  tx,
+}: {
+  title?: ReactNode;
+  items: T[];
+  renderItem: (item: T) => ReactNode;
+  className: string;
+  tx: Bilingual;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const collapsible = items.length >= COLLAPSE_FROM;
+  const shown = collapsible && !expanded ? items.slice(0, COLLAPSED_ITEMS) : items;
+  const toggle = () => setExpanded((value) => !value);
+  const button = <ListToggle expanded={expanded} hidden={items.length - COLLAPSED_ITEMS} onToggle={toggle} tx={tx} />;
+  return (
+    <>
+      {title ? (
+        <div className="flex items-start justify-between gap-2">
+          {title}
+          {collapsible && expanded ? <div className="-mt-1.5">{button}</div> : null}
+        </div>
+      ) : null}
+      {items.length > 0 ? <ul className={className}>{shown.map(renderItem)}</ul> : dash}
+      {collapsible ? <div className="mt-1">{button}</div> : null}
+    </>
   );
 }
 
@@ -736,9 +793,12 @@ export const PatientOverviewCard = memo(function PatientOverviewCard(props: {
           <SubLines items={sub} />
         </div>
         {children.length > 0 ? (
-          <ul className="relative mt-1 ml-3 space-y-1 border-l border-border/70 pl-3">
-            {children.map((child) => renderDiagnosis(child, depth + 1))}
-          </ul>
+          <CollapsibleOverviewList
+            items={children}
+            renderItem={(child) => renderDiagnosis(child, depth + 1)}
+            className="relative mt-1 ml-3 space-y-1 border-l border-border/70 pl-3"
+            tx={tx}
+          />
         ) : null}
       </li>
     );
@@ -824,27 +884,25 @@ export const PatientOverviewCard = memo(function PatientOverviewCard(props: {
             </div>
 
             <div className="min-w-0">
-              <ColumnTitle icon={Stethoscope} count={diagnoses.length || undefined}>{tx("Диагнозы", "Diagnosen")}</ColumnTitle>
-              {diagnoses.length === 0 ? (
-                dash
-              ) : (
-                <ul className="relative space-y-1 border-l border-border/70 pl-3">
-                  {rootDiagnoses.map((d) => renderDiagnosis(d))}
-                </ul>
-              )}
+              <CollapsibleOverviewList
+                key={patientId}
+                title={<ColumnTitle icon={Stethoscope} count={diagnoses.length || undefined}>{tx("Диагнозы", "Diagnosen")}</ColumnTitle>}
+                items={rootDiagnoses}
+                renderItem={(d) => renderDiagnosis(d)}
+                className="relative space-y-1 border-l border-border/70 pl-3"
+                tx={tx}
+              />
             </div>
 
             <div className="min-w-0">
-              <ColumnTitle icon={ClipboardCheck} count={activeRecommendations.length || undefined}>{tx("Рекомендации", "Empfehlungen")}</ColumnTitle>
-              {activeRecommendations.length === 0 ? (
-                dash
-              ) : (
-                <ul className="list-disc space-y-1 pl-3.5 marker:text-muted-foreground/50">
-                  {activeRecommendations.map((rec) => (
-                    <PatientRecommendationOverviewItem key={rec.id} rec={rec} lang={lang} tx={tx} />
-                  ))}
-                </ul>
-              )}
+              <CollapsibleOverviewList
+                key={patientId}
+                title={<ColumnTitle icon={ClipboardCheck} count={activeRecommendations.length || undefined}>{tx("Рекомендации", "Empfehlungen")}</ColumnTitle>}
+                items={activeRecommendations}
+                renderItem={(rec) => <PatientRecommendationOverviewItem key={rec.id} rec={rec} lang={lang} tx={tx} />}
+                className="list-disc space-y-1 pl-3.5 marker:text-muted-foreground/50"
+                tx={tx}
+              />
             </div>
           </div>
 
@@ -861,37 +919,37 @@ export const PatientOverviewCard = memo(function PatientOverviewCard(props: {
         </div>
 
         <aside className="min-w-0 border-t border-border/60 pt-3 lg:-my-3 lg:-mr-3 lg:self-stretch lg:rounded-r-2xl lg:border-l lg:border-t-0 lg:border-border/60 lg:bg-muted/30 lg:p-3">
-          <ColumnTitle icon={UsersRound} count={doctors.length || undefined}>{tx("Лечащие врачи", "Behandelnde Ärzte")}</ColumnTitle>
-          {doctors.length === 0 ? (
-            dash
-          ) : (
-            <ul className="space-y-1.5">
-              {doctors.map((doctor) => (
-                <li key={doctor.key} className="leading-tight">
-                  {doctor.fachbereich ? (
-                    <p className="text-[11px] font-semibold text-sky-700">
-                      {doctorSpecializationLabel(doctor.fachbereich)}
-                    </p>
-                  ) : null}
-                  <p className="text-[13px] text-foreground">
-                    {doctorNameWithTitle(doctor.title, doctor.name)}
+          <CollapsibleOverviewList
+            key={patientId}
+            title={<ColumnTitle icon={UsersRound} count={doctors.length || undefined}>{tx("Лечащие врачи", "Behandelnde Ärzte")}</ColumnTitle>}
+            items={doctors}
+            renderItem={(doctor) => (
+              <li key={doctor.key} className="leading-tight">
+                {doctor.fachbereich ? (
+                  <p className="text-[11px] font-semibold text-sky-700">
+                    {doctorSpecializationLabel(doctor.fachbereich)}
                   </p>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {doctor.isTreating ? (
-                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">
-                        {tx("Лечащий", "Behandelnd")}
-                      </span>
-                    ) : null}
-                    {doctor.isInClinicalHistory ? (
-                      <span className="rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[9px] font-semibold text-sky-700">
-                        {tx("В клинической истории", "In der Krankengeschichte")}
-                      </span>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+                ) : null}
+                <p className="text-[13px] text-foreground">
+                  {doctorNameWithTitle(doctor.title, doctor.name)}
+                </p>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {doctor.isTreating ? (
+                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">
+                      {tx("Лечащий", "Behandelnd")}
+                    </span>
+                  ) : null}
+                  {doctor.isInClinicalHistory ? (
+                    <span className="rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[9px] font-semibold text-sky-700">
+                      {tx("В клинической истории", "In der Krankengeschichte")}
+                    </span>
+                  ) : null}
+                </div>
+              </li>
+            )}
+            className="space-y-1.5"
+            tx={tx}
+          />
         </aside>
       </div>
       {footer}
