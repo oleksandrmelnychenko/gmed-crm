@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
-import { LoaderCircle, Plus, ReceiptText, ShoppingBasket, Trash2, X } from "lucide-react";
+import { LoaderCircle, Plus, ReceiptText, ShoppingBasket, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -14,7 +14,6 @@ import {
   FieldLabelWithAudience,
   fieldAudienceInputClass,
 } from "@/components/ui/field-audience-badge";
-import { FilePicker } from "@/components/ui/file-picker";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -62,7 +61,6 @@ import { localizeBasketError } from "../../model/order-basket-errors";
 import { serviceBillingUnitLabel } from "../../model/order-service-presentation";
 import {
   NUMBER,
-  OUTLAY_RECEIPT_ACCEPT,
   OUTLAY_RECEIPT_MAX_BYTES,
   accountPaymentMethod,
   type BasketOutlayDraft,
@@ -70,6 +68,7 @@ import {
   type PaymentMethod,
   type Tx,
 } from "./basket-shared";
+import { OutlayReceiptField, type AttachedDocument } from "./outlay-receipt-field";
 
 const OUTLAY_PREFIX_RE = /^Kostenübernahme:\s*/;
 const OUTLAY_KINDS = ["patient_invoice", "subcontractor"] as const;
@@ -205,6 +204,11 @@ export function basketItemFormProblems(input: {
 }
 
 type OutlayFieldsProps = {
+  orderId: string;
+  busy: boolean;
+  document: AttachedDocument | null;
+  onChooseDocument: (document: AttachedDocument) => void;
+  onScanningChange: (scanning: boolean) => void;
   ids: {
     provider: string;
     description: string;
@@ -218,7 +222,6 @@ type OutlayFieldsProps = {
   tx: Tx;
   de: boolean;
   today: string;
-  editing: boolean;
   item: BasketItem | null;
   factsEditable: boolean;
   billable: boolean;
@@ -256,12 +259,16 @@ type OutlayFieldsProps = {
 };
 
 function OutlayItemFields({
+  orderId,
+  busy,
+  document,
+  onChooseDocument,
+  onScanningChange,
   ids,
   lang,
   tx,
   de,
   today,
-  editing,
   item,
   factsEditable,
   billable,
@@ -442,38 +449,22 @@ function OutlayItemFields({
         </>
       ) : null}
       {factsEditable ? (
-        <Field htmlFor={ids.file} label={tx("Счёт / чек (PDF, JPG, PNG)", "Rechnung / Beleg (PDF, JPG, PNG)")} className="sm:col-span-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <FilePicker
-              key={filePickerKey}
-              id={ids.file}
-              accept={OUTLAY_RECEIPT_ACCEPT}
-              selected={file}
-              className="min-w-0 flex-1"
-              emptyLabel={editing && item?.document_id ? item.document_name || undefined : undefined}
-              onChange={(event) => onChooseReceipt(event.target.files?.[0] ?? null)}
-            />
-            {file || fileTooLarge ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="shrink-0"
-                aria-label={tx("Убрать файл", "Datei entfernen")}
-                title={tx("Убрать файл", "Datei entfernen")}
-                data-testid="basket-outlay-receipt-remove"
-                onClick={onRemoveReceipt}
-              >
-                <X className="size-3.5" />
-              </Button>
-            ) : null}
-          </div>
-          {fileTooLarge ? (
-            <p role="alert" className="mt-1 text-xs text-destructive" data-testid="basket-outlay-receipt-too-large">
-              {tx("Файл больше 25 МБ.", "Die Datei ist größer als 25 MB.")}
-            </p>
-          ) : null}
-        </Field>
+        <OutlayReceiptField
+          id={ids.file}
+          orderId={orderId}
+          lang={lang}
+          tx={tx}
+          disabled={busy}
+          file={file}
+          document={document}
+          existing={item?.document_id ? { id: item.document_id, name: item.document_name || tx("Счёт", "Rechnung") } : null}
+          fileTooLarge={fileTooLarge}
+          filePickerKey={filePickerKey}
+          onChooseFile={onChooseReceipt}
+          onChooseDocument={onChooseDocument}
+          onRemove={onRemoveReceipt}
+          onScanningChange={onScanningChange}
+        />
       ) : null}
     </>
   );
@@ -703,6 +694,8 @@ export function BasketItemDialog({
   const [amount, setAmount] = useState(() => (item && outlay ? amountInputText(item.unit_price) : draft?.amount ?? ""));
   const [outlayKind, setOutlayKind] = useState<OutlayKind | "">(item?.outlay_kind ?? "");
   const [file, setFile] = useState<File | null>(null);
+  const [pickedDocument, setPickedDocument] = useState<AttachedDocument | null>(null);
+  const [scanning, setScanning] = useState(false);
   const [fileTooLarge, setFileTooLarge] = useState(false);
   const [filePickerKey, setFilePickerKey] = useState(0);
   const uploadedFile = useRef<{ file: File; id: string } | null>(null);
@@ -719,7 +712,7 @@ export function BasketItemDialog({
   const formSnapshot = [
     serviceId, quantity, unitPrice, discount, from, to, note, performer, String(billable), reason, description,
     selectedProvider?.id ?? "", amount, outlayKind, file ? `${file.name}:${file.size}:${file.lastModified}` : "",
-    String(fileTooLarge), accountId, method,
+    pickedDocument?.id ?? "", String(fileTooLarge), accountId, method,
   ].join("\u0001");
   const error = failure?.snapshot === formSnapshot ? failure.message : null;
   const recordsPayment = outlay && !editing && canRecordPayment;
@@ -832,7 +825,8 @@ export function BasketItemDialog({
     !Object.values(problems).some(Boolean);
   const shown = (problem: boolean) => showErrors && problem;
 
-  async function uploadedReceiptId(): Promise<string | null> {
+  async function receiptDocumentId(): Promise<string | null> {
+    if (pickedDocument) return pickedDocument.id;
     if (!file || !patientId) return null;
     if (uploadedFile.current?.file !== file) {
       const uploaded = await uploadOutlayDocument(file, patientId, orderId, description, from);
@@ -862,17 +856,24 @@ export function BasketItemDialog({
     const tooLarge = chosen !== null && chosen.size > OUTLAY_RECEIPT_MAX_BYTES;
     setFileTooLarge(tooLarge);
     setFile(tooLarge ? null : chosen);
+    setPickedDocument(null);
     if (tooLarge) setFilePickerKey((key) => key + 1);
+  }
+
+  function chooseDocument(document: AttachedDocument) {
+    removeReceipt();
+    setPickedDocument(document);
   }
 
   function removeReceipt() {
     setFile(null);
+    setPickedDocument(null);
     setFileTooLarge(false);
     setFilePickerKey((key) => key + 1);
   }
 
   async function submit() {
-    if (busy) return;
+    if (busy || scanning) return;
     if (!valid) {
       setShowErrors(true);
       return;
@@ -891,7 +892,7 @@ export function BasketItemDialog({
           if (!editing) {
             if (outlay) {
               const handedOver = draft && description.trim() === draft.description.trim() ? draft : null;
-              const documentId = await uploadedReceiptId();
+              const documentId = await receiptDocumentId();
               const created = await addOrderBasketItem(orderId, {
                 request_id: requestId,
                 kind: "kostenuebernahme",
@@ -938,7 +939,7 @@ export function BasketItemDialog({
               });
             }
           } else {
-            const receiptId = outlay && factsEditable ? await uploadedReceiptId() : null;
+            const receiptId = outlay && factsEditable ? await receiptDocumentId() : null;
             const facts = factsEditable
               ? outlay
                 ? {
@@ -993,12 +994,16 @@ export function BasketItemDialog({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {outlay ? (
             <OutlayItemFields
+              orderId={orderId}
+              busy={busy}
+              document={pickedDocument}
+              onChooseDocument={chooseDocument}
+              onScanningChange={setScanning}
               ids={ids}
               lang={lang}
               tx={tx}
               de={de}
               today={today}
-              editing={editing}
               item={item}
               factsEditable={factsEditable}
               billable={billable}
@@ -1135,7 +1140,7 @@ export function BasketItemDialog({
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{tx("Отмена", "Abbrechen")}</Button>
-          <Button type="button" disabled={busy} onClick={() => void submit()} data-testid="basket-item-save">
+          <Button type="button" disabled={busy || scanning} onClick={() => void submit()} data-testid="basket-item-save">
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
             {editing ? tx("Сохранить", "Speichern") : tx("Добавить", "Hinzufügen")}
           </Button>

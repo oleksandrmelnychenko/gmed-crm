@@ -11,12 +11,17 @@ import {
   signaturePreviewErrorMessage,
   type SignaturePreviewError,
 } from "./signature-preview-error";
+import "./pdf-text-layer.css";
 
 export type SignaturePreviewSource = { id: string; title: string; kind: "signing" | "review" };
 type Props = {
   documentId: string;
   onReady: (id: string) => void;
   packageDocuments?: SignaturePreviewSource[];
+  /** A file that is not stored yet; shown instead of downloading `documentId`. */
+  file?: Blob | null;
+  /** Lays the PDF text over the page so that it can be selected and copied. */
+  selectableText?: boolean;
 };
 type LoadedPdf = { source: SignaturePreviewSource | null; id: string; pdf: PDFDocumentProxy };
 
@@ -36,6 +41,7 @@ function sourceKindLabel(kind: SignaturePreviewSource["kind"], lang: string) {
 
 async function loadSignaturePdfs(params: {
   documentId: string;
+  file: Blob | null;
   sources: SignaturePreviewSource[] | null;
   signal: AbortSignal;
   loadingTasks: PDFDocumentLoadingTask[];
@@ -53,11 +59,11 @@ async function loadSignaturePdfs(params: {
     ];
   return Promise.all(
     targets.map(async (target) => {
-      const file = await apiFetchFile(`/documents/${target.id}/download`, {
+      const blob = params.file ?? (await apiFetchFile(`/documents/${target.id}/download`, {
         cache: "no-store",
         signal: params.signal,
-      });
-      const data = await file.blob.arrayBuffer();
+      })).blob;
+      const data = await blob.arrayBuffer();
       if (params.signal.aborted) throw new DOMException("aborted", "AbortError");
       const loadingTask = pdfjs.getDocument({
         data,
@@ -83,6 +89,48 @@ type PageEntry = {
   documentPage: number;
 };
 
+function extendSelectionToLineEdge(layer: HTMLDivElement, x: number, y: number) {
+  let nearest: { text: Node; rect: DOMRect; distance: number } | null = null;
+  for (const span of layer.querySelectorAll("span")) {
+    const text = span.firstChild;
+    if (text?.nodeType !== Node.TEXT_NODE) continue;
+    const rect = span.getBoundingClientRect();
+    const distance = Math.max(rect.top - y, y - rect.bottom, 0) * 1000 + Math.max(rect.left - x, x - rect.right, 0);
+    if (!nearest || distance < nearest.distance) nearest = { text, rect, distance };
+  }
+  const selection = window.getSelection();
+  if (!nearest || !selection || selection.rangeCount === 0) return;
+  if (x >= nearest.rect.right) selection.extend(nearest.text, nearest.text.textContent?.length ?? 0);
+  else if (x <= nearest.rect.left) selection.extend(nearest.text, 0);
+}
+
+/** A drag past the end of a line takes the whole line and nothing of the next ones. */
+function keepSelectionOnLine(layer: HTMLDivElement) {
+  const end = document.createElement("div");
+  end.className = "pdf-text-layer-end";
+  layer.append(end);
+  layer.addEventListener("pointerdown", () => {
+    layer.classList.add("selecting");
+    let dragged = false;
+    const follow = (event: PointerEvent) => {
+      dragged ||= event.type === "pointermove";
+      if (dragged && (event.target === end || event.target === layer)) {
+        extendSelectionToLineEdge(layer, event.clientX, event.clientY);
+      }
+    };
+    const stop = (event: PointerEvent) => {
+      if (event.type === "pointerup") follow(event);
+      layer.classList.remove("selecting");
+      layer.removeEventListener("pointermove", follow);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    };
+    layer.addEventListener("pointermove", follow);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  });
+}
+
 async function renderSingleSignaturePdfPage(params: {
   entry: PageEntry;
   pageIndex: number;
@@ -91,6 +139,7 @@ async function renderSingleSignaturePdfPage(params: {
   zoom: number;
   lang: string;
   textId: string;
+  selectableText: boolean;
   container: HTMLDivElement | null;
   tasks: Set<RenderTask>;
   isCancelled: () => boolean;
@@ -104,6 +153,7 @@ async function renderSingleSignaturePdfPage(params: {
     zoom,
     lang,
     textId,
+    selectableText,
     container,
     tasks,
     isCancelled,
@@ -146,7 +196,10 @@ async function renderSingleSignaturePdfPage(params: {
   const pageContainer = document.createElement("div");
   pageContainer.className = "flex w-full justify-center";
   pageContainer.dataset.pdfPage = String(currentPage);
-  pageContainer.append(canvas);
+  const sheet = document.createElement("div");
+  sheet.className = "relative";
+  sheet.append(canvas);
+  pageContainer.append(sheet);
   container?.append(pageContainer);
 
   const task = page.render({
@@ -164,6 +217,21 @@ async function renderSingleSignaturePdfPage(params: {
     textByPage.push(
       text.items.map((item) => ("str" in item ? item.str : "")).join(" "),
     );
+    if (selectableText) {
+      const layer = document.createElement("div");
+      layer.className = "pdf-text-layer";
+      layer.setAttribute("aria-hidden", "true");
+      layer.style.setProperty("--total-scale-factor", String(viewport.scale));
+      layer.style.setProperty("--scale-round-x", "1px");
+      layer.style.setProperty("--scale-round-y", "1px");
+      const { TextLayer } = await loadPdfJs();
+      if (isCancelled()) return;
+      sheet.append(layer);
+      await new TextLayer({ textContentSource: text, container: layer, viewport })
+        .render()
+        .then(() => keepSelectionOnLine(layer))
+        .catch(() => layer.remove());
+    }
   }
 }
 
@@ -173,11 +241,12 @@ async function renderSignaturePdfPages(params: {
   zoom: number;
   lang: string;
   textId: string;
+  selectableText: boolean;
   container: HTMLDivElement | null;
   tasks: Set<RenderTask>;
   isCancelled: () => boolean;
 }): Promise<string> {
-  const { pdfs, width, zoom, lang, textId, container, tasks, isCancelled } = params;
+  const { pdfs, width, zoom, lang, textId, selectableText, container, tasks, isCancelled } = params;
   const pages: PageEntry[] = pdfs.flatMap((loaded, index) =>
     Array.from({ length: loaded.pdf.numPages }, (_, offset) => ({
       loaded,
@@ -197,6 +266,7 @@ async function renderSignaturePdfPages(params: {
       zoom,
       lang,
       textId,
+      selectableText,
       container,
       tasks,
       isCancelled,
@@ -227,6 +297,8 @@ function PdfPreview({
   packageDocuments,
   onReady,
   onRetry,
+  file = null,
+  selectableText = false,
 }: Props & { onRetry: () => void }) {
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
@@ -238,7 +310,7 @@ function PdfPreview({
     error: SignaturePreviewError | null;
   } | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
-  const [zoom, setZoom] = useState(DEFAULT_ZOOM);
+  const [zoom, setZoom] = useState(selectableText ? 1 : DEFAULT_ZOOM);
   const [width, setWidth] = useState(0);
   const viewportRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -260,6 +332,7 @@ function PdfPreview({
     const loadingTasks: PDFDocumentLoadingTask[] = [];
     void loadSignaturePdfs({
       documentId,
+      file,
       sources,
       signal: controller.signal,
       loadingTasks,
@@ -282,7 +355,7 @@ function PdfPreview({
         void task.destroy();
       });
     };
-  }, [documentId, sources]);
+  }, [documentId, file, sources]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -310,6 +383,7 @@ function PdfPreview({
       zoom,
       lang,
       textId,
+      selectableText,
       container,
       tasks,
       isCancelled: () => cancelled,
@@ -347,7 +421,7 @@ function PdfPreview({
       tasks.forEach((task) => task.cancel());
       container?.replaceChildren();
     };
-  }, [pdfs, width, zoom, lang, textId, renderKey]);
+  }, [pdfs, width, zoom, lang, textId, selectableText, renderKey]);
 
   const currentRender = renderResult?.key === renderKey ? renderResult : null;
   const error = loadError ?? currentRender?.error ?? null;

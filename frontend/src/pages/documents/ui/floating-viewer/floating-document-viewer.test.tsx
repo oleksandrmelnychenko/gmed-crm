@@ -21,6 +21,7 @@ import {
   FLOATING_VIEWPORT_MARGIN,
   FloatingDocumentViewerPanel,
   isCompactFloatingViewport,
+  widthBesideForm,
 } from "./floating-document-viewer";
 
 const tx = (ru: string, de: string) => de || ru;
@@ -158,5 +159,14 @@ describe("DetachDocumentButton", () => {
       <DetachDocumentButton documentId="doc-1" title="Arztbrief.pdf" />,
     );
     expect(patientHtml).toBe("");
+  });
+});
+
+describe("window beside an open form", () => {
+  it("takes the free space to the right of the form and leaves wide or tight screens alone", () => {
+    expect(widthBesideForm(976, 1440)).toBe(440);
+    expect(widthBesideForm(1216, 1920)).toBeNull();
+    expect(widthBesideForm(900, 1024)).toBeNull();
+    expect(widthBesideForm(null, 1440)).toBeNull();
   });
 });

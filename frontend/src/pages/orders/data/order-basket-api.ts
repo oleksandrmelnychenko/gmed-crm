@@ -68,6 +68,25 @@ export function uploadOutlayDocument(file: File, patientId: string, orderId: str
   return apiFetch<{ id: string }>("/invoices/import-document", { method: "POST", body, timeoutMs: 120_000 });
 }
 
+export type BasketDocument = {
+  id: string;
+  name: string | null;
+  file_name: string | null;
+  mime_type: string | null;
+  document_date: string | null;
+  created_at: string;
+  on_order: boolean;
+  in_use: boolean;
+  in_use_invoice_number: string | null;
+};
+
+export function fetchBasketDocuments(orderId: string, signal?: AbortSignal) {
+  return apiFetch<{ items: BasketDocument[] }>(
+    `/orders/${encodeURIComponent(orderId)}/basket/documents`,
+    { forceFresh: true, signal },
+  );
+}
+
 export function fetchOrderQuotes(orderId: string) {
   return apiFetch<Array<{ id: string; status: string; created_at?: string | null }>>(
     `/quotes?order_id=${encodeURIComponent(orderId)}`,

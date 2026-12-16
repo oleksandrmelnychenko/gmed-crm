@@ -3,6 +3,7 @@ import { LoaderCircle } from "lucide-react";
 import { useLang } from "@/lib/i18n";
 import {
   createDocumentPreviewObjectUrl,
+  createPreviewObjectUrlFromFile,
   documentPreviewSandbox,
   revokeDocumentPreviewObjectUrl,
 } from "@/pages/documents/data/document-api";
@@ -44,6 +45,7 @@ export function DetachedDocumentViewer({
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const documentId = current.documentId;
+  const file = current.file ?? null;
   const [preview, setPreview] = useState<LoadedPreview | null>(null);
   const [failedId, setFailedId] = useState<string | null>(null);
   const urlRef = useRef<string | null>(null);
@@ -51,7 +53,10 @@ export function DetachedDocumentViewer({
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    createDocumentPreviewObjectUrl(documentId, signal).then(
+    const loading = file
+      ? createPreviewObjectUrlFromFile({ blob: file, contentType: file.type, filename: file.name })
+      : createDocumentPreviewObjectUrl(documentId, signal);
+    loading.then(
       (next) => {
         if (signal.aborted) {
           revokeDocumentPreviewObjectUrl(next.url);
@@ -69,7 +74,7 @@ export function DetachedDocumentViewer({
     return () => {
       controller.abort();
     };
-  }, [documentId]);
+  }, [documentId, file]);
 
   useEffect(
     () => () => {
@@ -126,7 +131,13 @@ export function DetachedDocumentViewer({
       ) : kind === "image" ? (
         <ZoomableImage key={loaded.url} src={loaded.url} alt={current.title} tx={tx} />
       ) : kind === "pdf" ? (
-        <SignatureDocumentPreview key={loaded.id} documentId={loaded.id} onReady={ignorePreviewReady} />
+        <SignatureDocumentPreview
+          key={loaded.id}
+          documentId={loaded.id}
+          file={file}
+          selectableText
+          onReady={ignorePreviewReady}
+        />
       ) : (
         <iframe
           title={current.title}

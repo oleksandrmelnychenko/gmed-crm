@@ -293,8 +293,9 @@ impl Case {
         sqlx::query(
             r#"INSERT INTO documents (
                    id, version_root_document_id, auto_name, art, category, uploaded_by,
-                   patient_id, order_id, is_medical
-               ) VALUES ($1, $1, $2, 'invoice_document', 'finance', $3, $4, $5, false)"#,
+                   patient_id, order_id, is_medical, mime_type
+               ) VALUES ($1, $1, $2, 'invoice_document', 'finance', $3, $4, $5, false,
+                         'application/pdf')"#,
         )
         .bind(id)
         .bind(name)
@@ -4245,4 +4246,339 @@ async fn an_estimate_line_is_billed_with_a_raised_discount_only_as_a_whole() {
     assert_eq!(money(&lines[0]["line_net"]), dec("342"), "{lines:?}");
     let line = item(&case.basket(&case.billing).await, case.planned_id).clone();
     assert_eq!(money(&line["open_quantity"]), dec("0"), "{line:?}");
+}
+
+impl Case {
+    async fn seed_filed_document(
+        &self,
+        name: &str,
+        patient_id: Uuid,
+        order_id: Option<Uuid>,
+        art: &str,
+        category: &str,
+        is_medical: bool,
+    ) -> Uuid {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            r#"INSERT INTO documents (
+                   id, version_root_document_id, auto_name, art, category, uploaded_by,
+                   patient_id, order_id, is_medical, mime_type
+               ) VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, 'application/pdf')"#,
+        )
+        .bind(id)
+        .bind(name)
+        .bind(art)
+        .bind(category)
+        .bind(self.ctx.admin_id)
+        .bind(patient_id)
+        .bind(order_id)
+        .bind(is_medical)
+        .execute(&self.ctx.pool)
+        .await
+        .unwrap();
+        id
+    }
+
+    async fn linkable(&self, token: &str) -> (StatusCode, Value) {
+        call(
+            &self.ctx.app,
+            "GET",
+            &format!("/api/v1/orders/{}/basket/documents", self.order_id),
+            token,
+            None,
+        )
+        .await
+    }
+
+    async fn second_order(&self) -> Uuid {
+        sqlx::query_scalar(
+            r#"INSERT INTO orders (order_number, patient_id, created_by, phase, status)
+               VALUES ($1, $2, $3, 'execution', 'active')
+               RETURNING id"#,
+        )
+        .bind(format!("B2-{}", Uuid::new_v4().simple()))
+        .bind(self.patient_id)
+        .bind(self.ctx.admin_id)
+        .fetch_one(&self.ctx.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn other_patient(&self) -> Uuid {
+        sqlx::query_scalar(
+            r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by)
+               VALUES ($1, 'Fremd', 'Beispiel', '1981-01-01', 'male', $2)
+               RETURNING id"#,
+        )
+        .bind(format!("P-FREMD-{}", Uuid::new_v4().simple()))
+        .bind(self.ctx.admin_id)
+        .fetch_one(&self.ctx.pool)
+        .await
+        .unwrap()
+    }
+}
+
+fn outlay_with(document_id: Uuid) -> Value {
+    json!({
+        "kind": "kostenuebernahme",
+        "description": "Apotheke (Testfall)",
+        "amount_gross": "45.10",
+        "outlay_kind": "patient_invoice",
+        "document_id": document_id,
+    })
+}
+
+fn listed(documents: &Value, id: Uuid) -> Option<&Value> {
+    documents["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id.to_string())
+}
+
+#[tokio::test]
+async fn an_outlay_links_a_document_already_filed_without_a_copy_and_removal_keeps_it() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let document = case
+        .seed_filed_document(
+            "Rechnung Radiologie.pdf",
+            case.patient_id,
+            None,
+            "invoice_document",
+            "finance",
+            false,
+        )
+        .await;
+    let unsorted = case
+        .seed_filed_document(
+            "scan.pdf",
+            case.patient_id,
+            None,
+            "uploaded_document",
+            "other",
+            false,
+        )
+        .await;
+    let count = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM documents WHERE patient_id = $1")
+            .bind(case.patient_id)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap()
+    };
+    let before = count().await;
+    for token in [&case.manager, &case.billing, &case.ceo] {
+        let (status, documents) = case.linkable(token).await;
+        assert_eq!(status, StatusCode::OK, "{documents:?}");
+        let found = listed(&documents, document).expect("the patient document is offered");
+        assert_eq!(found["in_use"], false);
+        assert_eq!(found["on_order"], false);
+    }
+    let (_, documents) = case.linkable(&case.manager).await;
+    assert!(listed(&documents, unsorted).is_some());
+
+    let line = case.add_ok(&case.billing, outlay_with(document)).await;
+    let basket = case.basket(&case.billing).await;
+    assert_eq!(item(&basket, line)["document_id"], document.to_string());
+    assert_eq!(count().await, before, "no copy is made");
+    let supplier: Option<Uuid> = sqlx::query_scalar(
+        "SELECT source_document_id FROM external_invoices WHERE order_leistung_id = $1",
+    )
+    .bind(line)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(supplier, Some(document));
+    let audited: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM audit_log
+           WHERE action = 'add_order_basket_item' AND entity_id = $1
+             AND context->>'document_id' = $2"#,
+    )
+    .bind(line)
+    .bind(document.to_string())
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1);
+
+    let (_, documents) = case.linkable(&case.manager).await;
+    assert_eq!(listed(&documents, document).unwrap()["in_use"], true);
+    let (status, refused) = case.add(&case.manager, outlay_with(document)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
+    assert_eq!(refused["error"], "basket_document_in_use");
+
+    // a later edit of the linked document keeps working
+    sqlx::query("UPDATE documents SET order_id = order_id, auto_name = 'Umbenannt' WHERE id = $1")
+        .bind(document)
+        .execute(&case.ctx.pool)
+        .await
+        .unwrap();
+
+    let (status, removed) = case.delete(&case.manager, line).await;
+    assert_eq!(status, StatusCode::OK, "{removed:?}");
+    let kept: (Option<Uuid>, bool) = sqlx::query_as(
+        "SELECT order_id, file_deleted_at IS NULL AND status = 'active' FROM documents WHERE id = $1",
+    )
+    .bind(document)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, (None, true));
+
+    // the cancelled supplier invoice does not hold the document's filing
+    let second = case.second_order().await;
+    for order in [Some(second), Some(second), None] {
+        sqlx::query("UPDATE documents SET order_id = $2 WHERE id = $1")
+            .bind(document)
+            .bind(order)
+            .execute(&case.ctx.pool)
+            .await
+            .unwrap();
+    }
+
+    let again = case.add_ok(&case.manager, outlay_with(document)).await;
+    let (_, documents) = case.linkable(&case.manager).await;
+    let offered = documents["items"].as_array().unwrap();
+    assert_eq!(
+        offered
+            .iter()
+            .filter(|item| item["id"] == document.to_string())
+            .count(),
+        1
+    );
+    assert_eq!(listed(&documents, document).unwrap()["in_use"], true);
+    let refiled = sqlx::query("UPDATE documents SET order_id = $2 WHERE id = $1")
+        .bind(document)
+        .bind(second)
+        .execute(&case.ctx.pool)
+        .await;
+    assert!(refiled.is_err(), "a linked document stays in its context");
+    assert_eq!(
+        item(&case.basket(&case.manager).await, again)["document_id"],
+        document.to_string()
+    );
+}
+
+#[tokio::test]
+async fn the_basket_takes_only_invoice_documents_of_its_order_or_patient() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let stranger = case.other_patient().await;
+    let second = case.second_order().await;
+    let file =
+        |name: &'static str, patient, order, art: &'static str, category: &'static str, medical| {
+            case.seed_filed_document(name, patient, order, art, category, medical)
+        };
+    let foreign = file(
+        "fremd.pdf",
+        stranger,
+        None,
+        "invoice_document",
+        "finance",
+        false,
+    )
+    .await;
+    let other_order = file(
+        "anderer Auftrag.pdf",
+        case.patient_id,
+        Some(second),
+        "invoice_document",
+        "finance",
+        false,
+    )
+    .await;
+    let medical = file(
+        "Befund.pdf",
+        case.patient_id,
+        Some(case.order_id),
+        "medical_report",
+        "medical",
+        true,
+    )
+    .await;
+    let passport = file(
+        "Pass.pdf",
+        case.patient_id,
+        None,
+        "passport",
+        "personal",
+        false,
+    )
+    .await;
+    let own = case.seed_document("eigene Rechnung.pdf").await;
+
+    let (status, documents) = case.linkable(&case.ceo).await;
+    assert_eq!(status, StatusCode::OK, "{documents:?}");
+    assert!(listed(&documents, own).is_some());
+    for hidden in [foreign, other_order, medical, passport] {
+        assert!(listed(&documents, hidden).is_none(), "{documents:?}");
+        let (status, refused) = case.add(&case.ceo, outlay_with(hidden)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+    }
+
+    let line = case.add_ok(&case.ceo, outlay_with(own)).await;
+    for refused_document in [foreign, other_order, medical, passport] {
+        let (status, refused) = case
+            .patch(&case.ceo, line, json!({ "document_id": refused_document }))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+    }
+    let replacement = case
+        .seed_filed_document(
+            "Ersatz.pdf",
+            case.patient_id,
+            None,
+            "invoice_document",
+            "finance",
+            false,
+        )
+        .await;
+    let (status, changed) = case
+        .patch(&case.ceo, line, json!({ "document_id": replacement }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{changed:?}");
+    let (status, unchanged) = case
+        .patch(&case.ceo, line, json!({ "document_id": replacement }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{unchanged:?}");
+}
+
+#[tokio::test]
+async fn a_document_closed_to_the_user_is_neither_offered_nor_linked() {
+    let Some(case) = case().await else {
+        return;
+    };
+    for token in [&case.concierge, &case.interpreter] {
+        let (status, _) = case.linkable(token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let closed = case.seed_document("gesperrt.pdf").await;
+    let open = case.seed_document("offen.pdf").await;
+    sqlx::query(
+        r#"INSERT INTO staff_user_access_rules (
+               user_id, granted_for_role, resource_type, scope_type, resource_id,
+               capability, effect, reason, granted_by
+           ) VALUES ($1, 'patient_manager', 'document', 'record', $2, 'view', 'deny', 'Testfall', $3)"#,
+    )
+    .bind(case.manager_id)
+    .bind(closed)
+    .bind(case.ctx.admin_id)
+    .execute(&case.ctx.pool)
+    .await
+    .unwrap();
+
+    let (_, documents) = case.linkable(&case.manager).await;
+    assert!(listed(&documents, closed).is_none());
+    assert!(listed(&documents, open).is_some());
+    let (status, refused) = case.add(&case.manager, outlay_with(closed)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused:?}");
+    let line = case.add_ok(&case.manager, outlay_with(open)).await;
+    let (status, refused) = case
+        .patch(&case.manager, line, json!({ "document_id": closed }))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused:?}");
+    case.add_ok(&case.billing, outlay_with(closed)).await;
 }

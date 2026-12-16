@@ -848,35 +848,6 @@ pub(super) async fn check_performer(
     }
 }
 
-pub(super) async fn check_document(
-    state: &AppState,
-    document_id: Uuid,
-    patient_id: Uuid,
-    order_id: Uuid,
-) -> Result<(), axum::response::Response> {
-    let valid = sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(
-               SELECT 1 FROM documents
-               WHERE id = $1 AND patient_id = $2 AND order_id = $3
-                 AND is_medical = false AND file_deleted_at IS NULL
-                 AND status <> 'archived'
-           )"#,
-    )
-    .bind(document_id)
-    .bind(patient_id)
-    .bind(order_id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(|error| failed(error, "validate basket document"))?;
-    if valid {
-        Ok(())
-    } else {
-        Err(unprocessable(
-            "The invoice document must belong to the same patient and order",
-        ))
-    }
-}
-
 pub(super) async fn load_provider_name(
     state: &AppState,
     provider_id: Uuid,

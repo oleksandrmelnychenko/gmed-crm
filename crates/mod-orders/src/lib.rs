@@ -76,6 +76,24 @@ mod router_wiring_tests {
             Ok(true)
         }
 
+        async fn current_user_can_view_document(
+            &self,
+            _state: &AppState,
+            _auth: &AuthUser,
+            _document_id: Uuid,
+        ) -> Result<bool, Response> {
+            Ok(true)
+        }
+
+        async fn visible_patient_document_ids(
+            &self,
+            _state: &AppState,
+            _auth: &AuthUser,
+            _patient_id: Uuid,
+        ) -> Result<Vec<Uuid>, Response> {
+            Ok(Vec::new())
+        }
+
         async fn load_patient_view_rule_scope(
             &self,
             _state: &AppState,

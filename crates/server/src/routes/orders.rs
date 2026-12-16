@@ -58,6 +58,24 @@ impl OrdersDeps for ServerOrdersDeps {
         super::patients::has_patient_edit_access(state, auth, patient_id)
     }
 
+    fn current_user_can_view_document(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        document_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, Response>> + Send {
+        super::documents::current_user_can_view_document(state, auth, document_id)
+    }
+
+    fn visible_patient_document_ids(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<Vec<Uuid>, Response>> + Send {
+        super::documents::visible_patient_document_ids(state, auth, patient_id)
+    }
+
     async fn load_patient_view_rule_scope(
         &self,
         state: &AppState,

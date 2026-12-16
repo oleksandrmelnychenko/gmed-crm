@@ -28,6 +28,7 @@ vi.mock("../data/order-basket-api", () => ({
   addOrderBasketItem: state.addItem,
   createBasketInvoice: vi.fn(),
   createOrderEstimate: vi.fn(),
+  fetchBasketDocuments: vi.fn(),
   fetchOrderBasket: vi.fn(),
   fetchOrderQuotes: vi.fn(),
   removeOrderBasketItem: state.removeItem,

@@ -14,10 +14,10 @@ use uuid::Uuid;
 use super::basket::{
     AMOUNT_OUT_OF_RANGE, BASKET_ITEM_INVOICED, BASKET_QUANTITY_ABOVE_DELIVERED,
     KOSTENUEBERNAHME_PREFIX, LINE_BILLED_QUANTITY_SQL, LINE_BILLED_SQL,
-    OUTLAY_SUPPLIER_INVOICE_SETTLED, can_sync_outlay_supplier_receipt, check_document,
-    check_performer, check_whole_piece_quantity, decimal_input, double_option, failed,
-    load_provider_name, maximum_amount, note_input, outlay_kind_input, parse_day, period,
-    quantity_input, require_basket_role, unprocessable, writable_order,
+    OUTLAY_SUPPLIER_INVOICE_SETTLED, can_sync_outlay_supplier_receipt, check_performer,
+    check_whole_piece_quantity, decimal_input, double_option, failed, load_provider_name,
+    maximum_amount, note_input, outlay_kind_input, parse_day, period, quantity_input,
+    require_basket_role, unprocessable, writable_order,
 };
 use super::{client_terms, coded_err, err};
 use gmed_server_core::audit;
@@ -210,7 +210,16 @@ pub(super) async fn update_basket_item<D: super::OrdersDeps>(
         Err(response) => return response,
     };
     if let Some(document_id) = body.document_id
-        && let Err(response) = check_document(&state, document_id, patient_id, order_id).await
+        && let Err(response) = super::basket_documents::check_document(
+            &state,
+            &auth,
+            document_id,
+            patient_id,
+            order_id,
+            Some(line_id),
+            &deps,
+        )
+        .await
     {
         return response;
     }

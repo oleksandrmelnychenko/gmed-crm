@@ -689,6 +689,70 @@ pub(super) async fn attach_previous_versions(
     Ok(())
 }
 
+pub(crate) async fn visible_patient_document_ids(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Uuid,
+) -> Result<Vec<Uuid>, axum::response::Response> {
+    let (assignment_set, view_acl) = tokio::try_join!(
+        load_assignment_set(state, auth),
+        load_document_acl_candidates(state, auth, AccessCapability::View),
+    )?;
+    let rows = sqlx::query(DOCUMENT_LIST_SQL)
+        .bind(None::<String>)
+        .bind(patient_id)
+        .bind(None::<Uuid>)
+        .bind(None::<Uuid>)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<NaiveDate>)
+        .bind(None::<NaiveDate>)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(auth.user_id)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<Uuid>)
+        .bind(false)
+        .bind(DOCUMENT_LIST_MAX_PAGE * 5)
+        .bind(0_i64)
+        .bind(None::<String>)
+        .bind(crate::app_time::today())
+        .bind(None::<Vec<Uuid>>)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, %patient_id, "list visible patient documents");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load documents",
+            )
+        })?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let document_id = row.try_get::<Uuid, _>("id").ok()?;
+            let is_medical = row.try_get::<bool, _>("is_medical").unwrap_or(true);
+            document_access_allowed(
+                auth,
+                row,
+                can_view_document_row(auth, row, &assignment_set),
+                view_acl.decision(auth.role, document_id, AccessCapability::View, is_medical),
+            )
+            .then_some(document_id)
+        })
+        .collect())
+}
+
 pub(super) async fn list_documents(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,

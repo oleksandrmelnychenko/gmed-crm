@@ -149,6 +149,7 @@ pub(crate) use legal_forms::{
     decide_paying_parent, form_parent_contact, narrow_patient_party_to_paying_parent,
     only_paying_parent, paying_parent_contact,
 };
+pub(crate) use listing::visible_patient_document_ids;
 pub(crate) use ocr::{create_private_ocr_temp_file, document_ocr_semaphore};
 pub(crate) use pdf_admin_layout::{
     AGENCY_TEMPLATE_PAGE_FRAME, GeneratedPdf, SIGNATURE_ANCHORS_BINDING_KEY, SignatureAnchor,

@@ -117,6 +117,19 @@ describe("scan bridge client", () => {
     expectNoCredentials(init);
   });
 
+  it("stops waiting for the scan when it is cancelled", async () => {
+    fetchMock.mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("", "AbortError")));
+        }),
+    );
+    const controller = new AbortController();
+    const scan = scanViaBridge({}, controller.signal).catch((error: unknown) => error);
+    controller.abort();
+    await expect(scan).resolves.toBeInstanceOf(ScanBridgeError);
+  });
+
   it("parses file names from Content-Disposition", () => {
     const now = new Date(2026, 11, 2, 9, 5, 7);
     expect(scanFileName('attachment; filename="scan-1.pdf"', now)).toBe("scan-1.pdf");

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,8 @@ export const COMPACT_VIEWPORT_MAX_HEIGHT = 520;
 export const FLOATING_VIEWPORT_MARGIN = 8;
 export const DEFAULT_FLOATING_TOP = 72;
 export const MIN_FLOATING_HEADER_HEIGHT = 48;
+const DEFAULT_FLOATING_WIDTH = 672;
+const MIN_WIDTH_BESIDE_FORM = 320;
 
 const HEADER_ICON_BUTTON_CLASS =
   "min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0";
@@ -64,6 +66,18 @@ export function clampFloatingPosition(
   return { x, y };
 }
 
+/** Width that fits between an open form and the right edge, so the window never hides the form. */
+export function widthBesideForm(formRight: number | null, viewportWidth: number): number | null {
+  if (formRight === null) return null;
+  const free = Math.floor(viewportWidth - formRight - 24);
+  return free >= MIN_WIDTH_BESIDE_FORM && free < DEFAULT_FLOATING_WIDTH ? free : null;
+}
+
+function openFormRight(): number | null {
+  const forms = document.querySelectorAll("[data-slot='dialog-content']:not([data-closed])");
+  return forms[forms.length - 1]?.getBoundingClientRect().right ?? null;
+}
+
 function readViewportSize(): { width: number; height: number } {
   if (typeof window === "undefined") {
     return { width: 1280, height: 800 };
@@ -108,6 +122,13 @@ export function FloatingDocumentViewerPanel({
     left: number;
     top: number;
   } | null>(null);
+
+  useLayoutEffect(() => {
+    const viewport = readViewportSize();
+    if (isCompactFloatingViewport(viewport)) return;
+    const width = widthBesideForm(openFormRight(), viewport.width);
+    if (width !== null && panelRef.current) panelRef.current.style.width = `${width}px`;
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -259,6 +280,12 @@ export function FloatingDocumentViewerPanel({
       data-floating-mode={compact ? "docked" : "floating"}
       tabIndex={-1}
       aria-modal="false"
+      onKeyDown={(event) => {
+        // Escape here closes this window, never the form it was opened from.
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        event.preventDefault();
+        onClose();
+      }}
       aria-label={title}
       data-testid="lead-document-floating-viewer"
       className={compact ? DOCKED_PANEL_CLASS : FLOATING_PANEL_CLASS}

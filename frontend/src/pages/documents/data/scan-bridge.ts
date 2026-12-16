@@ -101,7 +101,10 @@ export function scanFileName(header: string | null, now = new Date()): string {
   return /\.pdf$/i.test(name) ? name : `${name}.pdf`;
 }
 
-export async function scanViaBridge(options: ScanBridgeOptions = {}): Promise<File> {
+export async function scanViaBridge(
+  options: ScanBridgeOptions = {},
+  signal?: AbortSignal,
+): Promise<File> {
   let response: Response;
   try {
     response = await fetch(`${BRIDGE_URL}/v1/scan`, {
@@ -109,6 +112,7 @@ export async function scanViaBridge(options: ScanBridgeOptions = {}): Promise<Fi
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options),
+      signal,
     });
   } catch {
     throw new ScanBridgeError("unreachable", "");

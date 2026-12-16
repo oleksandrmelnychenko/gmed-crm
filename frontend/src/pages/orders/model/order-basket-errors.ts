@@ -43,6 +43,14 @@ const BASKET_ERROR_CODES: Record<string, Pair> = {
     "Die Lieferantenrechnung dieser Kostenübernahme ist bereits freigegeben oder bezahlt: bitte zuerst in den Eingangsrechnungen ändern.",
     "Счёт поставщика по этому возмещению уже утверждён или оплачен: сначала измените его во входящих счетах.",
   ],
+  basket_document_in_use: [
+    "Das Dokument gehört bereits zu einer anderen Lieferantenrechnung.",
+    "Документ уже относится к другому счёту поставщика.",
+  ],
+  basket_document_not_an_invoice: [
+    "Dieses Dokument kann nicht als bezahlte Rechnung angehängt werden.",
+    "Этот документ нельзя приложить как оплаченный счёт.",
+  ],
   basket_amount_out_of_range: [
     "Der Betrag ist zu groß: Er liegt über dem zulässigen Höchstwert.",
     "Сумма слишком велика: она выходит за допустимый предел.",

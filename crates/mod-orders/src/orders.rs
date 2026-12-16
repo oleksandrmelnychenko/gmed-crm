@@ -32,6 +32,7 @@ mod amendments_groups;
 mod amendments_groups_parties;
 pub mod basket;
 mod basket_create;
+pub mod basket_documents;
 mod basket_mutations;
 mod budget;
 pub mod client_terms;
@@ -142,6 +143,20 @@ pub trait OrdersDeps: Clone + Send + Sync + 'static {
         auth: &AuthUser,
         patient_id: Uuid,
     ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send;
+
+    fn current_user_can_view_document(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        document_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send;
+
+    fn visible_patient_document_ids(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<Vec<Uuid>, axum::response::Response>> + Send;
 
     fn load_patient_view_rule_scope(
         &self,
@@ -303,6 +318,7 @@ pub fn router_with_deps<D: OrdersDeps>(deps: D) -> Router<AppState> {
     let d23 = d.clone();
     let d24 = d.clone();
     let d25 = d.clone();
+    let basket_documents_deps = d.clone();
     let d26 = d.clone();
     let d27 = d.clone();
     let d28 = d.clone();
@@ -423,6 +439,12 @@ pub fn router_with_deps<D: OrdersDeps>(deps: D) -> Router<AppState> {
                     basket::create_basket_item(state, auth, path, body, d23.clone())
                 },
             ),
+        )
+        .route(
+            "/orders/{order_id}/basket/documents",
+            get(move |state, auth, path| {
+                basket_documents::list_basket_documents(state, auth, path, basket_documents_deps.clone())
+            }),
         )
         .route(
             "/orders/{order_id}/basket/{leistung_id}",
