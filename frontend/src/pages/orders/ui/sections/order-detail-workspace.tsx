@@ -444,7 +444,8 @@ export function OrderDetailWorkspace({
           description={labels.l(
             "orders_vollstandige_operative_sicht_auf_den_aktuellen_auftrag_i",
           )}
-          bodyClassName={isOrderRouteDetail ? "p-0" : undefined}
+          // On the order page the page itself scrolls: the body must not keep the wheel.
+          bodyClassName={isOrderRouteDetail ? "overscroll-y-auto p-0" : undefined}
           bodyWrapperClassName="min-w-0 space-y-2 rounded-xl"
           hideHeader={isOrderRouteDetail}
         >
