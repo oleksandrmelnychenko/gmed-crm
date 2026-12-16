@@ -1260,6 +1260,47 @@ WHERE a.entity_type = 'document'
 ORDER BY a.created_at
 LIMIT 60;
 
+-- I23 (INFO): patient invoices by state, type and portal visibility (owner 2026-12-16:
+-- were invoices issued and did they reach the patients). No names.
+SELECT 'I23_patient_invoices_by_state' AS check_id, i.invoice_type, i.status,
+       (i.released_at IS NOT NULL) AS released, i.portal_visible, i.currency,
+       count(*) AS n, sum(i.total_gross) AS gross, sum(i.paid_amount) AS paid,
+       max(i.released_at) AS last_released_at
+FROM invoices i
+WHERE i.invoice_scope = 'patient'
+GROUP BY 2, 3, 4, 5, 6
+ORDER BY 2, 3, 4, 5, 6;
+
+-- I24 (INFO): the same per invoice (newest 100): the portal notice of the issue,
+-- whether a patient account read it or opened the invoice, reminders, payments.
+SELECT 'I24_patient_invoice_rows' AS check_id, i.invoice_number, o.order_number, i.invoice_type, i.status,
+       i.created_at::date AS created_on, i.released_at, i.due_date, i.total_gross, i.paid_amount, i.currency,
+       i.portal_visible, i.pdf_visible_to_patient AS pdf_visible,
+       (SELECT count(DISTINCT u.id) FROM patient_assignments pa JOIN users u ON u.id = pa.user_id
+        WHERE pa.patient_id = i.patient_id AND pa.revoked_at IS NULL AND u.is_active AND u.role = 'patient') AS active_accounts,
+       (SELECT count(*) FROM user_notifications n
+        WHERE n.entity_id = i.id AND n.kind = 'invoice_issued') AS notices,
+       (SELECT count(*) FROM user_notifications n
+        WHERE n.entity_id = i.id AND n.kind = 'invoice_issued' AND n.is_read) AS notices_read,
+       (SELECT count(*) FROM audit_log a JOIN users u ON u.id = a.user_id
+        WHERE a.entity_id = i.id AND u.role = 'patient') AS patient_audit_rows,
+       (SELECT count(*) FROM invoice_dunning_events d WHERE d.invoice_id = i.id) AS reminders,
+       (SELECT count(*) FROM invoice_payment_transactions t
+        WHERE t.invoice_id = i.id AND t.transaction_type = 'payment') AS payments,
+       EXISTS (SELECT 1 FROM invoice_pay_links l WHERE l.invoice_id = i.id) AS has_pay_link
+FROM invoices i
+LEFT JOIN orders o ON o.id = i.order_id
+WHERE i.invoice_scope = 'patient'
+ORDER BY i.created_at DESC
+LIMIT 100;
+
+-- I25 (INFO): online payments (Mollie) by state.
+SELECT 'I25_mollie_payments' AS check_id, m.mode, m.status, m.source, coalesce(m.booking_problem, '-') AS problem,
+       count(*) AS n, sum(m.amount_gross) AS gross, max(m.created_at) AS last_at
+FROM mollie_payments m
+GROUP BY 2, 3, 4, 5
+ORDER BY last_at DESC;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
