@@ -1,3 +1,4 @@
+import type { DocumentInvoicePayer } from "./document-invoice-payer";
 import type { DocumentValidityStatus } from "./document-validity";
 
 export type DocumentStatus = "draft" | "active" | "archived";
@@ -81,6 +82,7 @@ export type DocumentItem = {
   payment_due_date: string | null;
   payment_date: string | null;
   payment_method: DocumentPaymentMethod | null;
+  invoice_paid_by?: DocumentInvoicePayer | null;
   valid_until?: string | null;
   validity_status?: DocumentValidityStatus | null;
   validity_days_left?: number | null;

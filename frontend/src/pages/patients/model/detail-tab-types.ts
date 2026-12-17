@@ -1,3 +1,5 @@
+import type { DocumentInvoicePayer } from "@/pages/documents/model/document-invoice-payer";
+
 export type CaseItem = {
   id: string;
   case_id: string;
@@ -119,6 +121,7 @@ export type DocumentItem = {
   payment_due_date?: string | null;
   payment_date?: string | null;
   payment_method?: string | null;
+  invoice_paid_by?: DocumentInvoicePayer | null;
   created_at: string;
   is_latest_version?: boolean;
   signed_at?: string | null;

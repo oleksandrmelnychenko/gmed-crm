@@ -69,6 +69,21 @@ async fn patient_import_without_order_is_listed_approved_and_paid_through_the_jo
     seed_patient_assignment(&pool, patient, manager_id, admin_id).await;
     let (_, list) = json_request(&app, "GET", &list_path, &manager, None).await;
     assert_eq!(list["total"], 1);
+    assert_document_payer(&app, &billing, patient, document_id, json!("unpaid")).await;
+    assert_document_payer(&app, &manager, patient, document_id, json!("unpaid")).await;
+    let concierge_id = seed_user(&pool, &tag, "concierge").await;
+    seed_patient_assignment(&pool, patient, concierge_id, admin_id).await;
+    let concierge = auth_header_for(concierge_id, "concierge");
+    let (status, documents) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient}/documents"),
+        &concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{documents}");
+    assert!(!documents.to_string().contains("invoice_paid_by"));
 
     let account_id: Uuid = sqlx::query_scalar(
         "SELECT id FROM company_financial_accounts WHERE currency = 'EUR' AND is_default",
@@ -134,6 +149,7 @@ async fn patient_import_without_order_is_listed_approved_and_paid_through_the_jo
         79.0
     );
     assert_eq!(summary["settlement_status"], "partial");
+    assert_document_payer(&app, &billing, patient, document_id, json!("gmed_partial")).await;
     let (status, paid) = json_request(
         &app,
         "POST",
@@ -146,6 +162,7 @@ async fn patient_import_without_order_is_listed_approved_and_paid_through_the_jo
     let (_, list) = json_request(&app, "GET", &list_path, &billing, None).await;
     assert_eq!(list["items"][0]["status"], "paid");
     assert_eq!(list["items"][0]["settlement_status"], "paid");
+    assert_document_payer(&app, &billing, patient, document_id, json!("gmed")).await;
     let cash: String = sqlx::query_scalar("SELECT SUM(amount_gross)::text FROM accounting_entries WHERE source_external_invoice_id = $1 AND direction = 'expense'").bind(invoice_id).fetch_one(&pool).await.unwrap();
     assert_eq!(cash.parse::<f64>().unwrap(), 119.0);
     let contextual: bool = sqlx::query_scalar("SELECT BOOL_AND(patient_id = $2 AND order_id IS NULL) FROM accounting_entries WHERE source_external_invoice_id = $1").bind(invoice_id).bind(patient).fetch_one(&pool).await.unwrap();
@@ -185,6 +202,9 @@ async fn patient_paid_state_is_auditable_idempotent_and_creates_no_company_cash_
     let provider_id = seed_provider(&pool, &tag).await;
     let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
     let bearer = auth_header_for(admin_id, "ceo");
+    let document_id =
+        seed_invoice_document(&pool, admin_id, Some(patient_id), Some(order_id)).await;
+    assert_document_payer(&app, &bearer, patient_id, document_id, Value::Null).await;
     let (status, created) = json_request(
         &app,
         "POST",
@@ -192,6 +212,7 @@ async fn patient_paid_state_is_auditable_idempotent_and_creates_no_company_cash_
         &bearer,
         Some(json!({
             "provider_id": provider_id,
+            "source_document_id": document_id,
             "external_invoice_number": format!("PAT-{tag}"),
             "amount_net": 100,
             "amount_vat": 19,
@@ -230,6 +251,7 @@ async fn patient_paid_state_is_auditable_idempotent_and_creates_no_company_cash_
     .await;
     assert_eq!(status, StatusCode::OK, "{paid}");
     assert_eq!(paid["paid_by"], "patient");
+    assert_document_payer(&app, &bearer, patient_id, document_id, json!("patient")).await;
     let (status, replay) =
         json_request(&app, "POST", &payment_path, &bearer, Some(payment_payload)).await;
     assert_eq!(status, StatusCode::OK, "{replay}");
@@ -545,6 +567,30 @@ async fn json_request(
         .unwrap();
     let payload = serde_json::from_slice(&bytes).unwrap_or(json!(null));
     (status, payload)
+}
+
+/// The patient card, the documents list and the single document agree.
+async fn assert_document_payer(
+    app: &axum::Router,
+    bearer: &str,
+    patient: Uuid,
+    document: Uuid,
+    expected: Value,
+) {
+    for path in [
+        format!("/api/v1/patients/{patient}/documents"),
+        format!("/api/v1/documents?patient_id={patient}"),
+        format!("/api/v1/documents/{document}"),
+    ] {
+        let (status, body) = json_request(app, "GET", &path, bearer, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        let item = body.as_array().map_or(&body, |rows| {
+            rows.iter()
+                .find(|row| row["id"] == document.to_string())
+                .unwrap()
+        });
+        assert_eq!(item["invoice_paid_by"], expected, "{path}");
+    }
 }
 
 async fn approve_external_invoice(app: &axum::Router, bearer: &str, external_invoice_id: Uuid) {

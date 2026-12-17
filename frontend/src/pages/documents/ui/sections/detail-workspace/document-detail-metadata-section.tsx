@@ -5,6 +5,10 @@ import { formatDocumentSourceLabel } from "@/lib/document-source-labels";
 import type { Lang } from "@/lib/i18n";
 import { localizeDocumentCode } from "@/lib/required-document-labels";
 import {
+  invoicePayerColumnLabel,
+  invoicePayerLabel,
+} from "../../../model/document-invoice-payer";
+import {
   DOCUMENT_ACCESS_CATEGORY_OPTIONS,
   DOCUMENT_DIRECTION_OPTIONS,
   DOCUMENT_FINANCIAL_STATUS_OPTIONS,
@@ -176,6 +180,12 @@ export function DocumentDetailMetadataSection({
                     : metaText.notFinancial
                 }
               />
+              {detail.invoice_paid_by ? (
+                <DocumentMetaFact
+                  label={invoicePayerColumnLabel(lang)}
+                  value={invoicePayerLabel(detail.invoice_paid_by, lang)}
+                />
+              ) : null}
               <DocumentMetaFact
                 label={metaText.paymentDueDate}
                 value={formatDate(detail.payment_due_date)}

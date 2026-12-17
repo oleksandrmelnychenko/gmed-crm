@@ -32,6 +32,11 @@ import {
   updateDocument,
 } from "@/pages/documents/data/document-api";
 import { documentTypeOptions } from "@/pages/documents/model/document-type-options";
+import {
+  invoicePayerColumnLabel,
+  type DocumentInvoicePayer,
+} from "@/pages/documents/model/document-invoice-payer";
+import { DocumentInvoicePayerBadge } from "@/pages/documents/ui/document-invoice-payer";
 import { DocumentSourceInstitutionField } from "@/pages/documents/ui/document-source-institution-field";
 import { useCanRenewOutdatedDocuments } from "@/pages/documents/ui/outdated-document-renewal";
 import type {
@@ -477,6 +482,7 @@ function PatientDocumentEditSheetContent({
     hasActivePortalRelease: boolean;
     hasActivePortalUser: boolean;
   } | null>(null);
+  const [invoicePayer, setInvoicePayer] = useState<DocumentInvoicePayer | null>(null);
   const [releaseToPortalNow, setReleaseToPortalNow] = useState(false);
   const canReleaseToPortal = useCanRenewOutdatedDocuments();
   const dirty = form !== null && initialForm !== null && hasFormChanges(form, initialForm);
@@ -531,6 +537,7 @@ function PatientDocumentEditSheetContent({
           hasActivePortalRelease: Boolean(document.has_active_portal_release),
           hasActivePortalUser: Boolean(document.has_active_patient_portal_user),
         });
+        setInvoicePayer(document.invoice_paid_by ?? null);
         setCategories(lookups.categories);
         setArts(lookups.arts);
         setProviders(nextProviders);
@@ -1017,6 +1024,12 @@ function PatientDocumentEditSheetContent({
           </FormSection>
 
           <FormSection icon={Wallet} title={copy.finance}>
+            {invoicePayer ? (
+              <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
+                <span>{invoicePayerColumnLabel(lang)}</span>
+                <DocumentInvoicePayerBadge payer={invoicePayer} />
+              </div>
+            ) : null}
             <div className="grid gap-3 md:grid-cols-2">
               <SelectField
                 id="patient-document-financial-status"

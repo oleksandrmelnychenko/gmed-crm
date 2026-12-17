@@ -276,7 +276,9 @@ pub(super) async fn list_patient_documents(
             }));
     }
 
-    Ok(Json(nest_previous_document_versions(items)))
+    let mut documents = nest_previous_document_versions(items);
+    crate::routes::documents::attach_invoice_payer(&state, &auth, &mut documents).await?;
+    Ok(Json(documents))
 }
 
 pub(crate) fn nest_previous_document_versions(items: Vec<Value>) -> Vec<Value> {

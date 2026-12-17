@@ -3755,6 +3755,53 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     );
 }
 
+async fn document_source(case: &Case, document_id: Uuid) -> (Option<Uuid>, Option<String>) {
+    sqlx::query_as("SELECT source_provider_id, source_institution FROM documents WHERE id = $1")
+        .bind(document_id)
+        .fetch_one(&case.ctx.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_source_named_on_the_document_by_hand_survives_the_outlay_provider() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let pharmacy_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO providers (name, provider_type) VALUES ('Linden-Apotheke', 'non_medical') RETURNING id",
+    )
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    let original = case.seed_document("Apothekenrechnung").await;
+    sqlx::query("UPDATE documents SET source_institution = 'Abrechnungszentrum' WHERE id = $1")
+        .bind(original)
+        .execute(&case.ctx.pool)
+        .await
+        .unwrap();
+    let (status, created) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/orders/{}/basket", case.order_id),
+        &case.manager,
+        Some(json!({
+            "kind": "kostenuebernahme",
+            "description": "Linden-Apotheke, Rezept 7",
+            "amount_gross": "12.00",
+            "outlay_kind": "patient_invoice",
+            "document_id": original,
+            "provider_id": pharmacy_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+    assert_eq!(
+        document_source(&case, original).await,
+        (None, Some("Abrechnungszentrum".into()))
+    );
+}
+
 #[tokio::test]
 async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_provider() {
     let Some(case) = case().await else {
@@ -3789,6 +3836,7 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad:?}");
 
+    let original = case.seed_document("Apothekenrechnung").await;
     let (status, created) = call(
         &case.ctx.app,
         "POST",
@@ -3799,6 +3847,7 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
             "description": "Wittelsbacher-Apotheke, Rezept 123",
             "amount_gross": "48.50",
             "outlay_kind": "patient_invoice",
+            "document_id": original,
             "provider_id": pharmacy_id,
         })),
     )
@@ -3819,6 +3868,10 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
             .unwrap();
     assert_eq!(ext_provider, Some(pharmacy_id));
     assert_eq!(ext_supplier.as_deref(), Some("Wittelsbacher-Apotheke"));
+    assert_eq!(
+        document_source(&case, original).await,
+        (Some(pharmacy_id), Some("Wittelsbacher-Apotheke".into()))
+    );
 
     let basket = case.basket(&case.manager).await;
     let basket_item = item(&basket, line_id);
@@ -3858,6 +3911,10 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
             .unwrap();
     assert_eq!(ext_provider_after, Some(other_provider_id));
     assert_eq!(ext_supplier_after.as_deref(), Some("Sonnen-Apotheke"));
+    assert_eq!(
+        document_source(&case, original).await,
+        (Some(other_provider_id), Some("Sonnen-Apotheke".into()))
+    );
     let switches: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM audit_log
            WHERE action = 'update_order_basket_item' AND entity_id = $1
@@ -3888,6 +3945,7 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
             .await
             .unwrap();
     assert_eq!(ext_provider_unlinked, None);
+    assert_eq!(document_source(&case, original).await, (None, None));
     assert_eq!(
         ext_supplier_unlinked.as_deref(),
         Some("Wittelsbacher-Apotheke, Rezept 123")

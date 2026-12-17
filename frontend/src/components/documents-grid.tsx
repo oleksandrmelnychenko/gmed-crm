@@ -35,6 +35,13 @@ import { cn } from "@/lib/utils";
 import { documentPartyUploadTypeLabel } from "@/pages/documents/model/document-model";
 import { isOutdatedCurrentVersion } from "@/pages/documents/model/outdated-document-version";
 import type { DocumentValidityStatus } from "@/pages/documents/model/document-validity";
+import {
+  hasInvoicePayer,
+  invoicePayerColumnLabel,
+  invoicePayerLabel,
+  type DocumentInvoicePayer,
+} from "@/pages/documents/model/document-invoice-payer";
+import { DocumentInvoicePayerBadge } from "@/pages/documents/ui/document-invoice-payer";
 import { DocumentValidityChip } from "@/pages/documents/ui/document-validity";
 import {
   isPreviousVersionRow,
@@ -83,6 +90,7 @@ export type DocumentsGridItem = {
   updated_at: string;
   document_date?: string | null;
   clinical_import_applied?: boolean;
+  invoice_paid_by?: DocumentInvoicePayer | null;
   needs_categorization: boolean;
   signed_at?: string | null;
   patient_id?: string | null;
@@ -574,6 +582,7 @@ export function DocumentsGrid({
     }),
     [expandedVersions, lang, toggleVersions, tree.depthById],
   );
+  const showInvoicePayer = useMemo(() => hasInvoicePayer(documents), [documents]);
   const columns = useMemo<ColumnDef<DocumentsGridItem>[]>(() => [
     ...(onPreviewDocument && previewLabel
       ? [
@@ -647,6 +656,18 @@ export function DocumentsGrid({
           <span className="text-xs text-foreground">{notSet}</span>
         ),
     },
+    ...(showInvoicePayer
+      ? [
+          {
+            id: "invoice_paid_by",
+            label: invoicePayerColumnLabel(lang),
+            accessor: (item) => invoicePayerLabel(item.invoice_paid_by, lang),
+            sortable: true,
+            width: 150,
+            render: (item) => <DocumentInvoicePayerBadge payer={item.invoice_paid_by} />,
+          } satisfies ColumnDef<DocumentsGridItem>,
+        ]
+      : []),
     {
       id: "category",
       label: categoryLabel,
@@ -797,6 +818,7 @@ export function DocumentsGrid({
     patientLabel,
     previewLabel,
     sensitivityBadge,
+    showInvoicePayer,
     statusBadge,
     statusLabel,
     unclassifiedLabel,

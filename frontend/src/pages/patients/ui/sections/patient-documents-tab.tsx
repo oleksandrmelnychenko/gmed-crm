@@ -61,6 +61,12 @@ import type {
 } from "../../model/detail-tab-types";
 import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
 import { DetachDocumentButton } from "@/pages/documents/ui/floating-viewer/detach-document-button";
+import {
+  hasInvoicePayer,
+  invoicePayerColumnLabel,
+  invoicePayerLabel,
+} from "@/pages/documents/model/document-invoice-payer";
+import { DocumentInvoicePayerBadge } from "@/pages/documents/ui/document-invoice-payer";
 import { DocumentStatusBadges } from "@/pages/documents/ui/document-demo-signature-badge";
 import type { DocumentTranslationEditTarget } from "@/pages/documents/ui/document-translation-dialog";
 import { fetchDocumentBlob } from "@/pages/documents/data/document-api";
@@ -584,6 +590,7 @@ export function PatientDocumentsTab({
     });
     setTranslationDocument({ ...doc, id: sourceId });
   }, []);
+  const showInvoicePayer = useMemo(() => hasInvoicePayer(documents), [documents]);
   const [validityFilter, setValidityFilter] = useState<DocumentValidityFilter>("");
   const previewDocument = documentPreview
     ? documents.find((doc) => doc.id === documentPreview.id) ?? null
@@ -740,6 +747,19 @@ export function PatientDocumentsTab({
           </span>
         ),
       },
+      ...(showInvoicePayer
+        ? [
+            {
+              id: "invoice_paid_by",
+              label: invoicePayerColumnLabel(lang),
+              accessor: (doc) => invoicePayerLabel(doc.invoice_paid_by, lang),
+              filterType: "enum",
+              sortable: true,
+              width: 150,
+              render: (doc) => <DocumentInvoicePayerBadge payer={doc.invoice_paid_by} />,
+            } satisfies ColumnDef<DocumentItem>,
+          ]
+        : []),
       {
         id: "document_number",
         label: metaLabel("number", lang),
@@ -937,6 +957,7 @@ export function PatientDocumentsTab({
       onDocumentGenerated,
       patientsAssignedByLabel,
       portalMetaFor,
+      showInvoicePayer,
       statusColors,
       statusLabel,
       t,

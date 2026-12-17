@@ -970,6 +970,9 @@ pub(super) async fn list_documents(
         {
             return resp;
         }
+        if let Err(resp) = attach_invoice_payer(&state, &auth, &mut visible).await {
+            return resp;
+        }
         return Json(visible).into_response();
     }
     let has_more = visible.len() > page_offset + page_limit
@@ -983,6 +986,9 @@ pub(super) async fn list_documents(
         && let Err(resp) =
             attach_previous_versions(&state, &auth, &assignment_set, &view_acl, &mut items).await
     {
+        return resp;
+    }
+    if let Err(resp) = attach_invoice_payer(&state, &auth, &mut items).await {
         return resp;
     }
     Json(json!({
@@ -1212,7 +1218,13 @@ pub(super) async fn get_document(
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
 
-    Json(document_json(&row)).into_response()
+    let mut document = document_json(&row);
+    if let Err(resp) =
+        attach_invoice_payer(&state, &auth, std::slice::from_mut(&mut document)).await
+    {
+        return resp;
+    }
+    Json(document).into_response()
 }
 
 pub(super) async fn list_document_versions(
