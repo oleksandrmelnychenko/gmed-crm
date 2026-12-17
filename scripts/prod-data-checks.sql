@@ -1301,6 +1301,69 @@ FROM mollie_payments m
 GROUP BY 2, 3, 4, 5
 ORDER BY last_at DESC;
 
+-- -----------------------------------------------------------------------------
+-- J. Specialization directory (one source for clinics, doctors and documents,
+--    migrations 20261217170000 and 20261217190000)
+-- -----------------------------------------------------------------------------
+
+-- J01 [BUG] Directory entry without its key for documents, or a key offered for
+-- documents that belongs to no entry. Ids: medical_specializations.id, or the
+-- ref_document_categories key.
+SELECT 'J01_specialty_without_directory_entry' AS check_id, count(*) AS n,
+       (array_agg(x.id))[1:20] AS sample_ids
+FROM (
+    SELECT s.id::text AS id FROM medical_specializations s
+    WHERE s.deleted_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM ref_document_categories c WHERE c.specialization_id = s.id)
+    UNION ALL
+    SELECT c.id FROM ref_document_categories c
+    WHERE c.parent_id = 'medical' AND c.level = 'subcategory'
+      AND c.selectable AND c.specialization_id IS NULL
+) x;
+
+-- J02 [BUG] A separate «Onkologie» beside the combined haematology and oncology
+-- entry (owner 2026-12-17: not needed). Ids: medical_specializations.id.
+SELECT 'J02_separate_oncology_entry' AS check_id, count(*) AS n,
+       (array_agg(s.id))[1:20] AS sample_ids
+FROM medical_specializations s
+WHERE s.deleted_at IS NULL
+  AND s.code <> 'haematologie_und_onkologie'
+  AND (lower(btrim(s.name_de)) = 'onkologie' OR lower(btrim(s.name_ru)) = 'онкология')
+  AND EXISTS (SELECT 1 FROM medical_specializations t
+              WHERE t.code = 'haematologie_und_onkologie' AND t.deleted_at IS NULL);
+
+-- J03 [BUG] Document still filed under a specialty that another one took over
+-- (concierge receipts are locked and stay). Ids: documents.id.
+SELECT 'J03_document_under_replaced_specialty' AS check_id, count(*) AS n,
+       (array_agg(d.id))[1:20] AS sample_ids
+FROM documents d
+JOIN ref_document_categories c ON c.id = d.medical_specialty
+WHERE c.replaced_by IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM concierge_expense_submissions e
+                  WHERE e.receipt_document_id = d.id);
+
+-- J04 [WARN] The same German name twice in the directory.
+-- Ids: medical_specializations.id.
+SELECT 'J04_duplicate_directory_name' AS check_id, count(*) AS n,
+       (array_agg(x.id))[1:20] AS sample_ids
+FROM (
+    SELECT min(s.id::text) AS id FROM medical_specializations s
+    WHERE s.deleted_at IS NULL AND NULLIF(btrim(s.name_de), '') IS NOT NULL
+    GROUP BY lower(btrim(s.name_de))
+    HAVING count(*) > 1
+) x;
+
+-- J05 (INFO): the directory itself, with how many clinics, doctors and
+-- documents use each entry.
+SELECT 'J05_specialization_directory' AS check_id, s.code, s.name_de, s.name_ru, s.is_active,
+       (SELECT count(*) FROM provider_specializations p WHERE p.specialization_id = s.id) AS clinics,
+       (SELECT count(*) FROM provider_doctor_specializations p WHERE p.specialization_id = s.id) AS doctors,
+       (SELECT count(*) FROM documents d JOIN ref_document_categories c ON c.id = d.medical_specialty
+        WHERE c.specialization_id = s.id) AS documents
+FROM medical_specializations s
+WHERE s.deleted_at IS NULL
+ORDER BY s.name_de;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
