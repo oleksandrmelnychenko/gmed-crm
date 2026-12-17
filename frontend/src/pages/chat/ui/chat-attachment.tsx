@@ -1,6 +1,6 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useEffect, useRef, useState } from "react";
-import { Paperclip, Download, Eye, FileText, LoaderCircle, Shield, X } from "lucide-react";
+import { Paperclip, Download, Eye, FileText, LoaderCircle, Shield, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PdfPreview } from "@/components/pdf-pages-preview";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -76,7 +76,8 @@ export function PendingAttachment({ file, busy, onRemove }: { file: File; busy: 
 
 type AttachmentMessage = Pick<Message, "id" | "attachment_filename" | "attachment_size" | "attachment_is_e2e">;
 
-export function ChatAttachment<T extends AttachmentMessage>({ message, mine, loadBlob }: {
+export function ChatAttachment<T extends AttachmentMessage>({ message, mine, loadBlob, remove }: {
+  remove?: { label: string; request: () => void };
   message: T; mine: boolean; loadBlob: (message: T) => Promise<Blob>;
 }) {
   const { t } = useLang();
@@ -113,7 +114,16 @@ export function ChatAttachment<T extends AttachmentMessage>({ message, mine, loa
           <span className="min-w-0 flex-1"><span className="block break-all text-xs font-medium">{filename}</span><span className="text-[11px] opacity-75 sm:text-[10px]">{formatSize(message.attachment_size ?? 0)}</span></span>
           <Download className="size-4 shrink-0 opacity-75 sm:size-3.5" />
         </button>
-        {canPreview ? <button type="button" disabled={busy} onClick={() => void open("preview")} className="mt-1.5 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium underline underline-offset-2 transition-colors hover:bg-background/60 disabled:opacity-60 sm:min-h-7 sm:px-1.5 sm:py-1 sm:text-[11px] pointer-coarse:min-h-11 pointer-coarse:px-2 pointer-coarse:py-1.5 pointer-coarse:text-xs" aria-label={`${t.chat_attachment_preview}: ${filename}`}><Eye className="size-3.5" />{t.chat_attachment_preview}</button> : null}
+        {canPreview || (mine && remove) ? <div className="mt-1 flex flex-wrap items-center justify-between gap-x-1">
+          {canPreview ? <button type="button" disabled={busy} onClick={() => void open("preview")} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium underline underline-offset-2 transition-colors hover:bg-background/60 disabled:opacity-60 sm:min-h-7 sm:px-1.5 sm:py-1 sm:text-[11px] pointer-coarse:min-h-11 pointer-coarse:px-2 pointer-coarse:py-1.5 pointer-coarse:text-xs" aria-label={`${t.chat_attachment_preview}: ${filename}`}><Eye className="size-3.5" />{t.chat_attachment_preview}</button> : null}
+          {mine && remove && (
+            <button type="button" disabled={busy} title={remove.label} aria-label={remove.label + " · " + filename}
+              onClick={remove.request}
+              className="ml-auto grid size-11 shrink-0 place-items-center rounded-lg hover:bg-current/10 disabled:opacity-60 sm:size-8 pointer-coarse:size-11">
+              <Trash2 className="size-4" aria-hidden="true" />
+            </button>
+          )}
+        </div> : null}
         {message.attachment_is_e2e ? <p className="mt-1 text-[11px] opacity-75 sm:text-[10px]">{t.chat_secure_attachment_unscanned}</p> : null}
       </div>
       {error ? <p role="alert" className="mt-1 break-words text-xs text-destructive">{error}</p> : null}

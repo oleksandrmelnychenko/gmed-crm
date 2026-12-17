@@ -1591,11 +1591,110 @@ async fn conference_chat_files_are_private_scanned_and_deleted_with_the_call() {
             .status(),
         StatusCode::OK
     );
+    let file_path = format!("{path}/attachments/{seq}");
+    for token in [&absent, patient] {
+        let (status, _) = call_api(&test.app, "DELETE", &file_path, token, None, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(
+        download(patient, seq).await.unwrap().status(),
+        StatusCode::OK
+    );
+    let (_, before) = call_api(&test.app, "GET", &path, patient, None, Some(case.patient)).await;
+    let reply = before["messages"][1]["seq"].as_i64().unwrap();
+    assert_eq!(before["deletion_rev"], 0);
+    let reply_path = format!("{path}/attachments/{reply}");
+    for _ in 0..2 {
+        let (status, _) = call_api(
+            &test.app,
+            "DELETE",
+            &reply_path,
+            patient,
+            None,
+            Some(case.patient),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let incremental = format!("{path}?after={reply}&deleted_after=0");
+    let (_, delta) = call_api(&test.app, "GET", &incremental, manager, None, None).await;
+    assert_eq!(delta["messages"], json!([]));
+    assert_eq!(delta["deleted_attachments"], json!([reply]));
+    assert_eq!(delta["deletion_rev"], 1);
+    let (_, page) = call_api(&test.app, "GET", &path, manager, None, None).await;
+    assert_eq!(page["messages"][2]["text"], "");
+    assert_eq!(page["messages"][2]["attachment_deleted"], true);
+    assert_eq!(
+        download(manager, reply).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let (status, _) = call_api(&test.app, "DELETE", &file_path, manager, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    // A transport retry after deletion cannot reintroduce the bytes.
+    assert!(
+        upload(manager, client, "analysis.txt", "caption")
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    let (_, page) = call_api(&test.app, "GET", &path, patient, None, Some(case.patient)).await;
+    assert_eq!(page["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(page["messages"][0]["text"], "caption");
+    assert_eq!(page["messages"][0]["attachment_deleted"], true);
+    assert!(page["messages"][0]["attachment_filename"].is_null());
+    assert!(!page.to_string().contains("analysis.txt"));
+    assert_eq!(
+        download(patient, seq).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM chat_attachment_sizes WHERE sender_id=$1"
+        )
+        .bind(case.manager)
+        .fetch_one(&test.pool)
+        .await
+        .unwrap(),
+        1
+    );
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_log WHERE entity_id=$1 AND action='video_call_chat_attachment_deleted'")
+        .bind(id).fetch_one(&test.pool).await.unwrap(), 2);
+    let hidden_path = format!("{path}/attachments/{}", stored[0].0);
+    assert_eq!(
+        call_api(&test.app, "DELETE", &hidden_path, manager, None, None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (_, visible_delta) = call_api(
+        &test.app,
+        "GET",
+        &incremental,
+        patient,
+        None,
+        Some(case.patient),
+    )
+    .await;
+    assert_eq!(visible_delta["deleted_attachments"], json!([reply, seq]));
     sqlx::query("UPDATE patient_service_packages SET status='cancelled' WHERE patient_id=$1")
         .bind(case.patient)
         .execute(&test.pool)
         .await
         .unwrap();
+    assert_eq!(
+        call_api(
+            &test.app,
+            "DELETE",
+            &reply_path,
+            patient,
+            None,
+            Some(case.patient)
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(
         download(patient, seq).await.unwrap().status(),
         StatusCode::FORBIDDEN

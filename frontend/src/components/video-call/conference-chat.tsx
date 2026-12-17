@@ -5,13 +5,16 @@ import {
   CHAT_ATTACHMENT_ACCEPT, CHAT_ATTACHMENT_MAX_COUNT, chatAttachmentProblem, chatClipboardFiles,
   type PendingChatAttachment,
 } from "@/pages/chat/model/attachments";
+import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
+import { useLang } from "@/lib/i18n";
 import { ApiRequestError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { usePortalPatientId } from "@/lib/portal-patient-context";
-import type { VideoCallLang } from "@/lib/video-call/texts";
+import { videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
+import { useVideoCall } from "./video-call-provider";
 import {
   conferenceTexts, listConferences, loadConference, mergeConferenceMessages, readConference,
-  loadConferenceFile, sendConferenceFile, sendConferenceMessage, type ConferenceMessage, type ConferenceThread,
+  deleteConferenceFile, loadConferenceFile, sendConferenceFile, sendConferenceMessage, type ConferenceMessage, type ConferenceThread,
 } from "@/lib/video-call/conference-chat";
 
 const CHANGED = "gmed:conference-chat-changed";
@@ -139,6 +142,15 @@ function subscribeDrafts(listener: () => void) {
 
 type Props = Identity & { id: string; drafts: ConferenceDrafts; onClose: () => void; inCall?: boolean };
 
+function ReturnToConference({ id, lang }: { id: string; lang: VideoCallLang }) {
+  const { enabled, snapshot, actions } = useVideoCall();
+  if (!enabled || snapshot.phase !== "idle" || !snapshot.open.some((c) => c.id === id)) return null;
+  return (
+    <button type="button" className="min-h-10 max-w-[42%] rounded-lg bg-primary/10 px-2 text-xs font-medium text-primary"
+      onClick={() => void actions.openPrejoin(id)}>{videoCallTexts(lang).return}</button>
+  );
+}
+
 export function ConferenceChat(props: Props) {
   const patient = usePortalPatientId(props.myId);
   const identity = [props.myId, patient, props.id].join("/");
@@ -147,6 +159,11 @@ export function ConferenceChat(props: Props) {
 
 function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & { draftKey: string }) {
   const t = conferenceTexts(lang);
+  const { t: common } = useLang();
+  const [deleteSeq, setDeleteSeq] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const deletionRev = useRef<number | undefined>(undefined);
+  const removed = useRef(new Set<number>());
   const draft = useSyncExternalStore(subscribeDrafts, () => drafts.get(draftKey) ?? empty, () => empty);
   const update = (next: Draft) => {
     if (next.text || next.files.length || next.busy) drafts.set(draftKey, next);
@@ -171,6 +188,49 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
   const older = useRef<AbortController | null>(null);
   const refresh = () => setRevision((n) => n + 1);
 
+  // Apply deletions to older pages too, even if a history response was in flight.
+  function mergePage(page: ConferenceMessage[], deletions: number[] = []) {
+    for (const seq of deletions) removed.current.add(seq);
+    const ids = page.length ? new Set(removed.current) : new Set(deletions);
+    if (page.length || ids.size) setMessages((prev) => mergeConferenceMessages(prev, page, ids));
+  }
+
+  async function confirmDelete() {
+    if (deleteSeq === null || deleting) return;
+    setDeleting(true);
+    setFileError("");
+    try {
+      await deleteConferenceFile(id, deleteSeq);
+      mergePage([], [deleteSeq]);
+      refresh();
+    } catch {
+      setFileError(t.deleteFailed);
+    } finally {
+      setDeleting(false);
+      setDeleteSeq(null);
+    }
+  }
+
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = Math.max(44, el.scrollHeight + 2) + "px";
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (width !== el.clientWidth) {
+        width = el.clientWidth;
+        fit();
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [draft.text, Boolean(thread)]);
+
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -182,13 +242,15 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
       let delay = 3000;
       try {
         const initial = last.current === undefined;
-        const page = await loadConference(id, { after: last.current }, signal);
+        const page = await loadConference(id, { after: last.current, deletedAfter: deletionRev.current }, signal);
         if (signal.aborted) return;
         if (initial) setMore(page.more);
         else if (page.more) delay = 100;
         last.current = page.messages.at(-1)?.seq ?? last.current ?? 0;
         setThread(page.thread);
-        setMessages((prev) => mergeConferenceMessages(prev, page.messages));
+        deletionRev.current = page.deletion_rev;
+        mergePage(page.messages, page.deleted_attachments);
+        if (page.deleted_attachments?.length === 50) delay = 100;
         setError("");
       } catch (e) {
         if (signal.aborted) return;
@@ -197,6 +259,9 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
           setMessages([]);
           setThread(null);
           last.current = undefined;
+          deletionRev.current = undefined;
+          removed.current.clear();
+          setDeleteSeq(null);
           setError(t.unavailable);
           delay = inCall ? 3000 : 30000;
         } else {
@@ -242,7 +307,11 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
     });
   };
 
+  const newest = useRef(0);
   useLayoutEffect(() => {
+    const latest = messages.at(-1)?.seq ?? 0;
+    const advanced = latest > newest.current;
+    newest.current = latest;
     const el = list.current;
     if (!el || !messages.length) return;
     if (top.current) {
@@ -250,7 +319,7 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
       top.current = null;
     } else if (follow.current) {
       el.scrollTop = el.scrollHeight;
-    } else {
+    } else if (advanced) {
       setNewMessages(true);
     }
   }, [messages]);
@@ -268,7 +337,7 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
       const page = await loadConference(id, { before: seq }, ac.signal);
       if (ac.signal.aborted || !list.current) return;
       if (page.messages.length) top.current = { height: list.current.scrollHeight, scroll: list.current.scrollTop };
-      setMessages((prev) => mergeConferenceMessages(prev, page.messages));
+      mergePage(page.messages);
       setMore(page.more);
     } catch {
       if (!ac.signal.aborted) setError(t.failed);
@@ -362,6 +431,7 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
           <h3 className="truncate text-sm font-semibold">{t.label}</h3>
           <p className="max-h-16 overflow-y-auto text-xs wrap-anywhere text-muted-foreground" title={names}>{names ?? (error || t.loading)}</p>
         </div>
+        {!inCall && <ReturnToConference id={id} lang={lang} />}
         <button type="button" aria-label={t.close} onClick={onClose} className="grid size-9 place-items-center rounded-lg hover:bg-muted">
           <X className="size-4" />
         </button>
@@ -383,8 +453,10 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
               {m.attachment_filename && (
                 <ChatAttachment mine={mine}
                   message={{ id: String(m.seq), attachment_filename: m.attachment_filename, attachment_size: m.attachment_size ?? null }}
+                  remove={mine ? { label: t.deleteFile, request: () => setDeleteSeq(m.seq) } : undefined}
                   loadBlob={() => loadConferenceFile(id, m.seq)} />
               )}
+              {m.attachment_deleted && <p className="text-xs italic opacity-80">{t.deleted}</p>}
               {m.text && <p className="select-text text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>}
               <time className="mt-0.5 block text-right text-[10px] opacity-80" dateTime={m.created_at}>{stamp(m.created_at, lang)}</time>
             </article>
@@ -396,7 +468,11 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
       {error && <button type="button" className="py-2 text-xs text-destructive" onClick={refresh}>{error} · {t.retry}</button>}
       {thread && fileError && <p role="alert" className="px-3 py-1 text-xs text-destructive">{fileError}</p>}
       {thread && draft.failed && <p role="alert" className="px-3 py-1 text-xs text-destructive">{t.unsent}</p>}
-      {thread && inCall && <p className="px-3 py-1 text-xs text-muted-foreground">{t.saved}</p>}
+      <DirtyDismissConfirmDialog open={deleteSeq !== null && messages.some((m) => m.seq === deleteSeq && m.attachment_filename)}
+        title={t.deleteFile} message={t.confirmDelete} cancelLabel={common.common_cancel}
+        confirmLabel={common.common_delete} destructive confirmDisabled={deleting}
+        onCancel={() => { if (!deleting) setDeleteSeq(null); }} onConfirm={() => void confirmDelete()} />
+      {thread && inCall && <p className="px-3 py-1.5 text-xs leading-4 text-muted-foreground">{t.saved}</p>}
       {thread && draft.files.length > 0 && (
         <div data-testid="conference-attachment-queue" className="max-h-[34%] shrink-0 space-y-1 overflow-y-auto border-t p-2">
           {draft.files.map(({ id, file }) => (
@@ -407,7 +483,7 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
           ))}
         </div>
       )}
-      {thread && <form className="flex shrink-0 items-end gap-1 border-t p-2" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+      {thread && <form className="flex shrink-0 items-center gap-1.5 border-t px-2 py-2.5" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <input type="file" ref={picker} className="hidden" accept={CHAT_ATTACHMENT_ACCEPT} multiple
           onChange={(event) => {
             addFiles(Array.from(event.target.files ?? []));
@@ -417,15 +493,16 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
           onClick={() => picker.current?.click()} className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-muted disabled:opacity-45">
           <Paperclip className="size-[18px]" />
         </button>
-        <textarea ref={input} rows={2} maxLength={4000} className="min-w-0 flex-1 resize-none rounded-lg border bg-background px-3 py-2 text-base sm:text-sm"
+        <textarea ref={input} rows={1} maxLength={4000}
+          className="max-h-[min(110px,22dvh)] min-h-11 min-w-0 flex-1 resize-none rounded-xl border bg-background px-3 py-[11px] text-base leading-5 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/15 sm:text-sm sm:leading-5"
           placeholder={t.hint} aria-label={t.hint} value={draft.text} readOnly={sending}
           onChange={(e) => update({ text: e.currentTarget.value, files: draft.files })}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
           }} />
         <button type="submit" aria-label={t.send} disabled={(!draft.text.trim() && !draft.files.length) || sending}
-          className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground disabled:opacity-45">
-          {sending ? <LoaderCircle aria-label={t.uploading} className="size-4 animate-spin" /> : <Send className="size-4" />}
+          className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground">
+          {sending ? <LoaderCircle aria-label={t.uploading} className="size-4 animate-spin" /> : <Send className="size-[18px]" />}
         </button>
       </form>}
     </section>

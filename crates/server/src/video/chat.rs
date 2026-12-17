@@ -65,6 +65,8 @@ struct Thread {
     #[serde(skip)]
     joined: DateTime<Utc>,
     #[serde(skip)]
+    deletion_rev: i64,
+    #[serde(skip)]
     patient_id: Option<Uuid>,
     #[serde(skip)]
     lead_id: Option<Uuid>,
@@ -124,6 +126,8 @@ async fn threads(
     let rows = sqlx::query(
         r#"SELECT c.id, c.room_name, c.kind, c.appointment_id, c.patient_id, c.lead_id,
             c.created_by, c.created_at, c.staff_joined_at, c.ended_at, c.end_reason, p.chat_joined_at,
+            COALESCE((SELECT MAX(m.attachment_deleted_rev) FROM video_call_chat_messages m
+                WHERE m.call_id=c.id AND m.created_at>=p.chat_joined_at),0) AS deletion_rev,
             COALESCE((SELECT m.created_at FROM video_call_chat_messages m
                 WHERE m.call_id=c.id AND m.created_at>=p.chat_joined_at ORDER BY seq DESC LIMIT 1),c.created_at) AS updated,
             (SELECT count(*) FROM video_call_chat_messages m WHERE m.call_id=c.id
@@ -150,6 +154,7 @@ async fn threads(
             created_at: call.created_at,
             updated_at: row.get("updated"),
             joined: row.get("chat_joined_at"),
+            deletion_rev: row.get("deletion_rev"),
             members: row.get("members"),
             unread: row.get("unread"),
             patient_id: call.patient_id,
@@ -194,6 +199,7 @@ fn aad(id: Uuid, sender: Uuid, client: Uuid) -> String {
 struct Cursor {
     before: Option<i64>,
     after: Option<i64>,
+    deleted_after: Option<i64>,
 }
 
 async fn history(
@@ -204,8 +210,31 @@ async fn history(
     Query(q): Query<Cursor>,
 ) -> Result<Json<Value>, Response> {
     let group = thread(&state, &auth, id).await?;
+    // Read the removal watermark before the message page. A concurrent
+    // removal is then visible either in this response or on the next poll.
+    let mut deletion_rev = group.deletion_rev;
+    let mut removed = Vec::new();
+    if let Some(after) = q.deleted_after.filter(|after| *after < deletion_rev) {
+        let changes: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT seq, attachment_deleted_rev FROM video_call_chat_messages
+             WHERE call_id=$1 AND created_at >= $2 AND attachment_deleted_rev > $3
+               AND attachment_deleted_rev <= $4 ORDER BY attachment_deleted_rev LIMIT 50",
+        )
+        .bind(id)
+        .bind(group.joined)
+        .bind(after)
+        .bind(deletion_rev)
+        .fetch_all(&state.db)
+        .await
+        .map_err(failed)?;
+        for (seq, rev) in changes {
+            removed.push(seq);
+            deletion_rev = rev;
+        }
+    }
     let mut rows = sqlx::query(
-        r#"SELECT seq,sender_id,client_id,created_at,ciphertext,nonce,key_id,attachment_size
+        r#"SELECT seq,sender_id,client_id,created_at,ciphertext,nonce,key_id,attachment_size,
+                  attachment_deleted_rev IS NOT NULL AS attachment_deleted
            FROM video_call_chat_messages WHERE call_id=$1 AND created_at >= $2
              AND ($3::bigint IS NULL OR seq<$3) AND ($4::bigint IS NULL OR seq>$4)
            ORDER BY CASE WHEN $4::bigint IS NOT NULL THEN seq END ASC,seq DESC LIMIT 51"#,
@@ -249,13 +278,13 @@ async fn history(
         };
         messages.push(
             json!({"seq":row.get::<i64,_>("seq"),"sender_id":sender,"text":text,
+            "attachment_deleted":row.get::<bool,_>("attachment_deleted"),
             "attachment_filename":filename,"attachment_size":size,
             "created_at":row.get::<DateTime<Utc>,_>("created_at")}),
         );
     }
-    Ok(Json(
-        json!({"thread":group,"messages":messages,"more":more}),
-    ))
+    Ok(Json(json!({"thread":group,"messages":messages,"more":more,
+            "deleted_attachments":removed,"deletion_rev":deletion_rev})))
 }
 
 #[derive(Deserialize)]
@@ -271,6 +300,20 @@ async fn send(
     Json(input): Json<Send>,
 ) -> Result<Json<Value>, Response> {
     save(&state, &auth, id, input, None).await
+}
+
+async fn lock_thread(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    group: &Thread,
+) -> Result<(), Response> {
+    let locked = lifecycle::lock_call(tx, group.id)
+        .await
+        .map_err(failed)?
+        .ok_or_else(missing)?;
+    if locked.patient_id != group.patient_id || locked.lead_id != group.lead_id {
+        return Err(missing());
+    }
+    Ok(())
 }
 
 async fn save(
@@ -306,13 +349,7 @@ async fn save(
     let mut tx = state.db.begin().await.map_err(failed)?;
     // Serialize with new joins and other sends: an incremental read must never
     // miss a lower sequence number committed after a higher one.
-    let locked = lifecycle::lock_call(&mut tx, id)
-        .await
-        .map_err(failed)?
-        .ok_or_else(missing)?;
-    if locked.patient_id != group.patient_id || locked.lead_id != group.lead_id {
-        return Err(missing());
-    }
+    lock_thread(&mut tx, &group).await?;
     let size = file.as_ref().map(|f| f.size);
     let seq: Option<i64> = sqlx::query_scalar(
         "INSERT INTO video_call_chat_messages(call_id,sender_id,client_id,ciphertext,nonce,key_id,
