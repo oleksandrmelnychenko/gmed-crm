@@ -497,6 +497,16 @@ jobs:
           provenance: false
           cache-from: type=gha,scope=dev-frontend
 
+      # The parser image (Paddle, models) does not fit next to the preinstalled
+      # toolchains on the smaller runner disk of a private repository.
+      - name: Free runner disk space for the parser image
+        if: matrix.image == 'clinical-document-parser'
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - name: Download and verify the pinned translation model
         if: matrix.image == 'clinical-document-parser'
         run: |

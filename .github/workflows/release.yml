@@ -550,7 +550,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      security-events: write
     strategy:
       fail-fast: false
       matrix:
@@ -612,6 +611,16 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ github.ref_type == 'tag' && github.ref_name || format('release-sha-{0}', steps.source.outputs.short_sha) }}
             org.opencontainers.image.licenses=UNLICENSED
+
+      # The parser image (Paddle, models) does not fit next to the preinstalled
+      # toolchains on the smaller runner disk of a private repository.
+      - name: Free runner disk space for the parser image
+        if: matrix.name == 'clinical-document-parser'
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
 
       - name: Download and verify the pinned translation model
         if: matrix.name == 'clinical-document-parser'
@@ -704,16 +713,19 @@ jobs:
           limit-severities-for-sarif: true
           output: trivy-${{ matrix.name }}.sarif
 
-      # Upload findings to the Security tab even on success — gives a
-      # browsable trend over time. `if: always()` ensures the SARIF is
-      # uploaded even after the scan-fail short-circuits, so the
-      # operator can see which CVEs blocked the release.
-      - name: Upload Trivy SARIF
+      # The repository is private without code scanning, so the report is kept
+      # as an artifact of the run instead of the Security tab. The gate is the
+      # scan step above. `if: always()` keeps the report of a failed scan too,
+      # so the operator can see which CVEs blocked the release.
+      - name: Keep the Trivy report
         if: always() && hashFiles(format('trivy-{0}.sarif', matrix.name)) != ''
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          sarif_file: trivy-${{ matrix.name }}.sarif
-          category: trivy-${{ matrix.name }}
+          name: trivy-${{ matrix.name }}
+          path: trivy-${{ matrix.name }}.sarif
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
       - name: Hand the digest and tags to the sign job
         env:

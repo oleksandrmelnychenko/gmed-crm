@@ -19,7 +19,6 @@ permissions:
   contents: read
   packages: write
   id-token: write
-  security-events: write
 
 env:
   REGISTRY: ghcr.io
@@ -95,6 +94,16 @@ jobs:
             org.opencontainers.image.licenses=UNLICENSED
             org.opencontainers.image.version=dev-sha-${{ steps.source.outputs.short_sha }}
 
+      # The parser image (Paddle, models) does not fit next to the preinstalled
+      # toolchains on the smaller runner disk of a private repository.
+      - name: Free runner disk space for the parser image
+        if: matrix.name == 'clinical-document-parser'
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - name: Download and verify the pinned translation model
         if: matrix.name == 'clinical-document-parser'
         run: |
@@ -158,12 +167,15 @@ jobs:
           limit-severities-for-sarif: true
           output: trivy-dev-${{ matrix.name }}.sarif
 
-      - name: Upload Trivy SARIF
+      - name: Keep the Trivy report
         if: always() && hashFiles(format('trivy-dev-{0}.sarif', matrix.name)) != ''
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          sarif_file: trivy-dev-${{ matrix.name }}.sarif
-          category: trivy-dev-${{ matrix.name }}
+          name: trivy-dev-${{ matrix.name }}
+          path: trivy-dev-${{ matrix.name }}.sarif
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
       # cosign 3: Sigstore bundle as an OCI referrer. The DEV host needs
       # cosign 3 or newer to verify these (scripts/deploy-dev-current.sh).
