@@ -1364,9 +1364,21 @@ async fn reported_hours_carry_the_day_of_the_visit_not_of_the_approval() {
         lines.push((line, days_back));
     }
 
+    // A visit supersedes both endpoints of a previously entered period.
+    sqlx::query(
+        "UPDATE order_leistungen SET service_date = $2, service_date_to = $3 WHERE id = $1",
+    )
+    .bind(lines[0].0)
+    .bind(today() - chrono::Duration::days(4))
+    .bind(today())
+    .execute(&case.ctx.pool)
+    .await
+    .unwrap();
+
     let basket = case.basket(&case.billing).await;
     for (line, days_back) in &lines {
         assert_eq!(item(&basket, *line)["service_date"], days_ago(*days_back));
+        assert!(item(&basket, *line)["service_date_to"].is_null());
     }
     let shown = basket["items"]
         .as_array()

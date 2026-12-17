@@ -123,7 +123,7 @@ async fn list_open_baskets<D: BasketBillingQueueDeps>(
                   line.is_cost_passthrough,
                   {billed} AS on_invoice, {billed_quantity} AS billed_quantity,
                   {rendered_day} AS first_day,
-                  COALESCE(line.service_date_to, {rendered_day}) AS last_day
+                  COALESCE({rendered_until}, {rendered_day}) AS last_day
            FROM order_leistungen line
            JOIN orders linked_order ON linked_order.id = line.order_id
            JOIN patients patient ON patient.id = linked_order.patient_id
@@ -144,6 +144,7 @@ async fn list_open_baskets<D: BasketBillingQueueDeps>(
              AND {not_denied}
            ORDER BY line.order_id"#,
         rendered_day = gmed_ops_core::service_day::rendered_day_sql("line"),
+        rendered_until = gmed_ops_core::service_day::rendered_until_sql("line"),
         billed = deps.line_billed_sql(),
         billed_quantity = deps.line_billed_quantity_sql(),
     );

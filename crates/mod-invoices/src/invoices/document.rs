@@ -370,6 +370,7 @@ async fn load_rendered_service_period(
         return Ok(None);
     }
     let rendered_day = gmed_ops_core::service_day::rendered_day_sql("service");
+    let rendered_until = gmed_ops_core::service_day::rendered_until_sql("service");
     let sql = format!(
         r#"SELECT min(service_day) AS first_day, max(service_day) AS last_day
            FROM (
@@ -380,7 +381,7 @@ async fn load_rendered_service_period(
                  AND NOT {SERVICE_NOT_RENDERED_SQL}
                UNION ALL
                -- The last day of a basket item rendered over a period.
-               SELECT service.service_date_to
+               SELECT {rendered_until}
                FROM order_leistungen service
                WHERE service.id = ANY($1)
                  AND service.status <> 'cancelled'

@@ -320,10 +320,10 @@ export function InvoiceDetailTablesSection({
                       accessor: (row: PositionRow) =>
                         row.line.service_date ?? "",
                       sortable: true,
-                      width: 132,
+                      width: detail.line_items.some((line) => line.service_date_to) ? 216 : 132,
                       cellClassName: "h-full py-2",
                       render: (row: PositionRow) => (
-                        <ServiceDay date={row.line.service_date} />
+                        <ServiceDay date={row.line.service_date} until={row.line.service_date_to} />
                       ),
                     },
                   ]

@@ -35,6 +35,16 @@ pub fn rendered_day_sql(line: &str) -> String {
     )
 }
 
+/// Only an explicit period has an end. A linked visit replaces the whole
+/// period, even when its day happens to match the stated start.
+pub fn rendered_until_sql(line: &str) -> String {
+    format!(
+        "CASE WHEN {line}.service_date_to > {line}.service_date \
+         THEN CASE WHEN {} IS NULL THEN {line}.service_date_to END END",
+        appointment_day_sql(line)
+    )
+}
+
 /// The moment an order service belongs to in a chronology: the start of its
 /// visit, else the stated day, else when it was marked delivered. A service
 /// not delivered yet keeps the moment it was recorded.

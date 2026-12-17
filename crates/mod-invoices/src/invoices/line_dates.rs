@@ -168,6 +168,8 @@ fn insert_days(map: &mut serde_json::Map<String, Value>, days: ServiceDays) {
     map.insert(SERVICE_DATE_KEY.to_string(), json!(days.day.to_string()));
     if let Some(until) = days.until {
         map.insert(SERVICE_DATE_TO_KEY.to_string(), json!(until.to_string()));
+    } else {
+        map.remove(SERVICE_DATE_TO_KEY);
     }
 }
 

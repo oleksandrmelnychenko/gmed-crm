@@ -259,7 +259,7 @@ pub(super) async fn list_basket<D: super::OrdersDeps>(
             r#"SELECT line.id, line.description, line.quantity, line.unit_price_snapshot AS unit_price,
                       line.vat_rate_snapshot AS vat_rate, line.discount_percent, line.is_cost_passthrough,
                       line.status, line.service_date, {appointment_day} AS appointment_day,
-                      line.service_date_to, line.invoice_note,
+                      {rendered_until} AS service_date_to, line.invoice_note,
                       line.outlay_kind, line.patient_billable, line.not_billable_reason,
                       line.external_document_id, line.basket_added_at, line.basket_added_by,
                       line.agency_service_id, line.delivered_at, line.approved_at,
@@ -300,6 +300,7 @@ pub(super) async fn list_basket<D: super::OrdersDeps>(
                         line.created_at, line.id"#,
             appointment_day = gmed_ops_core::service_day::appointment_day_sql("line"),
             rendered_day = gmed_ops_core::service_day::rendered_day_sql("line"),
+            rendered_until = gmed_ops_core::service_day::rendered_until_sql("line"),
             billed = LINE_BILLED_SQL,
             billed_quantity = LINE_BILLED_QUANTITY_SQL,
         );
@@ -683,10 +684,11 @@ pub(super) async fn list_basket<D: super::OrdersDeps>(
     }
 
     // Concierge services stand among the others by day (YYYY-MM-DD), not after them.
-    items.sort_by_key(|item| {
-        let day = item["service_date"].as_str().map(str::to_string);
-        (day.is_none(), day)
-    });
+    fn position(item: &Value) -> (bool, Option<&str>, Option<&str>) {
+        let day = item["service_date"].as_str();
+        (day.is_none(), day, item["service_date_to"].as_str())
+    }
+    items.sort_by(|left, right| position(left).cmp(&position(right)));
 
     let concierge_receipts = receipt_rows
         .iter()

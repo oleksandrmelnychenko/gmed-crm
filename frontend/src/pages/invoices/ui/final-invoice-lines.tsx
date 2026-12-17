@@ -132,11 +132,12 @@ export function invoiceLineDiscountAmount(quantity: number, unitPrice: unknown, 
 
 export const invoiceLineQuantityInputClass = cn(inputClass, "h-8 w-24 text-right tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none");
 
-export function InvoiceLineRow({ testId, leading, name, serviceDate, pills, details, quantity, amount, remark, muted, nested, children }: {
+export function InvoiceLineRow({ testId, leading, name, serviceDate, serviceDateTo, pills, details, quantity, amount, remark, muted, nested, children }: {
   testId?: string;
   leading?: ReactNode;
   name: string;
   serviceDate?: string | null;
+  serviceDateTo?: string | null;
   pills: Omit<Parameters<typeof InvoiceLinePills>[0], "trailing">;
   details?: ReactNode;
   quantity: ReactNode;
@@ -161,7 +162,7 @@ export function InvoiceLineRow({ testId, leading, name, serviceDate, pills, deta
       {leading}
       <div className={cn("min-w-0", muted && "opacity-60")}>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <ServiceDay date={serviceDate} />
+          <ServiceDay date={serviceDate} until={serviceDateTo} />
           <p className="min-w-0 break-words text-sm font-medium leading-5">{name}</p>
         </div>
         <InvoiceLinePills {...pills} trailing={remark && !showRemark ? (
@@ -225,7 +226,7 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
     const amounts = finalServiceAmounts(extra, quantity);
     const origin: InvoiceLineOrigin | null = nested ? null : { kind: "added" };
     return (
-      <InvoiceLineRow key={extra.order_leistung_id} testId="final-order-service" nested={nested} name={name} serviceDate={extra.service_date}
+      <InvoiceLineRow key={extra.order_leistung_id} testId="final-order-service" nested={nested} name={name} serviceDate={extra.service_date} serviceDateTo={extra.service_date_to}
         muted={!(quantity > 0)}
         pills={{ unitPrice: extra.unit_price, vatRate: extra.vat_rate, discountPercent: extra.discount_percent, origin, money }}
         quantity={(
@@ -272,7 +273,7 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
         const deviationKind = cancelled ? null : comparison.notDelivered ? "not_delivered" : comparison.aboveEstimate ? "above" : comparison.recorded && comparison.difference < 0 ? "below" : null;
         return { days: line.service_date ? line : days[0], node: (
           <div key={rowKey} data-testid="final-invoice-line" className="divide-y divide-border/60">
-            <InvoiceLineRow name={name} serviceDate={line.service_date} muted={cancelled || comparison.ownActual <= 0}
+            <InvoiceLineRow name={name} serviceDate={line.service_date} serviceDateTo={line.service_date_to} muted={cancelled || comparison.ownActual <= 0}
               pills={{
                 unitPrice: line.unit_price, vatRate: line.vat_rate, discountPercent: line.discount_percent,
                 origin: { kind: "estimate", quantity: unitCount(formatQuantity(comparison.estimate), line.unit) },

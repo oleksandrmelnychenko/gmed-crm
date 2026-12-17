@@ -1166,7 +1166,7 @@ pub(super) async fn get_patient_billing_workspace<D: InvoicesDeps>(
                               catalog.unit_label
                           ) AS unit,
                           {rendered_day} AS service_date,
-                          line.service_date_to,
+                          {rendered_until} AS service_date_to,
                           line.quantity,
                           COALESCE(line.unit_price_snapshot, line.unit_price) AS unit_price,
                           COALESCE(
@@ -1220,6 +1220,7 @@ pub(super) async fn get_patient_billing_workspace<D: InvoicesDeps>(
                    ORDER BY {rendered_day},
                             line.created_at, line.id"#,
                 rendered_day = gmed_ops_core::service_day::rendered_day_sql("line"),
+                rendered_until = gmed_ops_core::service_day::rendered_until_sql("line"),
                 billed = deps.line_billed_sql(),
                 billed_quantity = deps.line_billed_quantity_sql(),
             );
