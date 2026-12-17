@@ -35,6 +35,9 @@ export function TrackView({
     if (!showVideo || !element) return undefined;
     const updateAspect = () => {
       element.toggleAttribute("data-wide", element.videoWidth > element.videoHeight);
+      if (element.videoWidth && element.videoHeight) {
+        element.style.setProperty("--picture-ratio", String(element.videoWidth / element.videoHeight));
+      }
     };
     element.addEventListener("resize", updateAspect);
     const detach = attach(trackKey, element);
@@ -46,7 +49,8 @@ export function TrackView({
   }, [attach, bindKey, showVideo, trackKey]);
 
   return (
-    <div className={cn("relative flex size-full items-center justify-center overflow-hidden bg-muted", className)}>
+    <div className={cn("relative flex size-full items-center justify-center overflow-hidden bg-muted",
+      fit === "contain" && "[container-type:size]", className)}>
       {showVideo ? (
         <video
           ref={videoRef}
@@ -54,8 +58,10 @@ export function TrackView({
           playsInline
           muted
           className={cn(
-            "size-full",
-            fit === "contain" ? "object-contain" : "object-cover",
+            // The box is exactly the picture, so its rounding cuts the corners a shared window sends as black.
+            fit === "contain"
+              ? "aspect-(--picture-ratio) h-auto w-[min(100cqw,calc(100cqh*var(--picture-ratio)))] rounded-[max(4px,1.4cqw)] object-contain"
+              : "size-full object-cover",
             mirrored && "-scale-x-100",
           )}
         />

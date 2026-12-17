@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { Check, X } from "lucide-react";
+import { Check, NotebookPen, X } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
@@ -158,7 +158,8 @@ function VideoCallNotesForm({
   return (
     <>
       <div className="flex shrink-0 items-center gap-2 border-b border-border py-1.5 pr-1.5 pl-3">
-        <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground" title={notes.name}>
+        <NotebookPen aria-hidden="true" className="size-5 shrink-0 text-primary" />
+        <p className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground" title={notes.name}>
           {staffTexts.notes} · {notes.name}
         </p>
         {mayEditRecord ? (

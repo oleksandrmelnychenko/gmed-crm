@@ -13,7 +13,7 @@ vi.mock("react", async (importOriginal) => {
   const { wrapReactHooks } = await import("./test-react-mount");
   return wrapReactHooks(await importOriginal<typeof import("react")>());
 });
-vi.mock("lucide-react", () => ({ X: () => null, Check: () => null }));
+vi.mock("lucide-react", () => ({ X: () => null, Check: () => null, NotebookPen: () => null }));
 vi.mock("@/components/ui/button", () => ({ Button: (props: ComponentProps<"button">) => <button {...props} /> }));
 vi.mock("@/components/ui/dirty-dismiss-confirm-dialog", () => ({
   DirtyDismissConfirmDialog: ({ open, onConfirm }: { open: boolean; onConfirm: () => void }) =>

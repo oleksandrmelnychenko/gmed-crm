@@ -5,8 +5,12 @@
   display: none;
 }
 
-.call-overlay .call-extras {
+.call-overlay :is(.call-extras, .call-dock) {
   display: contents;
+}
+
+.call-overlay .call-divider {
+  display: none;
 }
 
 @media (max-width: 700px), (max-height: 520px) and (max-width: 1023px) {
@@ -45,6 +49,10 @@
     height: 44px;
     border-radius: 50%;
     background: var(--muted);
+  }
+
+  .call-overlay .call-minimise > span {
+    display: none;
   }
 
   .call-overlay .call-absent {
@@ -215,8 +223,7 @@
     height: 21px;
   }
 
-  .call-actions > button > span:last-child,
-  .call-overlay .call-actions > button.call-collapse[data-slot="button"] {
+  .call-actions > button > span:last-child {
     display: none;
   }
 

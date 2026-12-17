@@ -1,0 +1,254 @@
+/*
+ * The expanded call from a tablet up: a light bar with the people, a dark stage
+ * with the pictures, a light work column (chat or notes) and a light toolbar.
+ * Phones have their own file; this one is loaded after it, because that file
+ * hides the elements only one of the two layouts shows.
+ */
+@media (min-width: 701px) and (min-height: 521px), (min-width: 1024px) {
+  .call-overlay {
+    --stage: #0c0e12;
+    --stage-tile: #23272f;
+    gap: 0;
+    padding: var(--safe-area-top, 0px) var(--safe-area-right, 0px) var(--safe-area-bottom, 0px) var(--safe-area-left, 0px);
+    background: var(--card);
+  }
+
+  .call-overlay .call-heading {
+    flex: none;
+    min-height: 56px;
+    padding: 8px 12px 8px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .call-overlay .call-minimise {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    order: 1;
+    height: 40px;
+    margin-left: auto;
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .call-overlay .call-minimise:hover {
+    background: var(--muted);
+  }
+
+  .call-overlay .call-minimise svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .call-overlay > [role="alertdialog"] {
+    margin: 12px 16px;
+  }
+
+  .call-overlay .call-absent {
+    flex: none;
+    max-height: 20%;
+    overflow-y: auto;
+    padding: 8px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  /* The stage */
+  .call-overlay .call-stage {
+    gap: 0;
+  }
+
+  .call-stage > :is(.call-tiles, [data-testid="video-call-presentation"]) {
+    gap: 12px;
+    padding: 12px;
+    background: var(--stage);
+  }
+
+  /* Three people: the third picture stands in the middle of its row. */
+  .call-stage .call-tiles[data-count="3"] > figure:last-child {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: calc(50% - 6px);
+  }
+
+  .call-stage [data-testid="video-call-presentation"] > div {
+    gap: 12px;
+  }
+
+  .call-stage figure {
+    border: 0;
+    border-radius: 14px;
+    background: var(--stage-tile);
+  }
+
+  .call-stage figure > div:first-child {
+    background: var(--stage-tile);
+  }
+
+  .call-stage figure > div:first-child > span {
+    background: #3a404c;
+    color: #fff;
+  }
+
+  .call-stage figure:is([data-tile-mode="main"], [data-tile-mode="solo"]),
+  .call-stage figure:is([data-tile-mode="main"], [data-tile-mode="solo"]):has(video) > div:first-child {
+    background: var(--stage);
+  }
+
+  .call-stage figure[data-tile-kind="screen"][data-tile-mode="thumbnail"] > div:first-child {
+    background: #000;
+  }
+
+  .call-stage figure > figcaption {
+    right: auto;
+    bottom: 8px;
+    left: 8px;
+    max-width: calc(100% - 16px);
+    padding: 4px 9px;
+    border-radius: 8px;
+    background: #0c0e12b8;
+  }
+
+  /* Chat and notes */
+  .call-stage > :is([data-testid="conference-chat"], [data-testid="video-call-notes"]) {
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+  }
+
+  .call-stage > :is([data-testid="conference-chat"], [data-testid="video-call-notes"]) > :first-child {
+    min-height: 56px;
+    padding-left: 16px;
+  }
+
+  .call-stage > [data-testid="video-call-notes"] > textarea {
+    padding: 14px 16px;
+  }
+
+  /* The toolbar */
+  .call-overlay .call-dock {
+    position: relative;
+    display: block;
+    flex: none;
+    border-top: 1px solid var(--border);
+  }
+
+  .call-overlay .call-actions {
+    align-items: center;
+    padding: 10px 16px;
+  }
+
+  .call-overlay .call-actions button[data-slot="button"] {
+    min-width: 84px;
+    min-height: 56px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--muted);
+    color: var(--foreground);
+    font-weight: 500;
+  }
+
+  .call-overlay .call-actions button[data-slot="button"]:hover {
+    background: color-mix(in srgb, var(--foreground) 10%, var(--card));
+  }
+
+  .call-overlay .call-actions button svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .call-overlay .call-actions > button[data-slot="button"][aria-pressed="false"]:nth-child(-n + 2),
+  .call-overlay .call-actions button.call-danger[data-slot="button"] {
+    background: color-mix(in srgb, var(--destructive) 12%, var(--card));
+    color: var(--destructive);
+  }
+
+  .call-overlay .call-actions button:is(.call-active, .call-work[aria-pressed="true"])[data-slot="button"] {
+    background: color-mix(in srgb, var(--primary) 14%, var(--card));
+    box-shadow: inset 0 0 0 1px var(--primary);
+  }
+
+  .call-overlay .call-actions button:is(.call-active, .call-work[aria-pressed="true"]) svg {
+    color: var(--primary);
+  }
+
+  .call-overlay .call-actions button:is(.call-add, .call-enable-audio)[data-slot="button"] {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  .call-overlay .call-actions button.call-leave[data-slot="button"] {
+    background: #d42b38;
+    color: #fff;
+  }
+
+  .call-overlay .call-actions button:is(.call-add, .call-enable-audio, .call-leave)[data-slot="button"]:hover {
+    filter: brightness(0.93);
+  }
+
+  .call-overlay .call-divider {
+    display: block;
+    order: 1;
+    width: 1px;
+    height: 36px;
+    margin: 0 8px;
+    background: var(--border);
+  }
+
+  .call-overlay :is(.call-chat, .call-notes) {
+    order: 2;
+  }
+
+  .call-overlay .call-work:not(.call-chat, .call-notes) {
+    order: 3;
+  }
+
+  .call-overlay .call-divider-end {
+    order: 4;
+  }
+
+  .call-overlay :is(.call-end, .call-leave) {
+    order: 5;
+  }
+
+  .call-overlay .call-devices {
+    position: absolute;
+    z-index: 20;
+    bottom: calc(100% + 12px);
+    left: 50%;
+    width: min(48rem, calc(100% - 32px));
+    padding: 16px;
+    border-radius: 14px;
+    box-shadow: 0 8px 30px #0005;
+    transform: translateX(-50%);
+  }
+}
+
+@media (min-width: 1024px) {
+  .call-stage > :is([data-testid="conference-chat"], [data-testid="video-call-notes"]) {
+    width: 25rem;
+    border-top: 0;
+    border-left: 1px solid var(--border);
+  }
+}
+
+/* One row of buttons on a small laptop. */
+@media (min-width: 1024px) and (max-width: 1239px) {
+  .call-overlay .call-actions {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+
+  .call-overlay .call-actions button[data-slot="button"] {
+    min-width: 66px;
+    padding-inline: 7px;
+    font-size: 11px;
+  }
+
+  .call-overlay .call-divider {
+    margin: 0 2px;
+  }
+}

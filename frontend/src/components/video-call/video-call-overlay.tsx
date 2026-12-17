@@ -44,6 +44,7 @@ import {
 import { CallNoiseSelect } from "./call-noise-select";
 import { TrackView } from "./track-view";
 import "./video-call-mobile.css";
+import "./video-call-desktop.css";
 import { useCallClock, useCallScreen } from "./use-call-screen";
 import { conferenceTexts, hasConferenceChat } from "@/lib/video-call/conference-chat";
 import { ConferenceChat, ConferenceUnread, type ConferenceDrafts } from "./conference-chat";
@@ -174,6 +175,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           <button type="button" className="call-minimise" aria-label={texts.collapse} title={texts.collapse}
             onClick={() => actions.setView("panel")}>
             <Minimize2 aria-hidden="true" className="size-5" />
+            <span>{texts.collapse}</span>
           </button>
           <DialogTitle className="call-title min-w-0 truncate pr-0 text-base font-semibold sm:pr-0">
             {otherPartyLabel(call, screen.meId)}
@@ -304,6 +306,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           ) : null}
         </div>
 
+        <div className="call-dock">
         {devicesOpen ? (
           <div className="call-devices grid items-start gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-3">
             <button type="button" className="call-device-close" aria-label={texts.devices} onClick={() => setDevicesOpen(false)}>
@@ -338,7 +341,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           />
           {chatAvailable && screen.meId ? (
             <ControlButton
-              className="call-chat"
+              className="call-work call-chat"
               active={chatOpen}
               label={conferenceTexts(screen.lang).label}
               icon={(
@@ -369,18 +372,21 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           }}>
             {snapshot.canShareScreen ? (
               <ControlButton
+                className={snapshot.sharing ? "call-active" : undefined}
                 label={snapshot.sharing ? texts.stop_sharing : texts.screen}
                 icon={snapshot.sharing ? <MonitorOff aria-hidden="true" /> : <MonitorUp aria-hidden="true" />}
                 onClick={() => void actions.toggleScreenShare()}
               />
             ) : null}
             <ControlButton
+              className={devicesOpen ? "call-active" : undefined}
               label={texts.devices}
               icon={devicesOpen ? <X aria-hidden="true" /> : <Settings2 aria-hidden="true" />}
               onClick={toggleDevices}
             />
             {mayAdd && staffTexts ? (
               <ControlButton
+                className="call-work call-add"
                 label={staffTexts.add_participant}
                 icon={<UserPlus aria-hidden="true" />}
                 variant="default"
@@ -389,6 +395,8 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
             ) : null}
             {staffTexts ? (
               <ControlButton
+                className="call-work call-notes"
+                active={!chatOpen && screen.notesOpen}
                 label={staffTexts.notes}
                 icon={<NotebookPen aria-hidden="true" />}
                 variant={!chatOpen && screen.notesOpen ? "default" : "secondary"}
@@ -401,6 +409,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
             {canToggleRecording ? (
               isRecordingActive || isRecordingWaiting ? (
                 <ControlButton
+                  className="call-work call-danger"
                   label={texts.stop_recording}
                   icon={<Square aria-hidden="true" className="fill-current" />}
                   variant="destructive"
@@ -408,6 +417,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
                 />
               ) : (
                 <ControlButton
+                  className="call-work"
                   label={texts.record}
                   icon={<Circle aria-hidden="true" className="fill-destructive text-destructive" />}
                   onClick={() => void actions.requestRecording()}
@@ -416,6 +426,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
             ) : null}
             {call.can_end ? (
               <ControlButton
+                className="call-end call-danger"
                 label={texts.end_for_all}
                 icon={<PhoneOff aria-hidden="true" />}
                 variant="destructive"
@@ -430,13 +441,9 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
             variant="outline"
             onClick={() => void actions.leave()}
           />
-          <ControlButton
-            className="call-collapse"
-            label={texts.collapse}
-            icon={<Minimize2 aria-hidden="true" />}
-            variant="outline"
-            onClick={() => actions.setView("panel")}
-          />
+          {chatAvailable || staffTexts ? <span aria-hidden="true" className="call-divider" /> : null}
+          <span aria-hidden="true" className="call-divider call-divider-end" />
+        </div>
         </div>
 
         {staffTexts && addOpen && mayAdd ? (
