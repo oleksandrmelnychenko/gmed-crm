@@ -86,6 +86,8 @@ export function VideoCallDetailDialog({
   const mediaUrlRef = useRef<string | null>(null);
   const playbackAbortRef = useRef<AbortController | null>(null);
   const playbackRequestIdRef = useRef(0);
+  const active = useRef(false);
+  const savingRef = useRef(false);
 
   const replaceMediaUrl = (nextUrl: string) => {
     if (mediaUrlRef.current) {
@@ -109,7 +111,9 @@ export function VideoCallDetailDialog({
   };
 
   useEffect(() => {
+    active.current = true;
     return () => {
+      active.current = false;
       if (mediaUrlRef.current) {
         URL.revokeObjectURL(mediaUrlRef.current);
         mediaUrlRef.current = null;
@@ -183,27 +187,33 @@ export function VideoCallDetailDialog({
     }
   };
 
-  const handleSaveMetadata = async () => {
-    if (!callId || !details || saving) return;
+  const handleSaveMetadata = async (afterSave?: () => void) => {
+    if (!callId || !details || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       let updated = details;
       if (title.trim() !== (details.title ?? "").trim()) {
         updated = await updateVideoCallMetadata(callId, { title: title.trim() || null });
       }
+      if (!active.current) return;
       if (notes.trim() !== (details.notes ?? "").trim()) {
         const api = { fetchVideoCallDetails, updateVideoCallMetadata };
-        updated = (await saveCallNotes(api, callId, details.notes ?? "", notes)).details;
+        const saved = await saveCallNotes(api, callId, details.notes ?? "", notes, () => active.current);
+        if (!active.current) return;
+        updated = saved.details;
       }
       setDetails(updated);
       setTitle(updated.title ?? "");
       setNotes(updated.notes ?? "");
       toast.success(staffTexts.saved);
       onChanged();
+      afterSave?.();
     } catch {
-      toast.error(commonError);
+      if (active.current) toast.error(commonError);
     } finally {
-      setSaving(false);
+      savingRef.current = false;
+      if (active.current) setSaving(false);
     }
   };
 
@@ -247,13 +257,33 @@ export function VideoCallDetailDialog({
   const dirty =
     details !== null &&
     (title.trim() !== (details.title ?? "").trim() || notes.trim() !== (details.notes ?? "").trim());
+  // Dialog handles navigation inside the app. A tab close or reload bypasses it.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
   const otherUserIds = (details?.participants ?? [])
     .filter((p) => p.user_id !== meId)
     .map((p) => p.user_id);
   const isAudioOnly = activeRecMime.startsWith("audio/");
 
   return (
-    <Dialog open={callId !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog
+      open={callId !== null}
+      dirty={dirty}
+      onSaveBeforeDismiss={() => void handleSaveMetadata(onClose)}
+      onOpenChange={(open, event) => {
+        if (open) return;
+        if (savingRef.current) event.cancel();
+        else onClose();
+      }}
+    >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl lg:max-w-4xl">
         <div className="grid gap-1">
           <DialogTitle><SectionHeading icon={Video}>{details?.title || staffTexts.call_details}</SectionHeading></DialogTitle>
@@ -438,6 +468,7 @@ export function VideoCallDetailDialog({
                   className="field-sizing-content max-h-[60dvh] min-h-64 w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm leading-relaxed text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                 />
               </label>
+              <p className="text-xs text-muted-foreground">{staffTexts.personal_notes}</p>
               {details.can_edit ? (
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-muted-foreground">
@@ -555,10 +586,14 @@ export function VideoCallDetailDialog({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={!canCallAgain}
+                  disabled={!canCallAgain || saving}
                   onClick={() => {
-                    onClose();
-                    onCallAgain(otherUserIds, details.patient_id);
+                    const start = () => {
+                      onClose();
+                      onCallAgain(otherUserIds, details.patient_id);
+                    };
+                    if (dirty) void handleSaveMetadata(start);
+                    else start();
                   }}
                 >
                   <PhoneCall aria-hidden="true" className="size-4" />

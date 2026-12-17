@@ -204,8 +204,8 @@ export function VideoCallLayer() {
   const meId = call.meId;
   useEffect(() => {
     const open = callNotes.getSnapshot();
-    if (open && open.userId !== meId) callNotes.discard();
-  }, [meId, notesCallId]);
+    if (open && (!call.isStaff || !enabled || open.userId !== meId)) callNotes.discard();
+  }, [meId, notesCallId, call.isStaff, enabled]);
 
   if (!enabled || !snapshot) return null;
 

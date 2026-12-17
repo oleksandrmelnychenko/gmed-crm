@@ -417,6 +417,12 @@ export function recentListOutdated(counts: {
 }
 
 export function VideoCallsPage() {
+  const { meId } = useVideoCall();
+  // Private history and unsaved fields must not survive an account change.
+  return <AccountVideoCallsPage key={meId} />;
+}
+
+function AccountVideoCallsPage() {
   const call = useVideoCall();
   const { user } = useAuth();
   const { lang, t } = useLang();
@@ -557,6 +563,7 @@ export function VideoCallsPage() {
         phase={call.snapshot.phase}
       />
       <VideoCallDetailDialog
+        key={detailCallId}
         callId={detailCallId}
         onClose={() => setDetailCallId(null)}
         onChanged={() => setReload((value) => value + 1)}

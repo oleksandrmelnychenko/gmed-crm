@@ -402,6 +402,7 @@ export interface VideoCallStaffTexts {
   saving: string;
   not_saved: string;
   notes_load_failed: string;
+  personal_notes: string;
   /** The notes of a patient call: the selected text goes into a section of the medical record. */
   record_to: string;
   record_added: string;
@@ -480,6 +481,7 @@ const STAFF_RU: VideoCallStaffTexts = {
   saving: "Сохраняется…",
   not_saved: "Не сохранено",
   notes_load_failed: "Не удалось загрузить заметки",
+  personal_notes: "Заметки видны только вам",
   record_to: "Выделенное в карту",
   record_added: "Добавлено в карту: {section}",
   record_failed: "Не удалось добавить в карту",
@@ -557,6 +559,7 @@ const STAFF_DE: VideoCallStaffTexts = {
   saving: "Wird gespeichert …",
   not_saved: "Nicht gespeichert",
   notes_load_failed: "Notizen konnten nicht geladen werden",
+  personal_notes: "Nur Sie sehen Ihre Notizen",
   record_to: "Markiertes in die Akte",
   record_added: "In die Akte übernommen: {section}",
   record_failed: "Übernahme in die Akte fehlgeschlagen",

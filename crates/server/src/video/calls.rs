@@ -1263,7 +1263,8 @@ async fn recent_calls(
                     c.title_ciphertext,
                     c.title_nonce,
                     c.title_key_id,
-                    (c.notes_ciphertext IS NOT NULL) AS has_notes,
+                    EXISTS (SELECT 1 FROM video_call_personal_notes n
+                            WHERE n.call_id = c.id AND n.user_id = $1) AS has_notes,
                     (SELECT count(*) FROM video_call_recordings r
                      WHERE r.call_id = c.id) AS recording_count
              FROM video_calls c
@@ -1302,7 +1303,8 @@ async fn recent_calls(
                     c.title_ciphertext,
                     c.title_nonce,
                     c.title_key_id,
-                    (c.notes_ciphertext IS NOT NULL) AS has_notes,
+                    EXISTS (SELECT 1 FROM video_call_personal_notes n
+                            WHERE n.call_id = c.id AND n.user_id = $1) AS has_notes,
                     (SELECT count(*) FROM video_call_recordings r
                      WHERE r.call_id = c.id) AS recording_count
              FROM video_calls c

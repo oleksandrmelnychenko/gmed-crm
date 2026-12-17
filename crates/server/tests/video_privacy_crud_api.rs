@@ -686,7 +686,7 @@ async fn video_call_crud_encrypted_notes_ceo_scope_delete_and_gdpr_erasure() {
         &test.app,
         "PATCH",
         &format!("/{call_id}"),
-        &ceo_bearer,
+        &case.manager_bearer,
         Some(json!({ "notes": "Overwritten", "notes_base": "" })),
         None,
     )
@@ -742,9 +742,81 @@ async fn video_call_crud_encrypted_notes_ceo_scope_delete_and_gdpr_erasure() {
     assert!(
         listed
             .iter()
-            .any(|c| c["id"] == json!(call_id) && c["has_notes"] == true),
+            .any(|c| c["id"] == json!(call_id) && c["has_notes"] == false),
         "CEO scope=all search should find the call by encrypted title: {listed:?}"
     );
+
+    // Even staff with company-wide access have a separate notebook.
+    let path = format!("/{call_id}/details");
+    let (status, other) = call_api(&test.app, "GET", &path, &ceo_bearer, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(other["title"], secret_title);
+    for field in ["notes", "notes_updated_at", "notes_updated_by_name"] {
+        assert!(other[field].is_null(), "{field} leaked");
+    }
+    let (status, own) = call_api(
+        &test.app,
+        "PATCH",
+        &path,
+        &ceo_bearer,
+        Some(json!({"notes": "CEO only", "notes_base": "", "user_id": case.manager})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert_eq!(own["notes"], "CEO only");
+    let (status, mine) = call_api(&test.app, "GET", &path, &case.manager_bearer, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(mine["notes"], secret_notes);
+    assert_eq!(mine["notes_updated_at"], updated["notes_updated_at"]);
+    let (status, changed) = call_api(
+        &test.app,
+        "PATCH",
+        &path,
+        &ceo_bearer,
+        Some(json!({"title": "Updated title"})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(changed["notes"], "CEO only");
+    assert_eq!(changed["notes_updated_at"], own["notes_updated_at"]);
+    let (status, cleared) = call_api(
+        &test.app,
+        "PATCH",
+        &path,
+        &ceo_bearer,
+        Some(json!({"notes": null, "notes_base": "CEO only"})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(cleared["notes"].is_null());
+    assert!(cleared["notes_updated_at"].is_null());
+    assert_eq!(cleared["title"], "Updated title");
+    let (status, mine) = call_api(&test.app, "GET", &path, &case.manager_bearer, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(mine["notes"], secret_notes);
+    assert_eq!(mine["title"], "Updated title");
+    let (status, recent) = call_api(
+        &test.app,
+        "GET",
+        "/recent",
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        recent["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == json!(call_id) && c["has_notes"] == true)
+    );
+    let (status, _) = call_api(&test.app, "GET", &path, &case.portal_bearer, None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
     // 3. DELETE on open call is refused (409)
     let (status, body) = call_api(
@@ -795,6 +867,14 @@ async fn video_call_crud_encrypted_notes_ceo_scope_delete_and_gdpr_erasure() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM video_call_personal_notes WHERE call_id = $1")
+            .bind(call_id)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining, 0);
 
     // 4. GDPR Art. 17 erasure deletes open patient call, wipes .enc blob, and calls DeleteRoom
     let (gdpr_call_id, gdpr_room) = connected_call(&test, &case).await;

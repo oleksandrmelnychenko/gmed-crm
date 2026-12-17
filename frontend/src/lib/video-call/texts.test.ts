@@ -25,7 +25,7 @@ const STAFF_KEYS = [
   "too_many_people", "already_invited", "not_present", "cannot_add", "ring_again",
   "my_calls", "all_calls", "search_calls_placeholder", "filter_all", "filter_with_recording",
   "call_details", "call_title", "call_title_placeholder", "call_notes", "call_notes_placeholder",
-  "notes", "saving", "not_saved", "notes_load_failed", "close",
+  "notes", "saving", "not_saved", "notes_load_failed", "personal_notes", "close",
   "record_to", "record_added", "record_failed", "record_entries", "patient_card", "record_complaints", "record_anamnese_aktuelle", "record_diagnosis", "record_anamnese_vorgeschichte", "record_anamnese_familie", "record_anamnese_sozial", "record_anamnese_vegetative",
   "save", "saved", "cancel", "delete_call", "delete_call_confirm", "call_deleted",
   "recordings", "no_recordings", "play_recording", "playback_loading", "playback_failed",

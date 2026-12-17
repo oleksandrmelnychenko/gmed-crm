@@ -72,7 +72,7 @@ describe("call notes store", () => {
     expect(server.notes).not.toBe("");
   });
 
-  it("keeps the colleague's text when both write", async () => {
+  it("merges concurrent edits from the same account", async () => {
     const { server, store } = setup("Alt");
     await store.open(TARGET);
     store.setText("Alt\nMeins");
@@ -128,5 +128,61 @@ describe("call notes store", () => {
     expect(store.getSnapshot()?.text).toBe("");
     await store.reload();
     expect(store.getSnapshot()).toMatchObject({ load: "ready", text: "Alt" });
+  });
+
+  it("clears the last words on close and does not restore the old text on reopen", async () => {
+    const { api, store } = setup("old");
+    await store.open(TARGET);
+    store.setText("");
+    expect(await store.close()).toBe(true);
+    expect(api.updateVideoCallMetadata).toHaveBeenCalledWith(TARGET.callId, { notes: null, notes_base: "old" });
+    await store.open(TARGET);
+    expect(store.getSnapshot()?.text).toBe("");
+  });
+
+  it("keeps a draft if a clear was not acknowledged instead of looping on close", async () => {
+    const { api, store } = setup("old");
+    await store.open(TARGET);
+    api.updateVideoCallMetadata.mockResolvedValueOnce({ notes: "old" } as VideoCallDetails);
+    store.setText("");
+    expect(await store.close()).toBe(false);
+    expect(store.getSnapshot()).toMatchObject({ save: "failed", text: "" });
+    expect(api.updateVideoCallMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not close a reopened window or replace it with an outdated switch", async () => {
+    const { store } = setup();
+    await store.open(TARGET);
+    store.setText("first");
+    const closing = store.close();
+    const switching = store.open({ ...TARGET, callId: "call-2" });
+    await store.open(TARGET);
+    await Promise.all([closing, switching]);
+    expect(store.getSnapshot()).toMatchObject({ callId: TARGET.callId, text: "first" });
+  });
+
+  it("never retries a previous user's save after signing in as someone else", async () => {
+    const { api, store } = setup();
+    await store.open(TARGET);
+    api.updateVideoCallMetadata.mockRejectedValueOnce({ status: 409, body: { code: "video_call_notes_changed" } });
+    store.setText("private");
+    const switching = store.open({ ...TARGET, callId: "call-2" });
+    await store.open({ ...TARGET, userId: "another" });
+    await switching;
+    expect(store.getSnapshot()).toMatchObject({ userId: "another", callId: TARGET.callId, text: "" });
+    expect(api.updateVideoCallMetadata).toHaveBeenCalledTimes(1);
+    expect(api.fetchVideoCallDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it("closes only after the last edit during a save, including a second click", async () => {
+    const { store, server } = setup();
+    await store.open(TARGET);
+    store.setText("draft");
+    const first = store.close();
+    store.setText("complete");
+    const last = store.close();
+    await Promise.all([first, last]);
+    expect(server.notes).toBe("complete");
+    expect(store.getSnapshot()).toBeNull();
   });
 });

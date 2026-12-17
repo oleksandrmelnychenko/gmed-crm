@@ -3,6 +3,8 @@ import { Check, X } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
+import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
+import { useLang } from "@/lib/i18n";
 import { toast } from "@/components/ui/toast";
 import { useAuth } from "@/lib/auth";
 import { hasCapability } from "@/lib/permissions";
@@ -102,13 +104,19 @@ function VideoCallNotesForm({
   onOpenRecord,
 }: NotesTexts & { notes: CallNotesState; onOpenRecord?: () => void }) {
   const { user } = useAuth();
+  const { t } = useLang();
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const requestClose = () => {
+    if (notes.save === "failed") setConfirmDiscard(true);
+    else void callNotes.close();
+  };
   const mayEditRecord = notes.patientId !== null && hasCapability(user, "patients.medical.edit");
   const [selected, setSelected] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   const cursor = useRef({ text: notes.text, start: notes.text.length, end: notes.text.length });
   const ready = notes.load === "ready";
 
-  // A colleague's lines came in while writing: the cursor stays at its words.
+  // A change from another window came in while writing: the cursor stays at its words.
   useLayoutEffect(() => {
     const element = field.current;
     const before = cursor.current;
@@ -129,9 +137,17 @@ function VideoCallNotesForm({
     const warn = (event: BeforeUnloadEvent) => {
       void callNotes.flush();
       event.preventDefault();
+      event.returnValue = true;
+    };
+    const flushHidden = () => {
+      if (document.visibilityState === "hidden") void callNotes.flush();
     };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    document.addEventListener("visibilitychange", flushHidden);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("visibilitychange", flushHidden);
+    };
   }, [unsaved]);
 
   const remember = (element: HTMLTextAreaElement) => {
@@ -160,7 +176,7 @@ function VideoCallNotesForm({
           size="icon-sm"
           title={staffTexts.close}
           aria-label={staffTexts.close}
-          onClick={() => void callNotes.close()}
+          onClick={requestClose}
           className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
         >
           <X aria-hidden="true" />
@@ -178,7 +194,7 @@ function VideoCallNotesForm({
           callNotes.setText(event.target.value);
         }}
         onSelect={(event) => remember(event.currentTarget)}
-        onBlur={() => void callNotes.flush()}
+        onBlur={() => { if (notes.save !== "failed") void callNotes.flush(); }}
         className="min-h-0 flex-1 cursor-text touch-auto resize-none bg-background px-3 py-2 text-base text-foreground select-text placeholder:text-muted-foreground focus-visible:outline-none sm:text-sm"
       />
       {mayEditRecord ? (
@@ -188,6 +204,7 @@ function VideoCallNotesForm({
         role="status"
         className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-t border-border px-3 py-1 text-[12px] text-muted-foreground"
       >
+        <span className="min-w-0 truncate" title={staffTexts.personal_notes}>{staffTexts.personal_notes}</span>
         {notes.load === "failed" ? (
           <>
             <span className="text-destructive">{staffTexts.notes_load_failed}</span>
@@ -208,12 +225,35 @@ function VideoCallNotesForm({
           <span>{staffTexts.saving}</span>
         )}
       </div>
+      <DirtyDismissConfirmDialog
+        open={confirmDiscard && notes.save === "failed"}
+        title={t.common_discard_unsaved_confirm}
+        message={t.common_overlay_dismiss_blocked}
+        cancelLabel={t.common_cancel}
+        confirmLabel={t.common_discard_unsaved_action}
+        saveLabel={t.common_save_and_close}
+        onCancel={() => setConfirmDiscard(false)}
+        onConfirm={callNotes.discard}
+        onSave={() => {
+          setConfirmDiscard(false);
+          void callNotes.close();
+        }}
+      />
     </>
   );
 }
 
+function closeNotesOnEscape(event: React.KeyboardEvent<HTMLElement>) {
+  if (event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented) return;
+  event.preventDefault();
+  event.stopPropagation();
+  void callNotes.close();
+}
+
 function useCallNotes() {
-  return useSyncExternalStore(callNotes.subscribe, callNotes.getSnapshot, callNotes.getSnapshot);
+  const { user } = useAuth();
+  const notes = useSyncExternalStore(callNotes.subscribe, callNotes.getSnapshot, callNotes.getSnapshot);
+  return notes && notes.userId === user?.id ? notes : null;
 }
 
 /** Next to the pictures (below them on a phone) while the call is expanded. */
@@ -224,9 +264,10 @@ export function VideoCallNotesColumn({ texts, staffTexts, onOpenRecord }: NotesT
     <section
       aria-label={staffTexts.call_notes}
       data-testid="video-call-notes"
+      onKeyDown={closeNotesOnEscape}
       className="flex h-[50%] min-h-40 shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-card lg:h-auto lg:w-96"
     >
-      <VideoCallNotesForm notes={notes} texts={texts} staffTexts={staffTexts} onOpenRecord={onOpenRecord} />
+      <VideoCallNotesForm key={notes.callId} notes={notes} texts={texts} staffTexts={staffTexts} onOpenRecord={onOpenRecord} />
     </section>
   );
 }
@@ -241,11 +282,12 @@ export function VideoCallNotesWindow() {
     <section
       aria-label={screen.staffTexts.call_notes}
       data-testid="video-call-notes"
+      onKeyDown={closeNotesOnEscape}
       style={style}
       {...handlers}
       className="fixed right-[max(0.75rem,var(--safe-area-right))] bottom-[calc(5rem+143px+var(--safe-area-bottom))] z-[60] flex h-[min(28rem,calc(var(--vvh,100dvh)-15rem))] w-[min(24rem,calc(100vw-1.5rem))] cursor-grab touch-none flex-col overflow-hidden rounded-xl border border-border bg-card shadow-lg select-none active:cursor-grabbing lg:bottom-[calc(1rem+143px+var(--safe-area-bottom))]"
     >
-      <VideoCallNotesForm notes={notes} texts={screen.texts} staffTexts={screen.staffTexts} />
+      <VideoCallNotesForm key={notes.callId} notes={notes} texts={screen.texts} staffTexts={screen.staffTexts} />
     </section>
   );
 }

@@ -1527,10 +1527,12 @@ async fn each_state_change_writes_one_audit_row_and_none_holds_the_token_or_room
     let case = patient_case(&test, "video-audit").await;
 
     async fn domain_rows(pool: &PgPool, call_id: Uuid) -> Vec<(String, Option<Uuid>, Value)> {
+        // Requests here are sequential. The BIGSERIAL id preserves insertion order
+        // even if the database clock is adjusted between two transactions.
         sqlx::query_as(
             "SELECT action, user_id, context FROM audit_log
              WHERE entity_type = 'video_call' AND entity_id = $1
-             ORDER BY created_at, id",
+             ORDER BY id",
         )
         .bind(call_id)
         .fetch_all(pool)
@@ -1563,6 +1565,7 @@ async fn each_state_change_writes_one_audit_row_and_none_holds_the_token_or_room
         assert_eq!(status, StatusCode::OK, "{joined}");
         tokens.push(joined["token"].as_str().unwrap().to_string());
         let rows = domain_rows(&test.pool, call_id).await;
+        assert_eq!(rows.len(), 1 + tokens.len(), "{rows:?}");
         let last = rows.last().unwrap();
         assert_eq!((last.0.as_str(), last.1), ("video_call_joined", Some(user)));
     }

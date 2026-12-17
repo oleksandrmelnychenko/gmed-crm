@@ -27,11 +27,14 @@ function useVideoCallLang(portal: boolean): VideoCallLang {
 /** Hanging up waits this long at most for the last words of the notes. */
 const NOTES_FLUSH_MS = 1_500;
 
-const openNotesCallId = () => callNotes.getSnapshot()?.callId ?? null;
-
-/** The call whose notes window is open. */
+/** Only the current account may see that a notes window is open. */
 export function useOpenNotesCallId(): string | null {
-  return useSyncExternalStore(callNotes.subscribe, openNotesCallId, openNotesCallId);
+  const { user } = useAuth();
+  const read = () => {
+    const notes = callNotes.getSnapshot();
+    return notes && notes.userId === user?.id ? notes.callId : null;
+  };
+  return useSyncExternalStore(callNotes.subscribe, read, read);
 }
 
 /** Props for the call views, or `null` while video calls are off. */
@@ -41,15 +44,24 @@ export function useCallScreen(): CallScreen | null {
   const portal = call.enabled && !call.isStaff;
   const lang = useVideoCallLang(portal);
   const notesCallId = useOpenNotesCallId();
-  // Saved before leaving: once the call has ended, not everybody may still write into it.
-  const actions = useMemo(
-    () => ({
-      ...call.actions,
-      leave: () => callNotes.flushWithin(NOTES_FLUSH_MS).then(() => call.actions.leave()),
-      endForAll: () => callNotes.flushWithin(NOTES_FLUSH_MS).then(() => call.actions.endForAll()),
-    }),
-    [call.actions],
-  );
+  const activeCallId = call.snapshot.call?.id;
+  const { actions: store, meId } = call;
+  const actions = useMemo(() => {
+    const finish = async (how: "leave" | "endForAll") => {
+      if (!activeCallId) return;
+      const notes = callNotes.getSnapshot();
+      if (notes?.callId === activeCallId && notes.userId === meId) {
+        await callNotes.flushWithin(NOTES_FLUSH_MS);
+      }
+      // Another call may already have taken this one's place during the save.
+      if (store.getSnapshot().call?.id === activeCallId) await store[how]();
+    };
+    return {
+      ...store,
+      leave: () => finish("leave"),
+      endForAll: () => finish("endForAll"),
+    };
+  }, [activeCallId, meId, store]);
   return useMemo(
     () =>
       call.enabled

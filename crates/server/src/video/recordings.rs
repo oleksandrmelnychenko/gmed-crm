@@ -117,8 +117,12 @@ fn title_aad(call_id: Uuid) -> String {
     format!("video_call_title:{call_id}")
 }
 
-fn notes_aad(call_id: Uuid) -> String {
-    format!("video_call_notes:{call_id}")
+fn notes_aad(call_id: Uuid, user_id: Uuid, legacy: bool) -> String {
+    if legacy {
+        format!("video_call_notes:{call_id}")
+    } else {
+        format!("video_call_notes:{call_id}:{user_id}")
+    }
 }
 
 fn clinical_entry_aad(entry_id: Uuid) -> String {
@@ -428,8 +432,8 @@ async fn build_call_details(
 
     let meta_row = sqlx::query(
         r#"SELECT c.title_ciphertext, c.title_nonce, c.title_key_id,
-                  c.notes_ciphertext, c.notes_nonce, c.notes_key_id,
-                  c.notes_updated_at, u.name AS notes_updated_by_name,
+                  n.notes_ciphertext, n.notes_nonce, n.notes_key_id, n.legacy_aad,
+                  n.updated_at AS notes_updated_at, u.name AS notes_updated_by_name,
                   (SELECT floor(EXTRACT(EPOCH FROM (
                               (SELECT max(pr.left_at) FROM video_call_presence pr
                                WHERE pr.call_id = c.id)
@@ -441,10 +445,12 @@ async fn build_call_details(
                                    ORDER BY first_join
                                    OFFSET 1 LIMIT 1) firsts))))::bigint) AS talk_seconds
            FROM video_calls c
-           LEFT JOIN users u ON u.id = c.notes_updated_by
+           LEFT JOIN video_call_personal_notes n ON n.call_id = c.id AND n.user_id = $2
+           LEFT JOIN users u ON u.id = n.user_id
            WHERE c.id = $1"#,
     )
     .bind(call.id)
+    .bind(auth.user_id)
     .fetch_optional(&state.db)
     .await
     .map_err(|error| failed(error, "load video call encrypted metadata"))?
@@ -459,7 +465,13 @@ async fn build_call_details(
     );
     let notes = decrypt_optional_field(
         &state.message_keys,
-        &notes_aad(call.id),
+        &notes_aad(
+            call.id,
+            auth.user_id,
+            meta_row
+                .get::<Option<bool>, _>("legacy_aad")
+                .unwrap_or(false),
+        ),
         meta_row.get("notes_ciphertext"),
         meta_row.get("notes_nonce"),
         meta_row.get("notes_key_id"),
@@ -552,15 +564,22 @@ async fn get_call_details(
     Ok(Json(details).into_response())
 }
 
+// Missing leaves a field alone; explicit null clears it.
+fn metadata_field<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Deserialize)]
 struct UpdateCallMetadata {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "metadata_field")]
     title: Option<Option<String>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "metadata_field")]
     notes: Option<Option<String>>,
     /// The notes this edit started from (`""` for none). When given and the
     /// stored notes differ, nothing is saved (409 `video_call_notes_changed`):
-    /// two people writing in one call never erase each other's text.
+    /// two windows of the same account cannot silently overwrite each other.
     #[serde(default)]
     notes_base: Option<String>,
 }
@@ -571,23 +590,25 @@ async fn notes_unchanged_since(
     keys: &KeyRegistry,
     conn: &mut PgConnection,
     call_id: Uuid,
+    user_id: Uuid,
     base: &str,
 ) -> Result<bool, Response> {
-    let row = sqlx::query(
-        "SELECT notes_ciphertext, notes_nonce, notes_key_id FROM video_calls WHERE id = $1",
+    let Some(row) = sqlx::query(
+        "SELECT notes_ciphertext, notes_nonce, notes_key_id, legacy_aad
+         FROM video_call_personal_notes WHERE call_id = $1 AND user_id = $2",
     )
     .bind(call_id)
-    .fetch_one(conn)
+    .bind(user_id)
+    .fetch_optional(conn)
     .await
-    .map_err(|error| failed(error, "load video call notes for comparison"))?;
-    let ciphertext: Option<Vec<u8>> = row.get("notes_ciphertext");
-    if ciphertext.is_none() {
+    .map_err(|error| failed(error, "load video call notes for comparison"))?
+    else {
         return Ok(base.trim().is_empty());
-    }
+    };
     let stored = decrypt_optional_field(
         keys,
-        &notes_aad(call_id),
-        ciphertext,
+        &notes_aad(call_id, user_id, row.get("legacy_aad")),
+        row.get("notes_ciphertext"),
         row.get("notes_nonce"),
         row.get("notes_key_id"),
     );
@@ -671,12 +692,13 @@ async fn update_call_metadata(
 
     if notes_update.is_some()
         && let Some(base) = body.notes_base.as_deref()
-        && !notes_unchanged_since(&state.message_keys, &mut tx, locked.id, base).await?
+        && !notes_unchanged_since(&state.message_keys, &mut tx, locked.id, auth.user_id, base)
+            .await?
     {
         return Err(coded(
             StatusCode::CONFLICT,
             "video_call_notes_changed",
-            "The call notes were changed by someone else",
+            "Your notes were changed in another window",
         ));
     }
 
@@ -693,15 +715,13 @@ async fn update_call_metadata(
                     .map_err(|error| failed(error, "encrypt video call title"))?;
                 sqlx::query(
                     "UPDATE video_calls
-                     SET title_ciphertext = $2, title_nonce = $3, title_key_id = $4,
-                         notes_updated_at = now(), notes_updated_by = $5
+                     SET title_ciphertext = $2, title_nonce = $3, title_key_id = $4
                      WHERE id = $1",
                 )
                 .bind(locked.id)
                 .bind(&ct)
                 .bind(&nonce)
                 .bind(&key_id)
-                .bind(auth.user_id)
                 .execute(&mut *tx)
                 .await
                 .map_err(|error| failed(error, "save encrypted video call title"))?;
@@ -709,12 +729,10 @@ async fn update_call_metadata(
             None => {
                 sqlx::query(
                     "UPDATE video_calls
-                     SET title_ciphertext = NULL, title_nonce = NULL, title_key_id = NULL,
-                         notes_updated_at = now(), notes_updated_by = $2
+                     SET title_ciphertext = NULL, title_nonce = NULL, title_key_id = NULL
                      WHERE id = $1",
                 )
                 .bind(locked.id)
-                .bind(auth.user_id)
                 .execute(&mut *tx)
                 .await
                 .map_err(|error| failed(error, "clear video call title"))?;
@@ -729,31 +747,31 @@ async fn update_call_metadata(
                     .message_keys
                     .encrypt_str_aad(
                         Domain::VideoCallNotes,
-                        notes_aad(locked.id).as_bytes(),
+                        notes_aad(locked.id, auth.user_id, false).as_bytes(),
                         &plain,
                     )
                     .map_err(|error| failed(error, "encrypt video call notes"))?;
                 sqlx::query(
-                    "UPDATE video_calls
-                     SET notes_ciphertext = $2, notes_nonce = $3, notes_key_id = $4,
-                         notes_updated_at = now(), notes_updated_by = $5
-                     WHERE id = $1",
+                    "INSERT INTO video_call_personal_notes
+                         (call_id, user_id, notes_ciphertext, notes_nonce, notes_key_id)
+                     VALUES ($1, $2, $3, $4, $5)
+                     ON CONFLICT (call_id, user_id) DO UPDATE
+                     SET notes_ciphertext = EXCLUDED.notes_ciphertext,
+                         notes_nonce = EXCLUDED.notes_nonce, notes_key_id = EXCLUDED.notes_key_id,
+                         updated_at = now(), legacy_aad = false",
                 )
                 .bind(locked.id)
+                .bind(auth.user_id)
                 .bind(&ct)
                 .bind(&nonce)
                 .bind(&key_id)
-                .bind(auth.user_id)
                 .execute(&mut *tx)
                 .await
                 .map_err(|error| failed(error, "save encrypted video call notes"))?;
             }
             None => {
                 sqlx::query(
-                    "UPDATE video_calls
-                     SET notes_ciphertext = NULL, notes_nonce = NULL, notes_key_id = NULL,
-                         notes_updated_at = now(), notes_updated_by = $2
-                     WHERE id = $1",
+                    "DELETE FROM video_call_personal_notes WHERE call_id = $1 AND user_id = $2",
                 )
                 .bind(locked.id)
                 .bind(auth.user_id)

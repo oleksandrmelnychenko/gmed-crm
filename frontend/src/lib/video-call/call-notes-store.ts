@@ -32,22 +32,30 @@ export interface CallNotesDeps {
   now: () => number;
 }
 
-/** Saves `text`, which started from `base`; somebody else's change meanwhile is merged in, never overwritten. */
+class UnacknowledgedNotes extends Error {}
+
+/** Saves `text`, which started from `base`; merge concurrent edits from another window of this account. */
 export async function saveCallNotes(
   api: CallNotesDeps["api"],
   callId: string,
   base: string,
   text: string,
+  isCurrent = () => true,
 ): Promise<{ details: videoCallApi.VideoCallDetails; sent: string }> {
   let from = base;
   let sent = text;
   for (let merges = 0; ; merges += 1) {
     try {
       const details = await api.updateVideoCallMetadata(callId, { notes: sent.trim() || null, notes_base: from });
+      // A successful response must acknowledge the edit, including an explicit clear.
+      if ((details.notes ?? "").trim() !== sent.trim()) {
+        throw new UnacknowledgedNotes("Notes not saved");
+      }
       return { details, sent };
     } catch (error) {
-      if (errorCode(error) !== "video_call_notes_changed" || merges >= MAX_MERGES) throw error;
+      if (!isCurrent() || errorCode(error) !== "video_call_notes_changed" || merges >= MAX_MERGES) throw error;
       const theirs = (await api.fetchVideoCallDetails(callId)).notes ?? "";
+      if (!isCurrent()) throw error;
       sent = mergeCallNotes(from, sent, theirs);
       from = theirs;
     }
@@ -56,6 +64,7 @@ export async function saveCallNotes(
 
 /** Worth another try without the person doing anything: no answer at all, or a server fault. */
 function isTemporary(error: unknown) {
+  if (error instanceof UnacknowledgedNotes) return false;
   const status = (error as { status?: unknown } | null)?.status;
   return typeof status !== "number" || status === 0 || status >= 500;
 }
@@ -73,6 +82,8 @@ export function createCallNotesStore(deps: CallNotesDeps) {
   let inflight: Promise<boolean> | null = null;
   /** Grows with every opened or dropped window: answers for an earlier one are ignored. */
   let session = 0;
+  // More than one close/switch can wait on the same network request.
+  let intent = 0;
   const listeners = new Set<() => void>();
 
   const emit = () => {
@@ -105,9 +116,9 @@ export function createCallNotesStore(deps: CallNotesDeps) {
     set({ save: "saving" });
     const run = (async () => {
       try {
-        const { details, sent } = await saveCallNotes(deps.api, callId, base, text);
+        const { details, sent } = await saveCallNotes(deps.api, callId, base, text, () => session === mySession);
         if (session !== mySession || !state) return true;
-        // Typed on while saving: what the colleague wrote is merged into what is in the field now.
+        // Typed on while saving: merge any changes made from another window of this account.
         const typed = state.text;
         const merged = sent === text ? typed : typed === text ? sent : mergeCallNotes(text, typed, sent);
         base = details.notes ?? "";
@@ -156,6 +167,7 @@ export function createCallNotesStore(deps: CallNotesDeps) {
   }
 
   function discard() {
+    intent += 1;
     session += 1;
     stopTimer();
     inflight = null;
@@ -167,9 +179,9 @@ export function createCallNotesStore(deps: CallNotesDeps) {
   }
 
   async function close(): Promise<boolean> {
-    const mySession = session;
-    if (!(await flush())) return false;
-    if (session === mySession) discard();
+    const request = ++intent;
+    if (!(await flush()) || request !== intent) return false;
+    discard();
     return true;
   }
 
@@ -181,9 +193,10 @@ export function createCallNotesStore(deps: CallNotesDeps) {
     },
     /** Opens the notes of a call. Those of an earlier call are saved first and stay open if that fails. */
     async open(target: CallNotesTarget) {
+      const request = ++intent;
       if (state && state.userId === target.userId) {
         if (state.callId === target.callId) return;
-        if (!(await close())) return;
+        if (!(await flush()) || request !== intent) return;
       }
       discard();
       state = { ...target, text: "", load: "loading", save: "saved" };
