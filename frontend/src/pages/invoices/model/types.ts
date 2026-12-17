@@ -87,6 +87,7 @@ export type InvoiceDunningBlockState = {
 export type InvoiceLineItem = {
   description: string;
   service_date?: string | null;
+  service_date_to?: string | null;
   quantity: string;
   unit_price: string;
   vat_rate: string;

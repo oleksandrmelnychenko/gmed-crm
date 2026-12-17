@@ -10,6 +10,7 @@ import { agencyServiceNameLabel, agencyServiceUnitShortCount } from "@/lib/agenc
 import { useLang } from "@/lib/i18n";
 import { cachedNumberFormat } from "@/lib/intl-cache";
 import { roundCents } from "@/lib/money";
+import { byServiceDay } from "@/lib/service-day-order";
 import { cn } from "@/lib/utils";
 
 import { fetchFinalInvoicePreview } from "../data/invoice-api";
@@ -254,7 +255,9 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
 
   return (
     <div className="divide-y divide-border" data-testid="final-invoice-lines">
-      {indexedLines.map(({ line, index, lineKey, rowKey }) => {
+      {byServiceDay([
+        ...indexedLines.map(({ line, index, lineKey, rowKey }) => {
+        const days = byServiceDay(grouped.daysOf(index), (extra) => extra);
         const cancelled = Boolean(line.service_cancelled || line.interim_blocked === "service_cancelled");
         const quantity = cancelled ? 0 : finalLineQuantity(form, index);
         const invalid = !cancelled && (!Number.isFinite(quantity) || quantity < 0);
@@ -267,7 +270,7 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
             : formatFinalDifference(comparison.difference, comparison.differenceGross, (value) => unitCount(value, line.unit), (value) => money(value))
           : null;
         const deviationKind = cancelled ? null : comparison.notDelivered ? "not_delivered" : comparison.aboveEstimate ? "above" : comparison.recorded && comparison.difference < 0 ? "below" : null;
-        return (
+        return { days: line.service_date ? line : days[0], node: (
           <div key={rowKey} data-testid="final-invoice-line" className="divide-y divide-border/60">
             <InvoiceLineRow name={name} serviceDate={line.service_date} muted={cancelled || comparison.ownActual <= 0}
               pills={{
@@ -315,11 +318,12 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
                 </p>
               ) : null}
             </InvoiceLineRow>
-            {grouped.daysOf(index).map((extra) => serviceRow(extra, true))}
+            {days.map((extra) => serviceRow(extra, true))}
           </div>
-        );
-      })}
-      {grouped.added.map((extra) => serviceRow(extra, false))}
+        ) };
+        }),
+        ...grouped.added.map((extra) => ({ days: extra, node: serviceRow(extra, false) })),
+      ], (row) => row.days).map((row) => row.node)}
     </div>
   );
 }

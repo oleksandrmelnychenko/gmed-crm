@@ -26,6 +26,7 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { toast } from "@/components/ui/toast";
 import { apiFetch, clearApiCache } from "@/lib/api";
 import type { Lang } from "@/lib/i18n";
+import { byServiceDay } from "@/lib/service-day-order";
 import { cn } from "@/lib/utils";
 import { updateInvoiceStatus } from "@/pages/invoices/data/invoice-api";
 import { invoiceConfirmationField } from "@/pages/invoices/model/invoice-errors";
@@ -388,10 +389,13 @@ export function BasketInvoiceColumns({
   const byId = useMemo(() => new Map(basket.items.map((item) => [item.id, item])), [basket.items]);
   const activeLines = useMemo(
     () =>
-      lines.filter((line) => {
-        const item = byId.get(line.id);
-        return Boolean(item && basketItemBillable(item));
-      }),
+      byServiceDay(
+        lines.filter((line) => {
+          const item = byId.get(line.id);
+          return Boolean(item && basketItemBillable(item));
+        }),
+        (line) => byId.get(line.id),
+      ),
     [lines, byId],
   );
 

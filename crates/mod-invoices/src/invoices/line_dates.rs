@@ -138,6 +138,16 @@ where
         .collect())
 }
 
+/// The order of the printed positions (owner 2026-12-17): by day, the earliest
+/// first, whatever the service; positions without a day keep their place at the
+/// end. Only for output: credit notes, remarks and allocations address a
+/// position by its index in the stored list, so that list is never reordered.
+pub(super) fn printed_order(
+    days: Option<ServiceDays>,
+) -> (bool, Option<(NaiveDate, Option<NaiveDate>)>) {
+    (days.is_none(), days.map(|days| (days.day, days.until)))
+}
+
 pub async fn attach_invoice_line_days<'e, E>(
     executor: E,
     line_items: &mut Value,
@@ -212,6 +222,43 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn positions_are_printed_by_day_across_services_and_undated_ones_last() {
+        let day = |day: u32| NaiveDate::from_ymd_opt(2026, 12, day).expect("day");
+        let mut lines = [
+            ("Dolmetscher", Some(ServiceDays::single(day(10)))),
+            ("Anzahlung", None),
+            ("Dolmetscher", Some(ServiceDays::single(day(9)))),
+            (
+                "Betreuung",
+                Some(ServiceDays {
+                    day: day(10),
+                    until: Some(day(12)),
+                }),
+            ),
+            ("Fahrt", Some(ServiceDays::single(day(10)))),
+            ("Dolmetscher", Some(ServiceDays::single(day(11)))),
+            ("Gutschrift", None),
+        ];
+        lines.sort_by_key(|(_, days)| printed_order(*days));
+        let printed = lines
+            .iter()
+            .map(|(name, days)| (*name, days.map(|days| days.day)))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            printed,
+            vec![
+                ("Dolmetscher", Some(day(9))),
+                ("Dolmetscher", Some(day(10))),
+                ("Fahrt", Some(day(10))),
+                ("Betreuung", Some(day(10))),
+                ("Dolmetscher", Some(day(11))),
+                ("Anzahlung", None),
+                ("Gutschrift", None),
+            ]
+        );
+    }
 
     #[test]
     fn a_concierge_position_and_a_receipt_carry_their_own_day() {

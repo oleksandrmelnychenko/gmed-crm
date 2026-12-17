@@ -225,6 +225,7 @@ pub(super) async fn load_invoice_pdf_context_on<D: InvoicesDeps>(
             line.description = description;
         }
     }
+    pdf_lines.sort_by_key(|line| line_dates::printed_order(line.service_day));
     if third_party_payer {
         let catalog = deps.payer_estimate_catalog_rows(&mut *conn).await?;
         for line in &mut pdf_lines {
@@ -679,7 +680,7 @@ pub(super) async fn load_einvoice<D: InvoicesDeps>(
     } else {
         line_dates::invoice_line_days(&mut *conn, &line_items).await?
     };
-    let lines = line_items
+    let mut lines = line_items
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default()
@@ -734,7 +735,14 @@ pub(super) async fn load_einvoice<D: InvoicesDeps>(
                 exemption: terms.exemption,
             }
         })
-        .collect();
+        .collect::<Vec<_>>();
+    // XML = PDF, the order of the positions included.
+    lines.sort_by_key(|line| {
+        line_dates::printed_order(line.service_day.map(|day| line_dates::ServiceDays {
+            day,
+            until: line.service_day_end,
+        }))
+    });
     let issued_at = row
         .try_get::<Option<DateTime<Utc>>, _>("issued_at")
         .unwrap_or_default()

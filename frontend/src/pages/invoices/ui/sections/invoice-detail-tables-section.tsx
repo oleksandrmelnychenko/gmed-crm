@@ -15,6 +15,7 @@ import { StatusChip } from "@/components/ui/status-chip";
 import { Banner as ShellBanner, StatusBadge } from "@/components/ui-shell";
 import { agencyServiceNameLabel, agencyServiceUnitShortCount } from "@/lib/agency-service-labels";
 import { useLang, type TranslationKey } from "@/lib/i18n";
+import { byServiceDay } from "@/lib/service-day-order";
 import { dunningLevelTone } from "../../appearance/status-appearance";
 import { formatQuantity } from "../../model/final-invoice";
 import {
@@ -38,6 +39,8 @@ import { InvoiceLineComment } from "../invoice-line-comment";
 import { ServiceDay } from "../service-day";
 import { downloadDunningLetter } from "../shared/invoice-downloads";
 import { EmptyState, SectionCard } from "../shared/invoices-primitives";
+
+type PositionRow = { line: InvoiceLineItem; index: number; position: number };
 
 export type InvoiceDetailTablesSectionProps = {
   detail: InvoiceItem;
@@ -271,7 +274,11 @@ export function InvoiceDetailTablesSection({
         </SectionCard>
       ) : (
         <DataTableSurface
-          rows={detail.line_items.map((line, index) => ({ line, index }))}
+          rows={byServiceDay(
+            // `index` addresses the stored position (remarks), `position` is its printed place.
+            detail.line_items.map((line, index) => ({ line, index })),
+            (row) => row.line,
+          ).map((row, place) => ({ ...row, position: place + 1 }))}
           rowHeightOverrides={{
             comfortable: lineCommentsEditable
               ? 108
@@ -294,14 +301,14 @@ export function InvoiceDetailTablesSection({
               {
                 id: "num",
                 label: "#",
-                accessor: (row) => row.index + 1,
+                accessor: (row) => row.position,
                 sortable: true,
                 required: true,
                 width: 56,
                 cellClassName: "h-full py-2",
                 render: (row) => (
                   <span className="font-mono text-xs font-semibold tabular-nums text-muted-foreground">
-                    {row.index + 1}
+                    {row.position}
                   </span>
                 ),
               },
@@ -310,12 +317,12 @@ export function InvoiceDetailTablesSection({
                     {
                       id: "service_date",
                       label: lang === "de" ? "Datum" : "Дата",
-                      accessor: (row: { line: InvoiceLineItem; index: number }) =>
+                      accessor: (row: PositionRow) =>
                         row.line.service_date ?? "",
                       sortable: true,
                       width: 132,
                       cellClassName: "h-full py-2",
-                      render: (row: { line: InvoiceLineItem; index: number }) => (
+                      render: (row: PositionRow) => (
                         <ServiceDay date={row.line.service_date} />
                       ),
                     },
@@ -510,7 +517,7 @@ export function InvoiceDetailTablesSection({
                   </span>
                 ),
               },
-            ] satisfies ColumnDef<{ line: InvoiceLineItem; index: number }>[]
+            ] satisfies ColumnDef<PositionRow>[]
           }
           rowId={(row) => String(row.index)}
           dictionary={t as unknown as Record<string, string>}

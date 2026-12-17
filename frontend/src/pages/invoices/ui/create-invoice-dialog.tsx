@@ -14,6 +14,7 @@ import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { cachedNumberFormat } from "@/lib/intl-cache";
 import { hasCapability } from "@/lib/permissions";
+import { byServiceDay } from "@/lib/service-day-order";
 import { cn } from "@/lib/utils";
 import { transitLineRebilledWarning } from "@/pages/patients/ui/sections/patient-billing-double-billing";
 import { useOrderRebilledReceipts } from "@/pages/patients/ui/sections/use-order-rebilled-receipts";
@@ -690,7 +691,9 @@ function CreateInvoiceDialogContent({ open, busy, dirty, optionsBusy, error, opt
                     <FinalInvoiceLines lines={lines} extras={extras} form={form} busy={busy} money={money} onFormChange={onFormChange} />
                   ) : (
                     <div className="divide-y divide-border">
-                      {lines.map((line, index) => {
+                      {byServiceDay([
+                        ...lines.map((line, index) => {
+                        const days = byServiceDay(interimGroups.daysOf(index), (extra) => extra);
                         const lineKey = String(index);
                         const selected = selectedLineIndexSet.has(index);
                         const available = invoiceLineQuantityAvailable(line, form.invoiceType);
@@ -701,7 +704,7 @@ function CreateInvoiceDialogContent({ open, busy, dirty, optionsBusy, error, opt
                         const notes = line.notes?.trim();
                         const hasNotes = LINE_NOTES_TEXT_RE.test(notes?.replace(HTML_TAG_RE, "") ?? "");
                         const amounts = selected ? invoiceSelectionLineAmounts(line, quantity) : null;
-                        return (
+                        return { days: line.service_date ? line : days[0], node: (
                           <Fragment key={`${selectedQuote.id}-${index}`}>
                           <InvoiceLineRow name={name} serviceDate={line.service_date} muted={!selected}
                             leading={(
@@ -747,11 +750,12 @@ function CreateInvoiceDialogContent({ open, busy, dirty, optionsBusy, error, opt
                               : (de ? "Bereits vollständig abgerechnet" : "Уже выставлено полностью"))}</span></StatusChip> : null}
                             {invalid ? <p role="alert" className="text-xs text-destructive">{de ? `Menge muss größer als 0 und höchstens ${availableText} sein.` : `Количество должно быть больше 0 и не больше ${availableText}.`}</p> : null}
                           </InvoiceLineRow>
-                          {interimGroups.daysOf(index).map((extra) => interimExtraRow(extra, true))}
+                          {days.map((extra) => interimExtraRow(extra, true))}
                           </Fragment>
-                        );
-                      })}
-                      {interimGroups.added.map((extra) => interimExtraRow(extra, false))}
+                        ) };
+                        }),
+                        ...interimGroups.added.map((extra) => ({ days: extra, node: interimExtraRow(extra, false) })),
+                      ], (row) => row.days).map((row) => row.node)}
                       {!availableCount ? <p role="status" className="p-4 text-sm text-muted-foreground">{de ? "Keine abrechenbaren Positionen für diesen Rechnungstyp." : "Для этого типа счёта нет доступных позиций."}</p> : null}
                     </div>
                   )}

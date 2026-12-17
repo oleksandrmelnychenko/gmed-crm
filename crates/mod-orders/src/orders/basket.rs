@@ -682,6 +682,12 @@ pub(super) async fn list_basket<D: super::OrdersDeps>(
         }));
     }
 
+    // Concierge services stand among the others by day (YYYY-MM-DD), not after them.
+    items.sort_by_key(|item| {
+        let day = item["service_date"].as_str().map(str::to_string);
+        (day.is_none(), day)
+    });
+
     let concierge_receipts = receipt_rows
         .iter()
         .map(|row| {

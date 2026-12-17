@@ -6769,6 +6769,113 @@ async fn invoice_positions_carry_the_day_they_were_rendered() {
 }
 
 #[tokio::test]
+async fn invoice_positions_are_printed_by_day_whatever_the_order_they_were_added_in() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("invoice-line-order");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    sqlx::query(
+        r#"UPDATE patients
+           SET address_street = 'Hauptstraße 1', address_zip = '80331',
+               address_city = 'München', address_country = 'Deutschland'
+           WHERE id = $1"#,
+    )
+    .bind(patient_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    seed_agency_invoice_settings(&pool, admin_id).await;
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    let billing_id = seed_user(&pool, &tag, "billing").await;
+    seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
+    let pm_bearer = auth_header_for(pm_id, "patient_manager");
+    let billing_bearer = auth_header_for(billing_id, "billing");
+
+    let order = seed_order(&pool, patient_id, admin_id, &tag).await;
+    for (description, day) in [
+        ("Dolmetscherstunde", "2026-11-10"),
+        ("Dolmetscherstunde", "2026-11-09"),
+        ("Dolmetscherstunde", "2026-11-12"),
+        ("Fahrdienst", "2026-11-11"),
+    ] {
+        let service = seed_order_leistung(&pool, order, description, 60.0, "approved").await;
+        sqlx::query(
+            "UPDATE order_leistungen
+             SET service_date = $2::date, delivered_at = '2026-11-20T09:00:00Z'
+             WHERE id = $1",
+        )
+        .bind(service)
+        .bind(day)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let quote = create_quote(&app, &pm_bearer, order).await;
+    let (status, draft) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/quotes/{}/invoices", quote["id"].as_str().unwrap()),
+        &billing_bearer,
+        Some(json!({
+            "invoice_type": "interim",
+            "line_items": (0..4)
+                .map(|index| json!({ "line_index": index, "quantity": 1 }))
+                .collect::<Vec<_>>(),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let invoice_id = draft["id"].as_str().unwrap().to_string();
+
+    // A position is addressed by its index in the stored list, which stays.
+    let (status, detail) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/invoices/{invoice_id}"),
+        &billing_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let stored_days = detail["line_items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["service_date"].as_str().unwrap_or_default())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        stored_days,
+        ["2026-11-10", "2026-11-09", "2026-11-12", "2026-11-11"],
+        "{detail}"
+    );
+
+    release_invoice(&app, &billing_bearer, &invoice_id).await;
+    let (status, _, bytes) = binary_request(
+        &app,
+        "GET",
+        &format!("/api/v1/invoices/{invoice_id}/pdf"),
+        &billing_bearer,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+    let table = &text[text.find("DATUM").expect("positions table")..];
+    let printed = ["09.11.2026", "10.11.2026", "11.11.2026", "12.11.2026"]
+        .map(|day| table.find(day).unwrap_or_else(|| panic!("{day}: {text}")));
+    assert!(printed.is_sorted(), "{text}");
+
+    let xml = einvoice_xml(&app, &billing_bearer, &invoice_id, "positions-by-day").await;
+    let lines = &xml[xml
+        .find("IncludedSupplyChainTradeLineItem")
+        .expect("invoice lines")..];
+    let exported = ["20261109", "20261110", "20261111", "20261112"]
+        .map(|day| lines.find(day).unwrap_or_else(|| panic!("{day}: {xml}")));
+    assert!(exported.is_sorted(), "{xml}");
+}
+
+#[tokio::test]
 async fn an_invoice_for_services_not_rendered_says_so_as_its_release_check_does() {
     let Some((app, pool, admin_id)) = test_context().await else {
         return;
