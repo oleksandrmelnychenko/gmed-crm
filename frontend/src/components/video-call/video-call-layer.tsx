@@ -5,6 +5,7 @@ import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import { callNotes } from "@/lib/video-call/call-notes-store";
+import { otherPartyLabel } from "@/lib/video-call/view-model";
 import type { VideoCallError, VideoCallNotice, VideoCallPhase } from "@/lib/video-call/call-store";
 import type { VideoCallLang, VideoCallTexts } from "@/lib/video-call/texts";
 import type { LeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-lang-helpers";
@@ -206,6 +207,17 @@ export function VideoCallLayer() {
     const open = callNotes.getSnapshot();
     if (open && (!call.isStaff || !enabled || open.userId !== meId)) callNotes.discard();
   }, [meId, notesCallId, call.isStaff, enabled]);
+
+  const current = snapshot?.call;
+  useEffect(() => {
+    if (!call.isStaff || !meId || !current || current.id !== notesCallId) return;
+    callNotes.syncCall({
+      callId: current.id,
+      userId: meId,
+      name: otherPartyLabel(current, meId),
+      patientId: current.patient_id,
+    });
+  }, [call.isStaff, current, meId, notesCallId]);
 
   if (!enabled || !snapshot) return null;
 

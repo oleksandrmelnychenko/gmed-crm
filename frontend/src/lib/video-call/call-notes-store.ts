@@ -123,7 +123,7 @@ export function createCallNotesStore(deps: CallNotesDeps) {
         const merged = sent === text ? typed : typed === text ? sent : mergeCallNotes(text, typed, sent);
         base = details.notes ?? "";
         dirtySince = null;
-        set({ text: merged, save: "saved" });
+        set({ text: merged, save: "saved", patientId: state.patientId ?? details.patient_id ?? null });
         if (isDirty()) {
           dirtySince = deps.now();
           set({ save: "unsaved" });
@@ -160,7 +160,7 @@ export function createCallNotesStore(deps: CallNotesDeps) {
       const details = await deps.api.fetchVideoCallDetails(state.callId);
       if (session !== mySession) return;
       base = details.notes ?? "";
-      set({ load: "ready", text: base, save: "saved" });
+      set({ load: "ready", text: base, save: "saved", patientId: state.patientId ?? details.patient_id ?? null });
     } catch {
       if (session === mySession) set({ load: "failed" });
     }
@@ -201,6 +201,13 @@ export function createCallNotesStore(deps: CallNotesDeps) {
       discard();
       state = { ...target, text: "", load: "loading", save: "saved" };
       await load();
+    },
+    // Adding a portal participant can link an ongoing staff call to a patient.
+    // The server only links once. A stale update must not undo that link or touch the draft.
+    syncCall(target: CallNotesTarget) {
+      if (!state || state.userId !== target.userId || state.callId !== target.callId) return;
+      const patientId = state.patientId ?? target.patientId;
+      if (patientId !== state.patientId || state.name !== target.name) set({ patientId, name: target.name });
     },
     setText(text: string) {
       if (!state || state.load !== "ready") return;

@@ -49,6 +49,37 @@ describe("mergeCallNotes", () => {
 });
 
 describe("call notes store", () => {
+  it("links a patient added during the call without reloading or losing a private draft", async () => {
+    const { store, api } = setup();
+    const staff = { ...TARGET, patientId: null, name: "Staff" };
+    await store.open(staff);
+    store.setText("draft");
+    store.syncCall({ ...TARGET, userId: "other" });
+    store.syncCall({ ...TARGET, callId: "another" });
+    expect(store.getSnapshot()).toMatchObject(staff);
+    store.syncCall(TARGET);
+    expect(store.getSnapshot()).toMatchObject({ ...TARGET, text: "draft", save: "unsaved" });
+    expect(api.fetchVideoCallDetails).toHaveBeenCalledOnce();
+    expect(api.updateVideoCallMetadata).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(NOTES_SAVE_AFTER_MS);
+    expect(store.getSnapshot()).toMatchObject({ ...TARGET, text: "draft", save: "saved" });
+  });
+
+  it("keeps the patient link when an older load or call snapshot arrives late", async () => {
+    const { store, api } = setup();
+    const staff = { ...TARGET, patientId: null };
+    api.fetchVideoCallDetails.mockResolvedValueOnce({ patient_id: null } as VideoCallDetails);
+    const loading = store.open(staff);
+    store.syncCall(TARGET);
+    await loading;
+    expect(store.getSnapshot()?.patientId).toBe(TARGET.patientId);
+    store.discard();
+    api.fetchVideoCallDetails.mockResolvedValueOnce({ patient_id: TARGET.patientId } as VideoCallDetails);
+    await store.open(staff);
+    store.syncCall(staff);
+    expect(store.getSnapshot()?.patientId).toBe(TARGET.patientId);
+  });
+
   it("saves once after a pause in typing", async () => {
     const { server, api, store } = setup("Alt");
     await store.open(TARGET);
