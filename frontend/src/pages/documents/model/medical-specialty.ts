@@ -17,10 +17,42 @@ export function categoriesWithoutSpecialties<T extends CategoryOption>(categorie
     );
 }
 
-export function medicalSpecialties<T extends CategoryOption>(categories: readonly T[]): T[] {
-  return categories
-    .filter(isMedicalSpecialty)
-    .sort((left, right) => (left.sort_order ?? 999) - (right.sort_order ?? 999) || left.key.localeCompare(right.key));
+/** The directory entries a document can be filed under; a switched-off one stays only where it is already chosen. */
+export function medicalSpecialtyOptions(
+  categories: readonly CategoryOption[],
+  current: string,
+  lang: "de" | "ru",
+): Array<{ value: string; label: string }> {
+  const options = categories
+    .filter(
+      (category) =>
+        isMedicalSpecialty(category) && (category.selectable !== false || category.key === current),
+    )
+    .map((category) => ({
+      value: category.key,
+      label: (lang === "de" ? category.label_de : category.label_ru) || category.label,
+    }))
+    .sort((left, right) => left.label.localeCompare(right.label, lang));
+  return current && !options.some((option) => option.value === current)
+    ? [{ value: current, label: current }, ...options]
+    : options;
+}
+
+/** A document's specialty as the directory names it. */
+export function documentSpecialtyLabel(
+  document: {
+    medical_specialty?: string | null;
+    medical_specialty_name_de?: string | null;
+    medical_specialty_name_ru?: string | null;
+  },
+  lang: string,
+  localizeCode: (code: string) => string,
+): string {
+  if (!document.medical_specialty) return "";
+  return (
+    (lang === "de" ? document.medical_specialty_name_de : document.medical_specialty_name_ru) ||
+    localizeCode(document.medical_specialty)
+  );
 }
 
 export function specialtyOfCategory(categoryKey: string, categories: readonly CategoryOption[]): string | null {

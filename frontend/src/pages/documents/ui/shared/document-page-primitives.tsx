@@ -17,11 +17,10 @@ import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { documentSelectClassName } from "../../appearance/document-tones";
 import {
-  documentCategoryOptionLabel,
   type DocumentsPageText,
   type DocumentsPageTranslations,
 } from "../../model/document-page-helpers";
-import { medicalSpecialties } from "../../model/medical-specialty";
+import { medicalSpecialtyOptions } from "../../model/medical-specialty";
 import type { CategoryOption, DocumentShare, ProviderOption } from "../../model/types";
 
 export function SpecialtySelect({
@@ -35,7 +34,6 @@ export function SpecialtySelect({
   lang: "de" | "ru";
   onChange: (value: string) => void;
 }) {
-  const specialties = medicalSpecialties(categories);
   return (
     <Field label={lang === "de" ? "Fachgebiet" : "Специализация"}>
       <NativeComboboxSelect
@@ -44,12 +42,9 @@ export function SpecialtySelect({
         className={documentSelectClassName}
       >
         <option value="">{lang === "de" ? "Nicht angegeben" : "Не указана"}</option>
-        {value && !specialties.some((item) => item.key === value) ? (
-          <option value={value}>{value}</option>
-        ) : null}
-        {specialties.map((specialty) => (
-          <option key={specialty.key} value={specialty.key}>
-            {documentCategoryOptionLabel(specialty, lang, false)}
+        {medicalSpecialtyOptions(categories, value, lang).map((specialty) => (
+          <option key={specialty.value} value={specialty.value}>
+            {specialty.label}
           </option>
         ))}
       </NativeComboboxSelect>

@@ -15615,3 +15615,124 @@ async fn medical_specialty_is_stored_apart_from_the_category() {
     assert_eq!(body["category"], "medical_prescription");
     assert!(body["medical_specialty"].is_null());
 }
+
+/// The specialty list of documents is the directory the office maintains
+/// (owner 2026-12-17): its names, additions and switched-off entries.
+#[tokio::test]
+async fn document_specialties_follow_the_specialization_directory() {
+    let Some((app, pool, admin_id, bearer)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("specialty-directory");
+    let unlinked: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ref_document_categories
+          WHERE parent_id = 'medical' AND level = 'subcategory'
+            AND specialization_id IS NULL AND replaced_by IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unlinked, 0);
+    let missing: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM medical_specializations entry
+          WHERE entry.deleted_at IS NULL AND NOT EXISTS (
+                SELECT 1 FROM ref_document_categories category
+                 WHERE category.specialization_id = entry.id)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(missing, 0);
+
+    let entry: Uuid = sqlx::query_scalar(
+        "INSERT INTO medical_specializations (code, name_en, name_de, name_ru)
+         VALUES ($1, 'Test', 'Testfach', 'Тестовая') RETURNING id",
+    )
+    .bind(&tag)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let key: String =
+        sqlx::query_scalar("SELECT id FROM ref_document_categories WHERE specialization_id = $1")
+            .bind(entry)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let category = async |key: &str| {
+        let (status, body) = json_request(
+            &app,
+            "GET",
+            "/api/v1/documents/meta/categories",
+            &bearer,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["key"] == key)
+            .cloned()
+            .unwrap()
+    };
+    let added = category(&key).await;
+    assert_eq!(added["label_de"], "Testfach");
+    assert_eq!(added["label_ru"], "Тестовая");
+    assert_eq!(added["selectable"], true);
+
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let document_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO documents (id, version_root_document_id, auto_name, art, category, medical_specialty, uploaded_by, patient_id)
+         VALUES ($1, $1, 'Befund', 'medical_befund', 'medical', $2, $3, $4)",
+    )
+    .bind(document_id)
+    .bind(&key)
+    .bind(admin_id)
+    .bind(patient_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE medical_specializations SET name_ru = 'Новое имя', is_active = false WHERE id = $1",
+    )
+    .bind(entry)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let renamed = category(&key).await;
+    assert_eq!(renamed["label_ru"], "Новое имя");
+    assert_eq!(renamed["selectable"], false);
+    for path in [
+        format!("/api/v1/patients/{patient_id}/documents"),
+        format!("/api/v1/documents?patient_id={patient_id}"),
+        format!("/api/v1/documents/{document_id}"),
+    ] {
+        let (status, body) = json_request(&app, "GET", &path, &bearer, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        let item = body.as_array().map_or(&body, |rows| &rows[0]);
+        assert_eq!(item["medical_specialty_name_ru"], "Новое имя", "{path}");
+        assert_eq!(item["medical_specialty_name_de"], "Testfach", "{path}");
+    }
+
+    // Trauma surgery shares its directory entry with orthopaedics.
+    assert_eq!(
+        category("medical_unfal").await["replaced_by"],
+        "medical_orthol"
+    );
+    let stored: String = sqlx::query_scalar(
+        "UPDATE documents SET medical_specialty = 'medical_unfal' WHERE id = $1 RETURNING medical_specialty",
+    )
+    .bind(document_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, "medical_orthol");
+    sqlx::query("UPDATE medical_specializations SET deleted_at = now() WHERE id = $1")
+        .bind(entry)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(category(&key).await["selectable"], false);
+}

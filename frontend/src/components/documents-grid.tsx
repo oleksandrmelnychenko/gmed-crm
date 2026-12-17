@@ -33,6 +33,7 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { uiText, useLang, type Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { documentPartyUploadTypeLabel } from "@/pages/documents/model/document-model";
+import { documentSpecialtyLabel } from "@/pages/documents/model/medical-specialty";
 import { isOutdatedCurrentVersion } from "@/pages/documents/model/outdated-document-version";
 import type { DocumentValidityStatus } from "@/pages/documents/model/document-validity";
 import {
@@ -66,6 +67,8 @@ import {
 export type DocumentsGridItem = {
   id: string;
   medical_specialty?: string | null;
+  medical_specialty_name_de?: string | null;
+  medical_specialty_name_ru?: string | null;
   auto_name: string;
   original_filename: string | null;
   document_language?: string | null;
@@ -690,13 +693,13 @@ export function DocumentsGrid({
     {
       id: "medical_specialty",
       label: lang === "de" ? "Fachgebiet" : "Специализация",
-      accessor: (item) => (item.medical_specialty ? localizeCode(item.medical_specialty) : ""),
+      accessor: (item) => documentSpecialtyLabel(item, lang, localizeCode),
       sortable: true,
       searchable: true,
       width: 160,
       render: (item) =>
         item.medical_specialty ? (
-          <span className="truncate text-xs text-foreground">{localizeCode(item.medical_specialty)}</span>
+          <span className="truncate text-xs text-foreground">{documentSpecialtyLabel(item, lang, localizeCode)}</span>
         ) : null,
     },
     {

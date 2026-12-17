@@ -278,6 +278,7 @@ pub(super) async fn list_patient_documents(
 
     let mut documents = nest_previous_document_versions(items);
     crate::routes::documents::attach_invoice_payer(&state, &auth, &mut documents).await?;
+    crate::routes::documents::attach_specialty_names(&state, &mut documents).await?;
     Ok(Json(documents))
 }
 

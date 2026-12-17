@@ -56,7 +56,7 @@ import { runWithFinally } from "../../model/async-task";
 import { orderCategoryTree } from "../../model/document-category-tree";
 import {
   categoriesWithoutSpecialties,
-  medicalSpecialties,
+  medicalSpecialtyOptions,
   specialtyOfCategory,
 } from "@/pages/documents/model/medical-specialty";
 import {
@@ -207,112 +207,14 @@ const COPY: Record<"de" | "ru", Copy> = {
   },
 };
 
-const SPECIALTIES = [
-  ["GASTRO", "Gastroenterologie", "Гастроэнтерология"],
-  ["ONKO", "Onkologie", "Онкология"],
-  ["KARDIO", "Kardiologie", "Кардиология"],
-  ["KARDCH", "Kardiochirurgie", "Кардиохирургия"],
-  ["DERMA", "Dermatologie", "Дерматология"],
-  ["DERMCH", "Dermatologische Chirurgie", "Дерматологическая хирургия"],
-  ["RAD", "Radiologie", "Радиология"],
-  ["LAB", "Labor", "Лабораторные исследования"],
-  ["HISTO/PATHO", "Histologie / Pathologie", "Гистология / патология"],
-  ["NEURO", "Neurologie", "Неврология"],
-  ["NEURCH", "Neurochirurgie", "Нейрохирургия"],
-  ["CHIR", "Chirurgie", "Хирургия"],
-  ["GYN", "Gynäkologie", "Гинекология"],
-  ["GYNCH", "Gynäkologische Chirurgie", "Гинекологическая хирургия"],
-  ["AUGE", "Ophthalmologie", "Офтальмология"],
-  ["AUGCH", "Ophthalmologische Chirurgie", "Офтальмологическая хирургия"],
-  ["HÄMAT", "Hämatologie", "Гематология"],
-  ["URO", "Urologie", "Урология"],
-  ["UROCH", "Urologische Chirurgie", "Урологическая хирургия"],
-  ["SCHLAF", "Schlafmedizin", "Медицина сна"],
-  ["ENDO", "Endokrinologie", "Эндокринология"],
-  ["ENDOCH", "Endokrine Chirurgie", "Эндокринная хирургия"],
-  ["VASK", "Gefäßchirurgie", "Сосудистая хирургия"],
-  ["ORTHOL", "Orthopädie", "Ортопедия"],
-  ["UNFAL", "Unfallchirurgie", "Травматология"],
-  ["MKG", "Mund-Kiefer-Gesichtschirurgie", "Челюстно-лицевая хирургия"],
-  ["DENT", "Zahnmedizin", "Стоматология"],
-  ["KFO", "Kieferorthopädie", "Ортодонтия"],
-  ["PLASTCHIR", "Plastische Chirurgie", "Пластическая хирургия"],
-  ["PÄD", "Kinderheilkunde", "Педиатрия"],
-  [
-    "PHYSIO/REHA",
-    "Physiotherapie / Rehabilitation",
-    "Физиотерапия / реабилитация",
-  ],
-  ["HNO", "Hals-Nasen-Ohren-Heilkunde", "Оториноларингология"],
-  ["INFEKT", "Infektiologie", "Инфектология"],
-  ["ANA", "Anästhesie", "Анестезиология"],
-  ["NEPHRO", "Nephrologie", "Нефрология"],
-  ["PSYCH", "Psychiatrie", "Психиатрия"],
-  ["PNEUMO/RESP", "Pneumologie", "Пульмонология"],
-  ["PROKTO", "Proktologie", "Проктология"],
-  ["RHEUM", "Rheumatologie", "Ревматология"],
-  ["GER", "Geriatrie", "Гериатрия"],
-  ["ALLMED", "Allgemeinmedizin", "Общая медицина"],
-] as const;
-
-const CANONICAL_SPECIALTY_KEYS: Record<string, string> = {
-  KARDIO: "medical_kardio",
-  GASTRO: "medical_gastro",
-  URO: "medical_uro",
-  LAB: "medical_lab",
-  "HISTO/PATHO": "medical_patho_histo",
-  RAD: "medical_radiology",
-};
-
-function specialtyKey(code: string) {
-  return (
-    CANONICAL_SPECIALTY_KEYS[code] ??
-    `medical_${code
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "")}`
-  );
-}
-
-function specialtyCategories(lang: "de" | "ru"): CategoryOption[] {
-  return SPECIALTIES.map(([code, de, ru], index) => ({
-    key: specialtyKey(code),
-    label: lang === "de" ? de : ru,
-    label_de: de,
-    label_en: ru,
-    is_medical: true,
-    level: "subcategory",
-    parent_key: "medical",
-    short_code: code,
-    access_category: "medical",
-    sort_order: 400 + index,
-  }));
-}
-
 function mergeCategories(
   categories: CategoryOption[],
   currentCategory: string,
-  lang: "de" | "ru",
 ) {
   const merged = categories.filter(
     (category) => category.selectable !== false || category.key === currentCategory,
   );
-  const knownKeys = new Set(categories.map((item) => item.key));
-  const knownCodes = new Set(
-    merged.map((item) => item.short_code?.toUpperCase()).filter(Boolean),
-  );
-  for (const specialty of specialtyCategories(lang)) {
-    if (
-      !knownKeys.has(specialty.key) &&
-      !knownCodes.has(specialty.short_code?.toUpperCase())
-    ) {
-      merged.push(specialty);
-      knownKeys.add(specialty.key);
-    }
-  }
-  if (currentCategory && !knownKeys.has(currentCategory)) {
+  if (currentCategory && !categories.some((item) => item.key === currentCategory)) {
     merged.unshift({
       key: currentCategory,
       label: currentCategory,
@@ -560,21 +462,17 @@ function PatientDocumentEditSheetContent({
   }, [activeDocumentId, canViewProviders, loadKey]);
 
   const mergedCategories = useMemo(
-    () => mergeCategories(categories, form?.category ?? "", lang),
-    [categories, form?.category, lang],
+    () => mergeCategories(categories, form?.category ?? ""),
+    [categories, form?.category],
   );
   const categoryOptions = useMemo(
     () => orderCategoryTree(categoriesWithoutSpecialties(mergedCategories)),
     [mergedCategories],
   );
-  const specialtyOptions = useMemo(() => {
-    const specialties = medicalSpecialties(mergedCategories);
-    const current = form?.medicalSpecialty ?? "";
-    if (current && !specialties.some((item) => item.key === current)) {
-      specialties.unshift({ key: current, label: current, label_de: current, depth: 0 });
-    }
-    return specialties;
-  }, [form?.medicalSpecialty, mergedCategories]);
+  const specialtyOptions = useMemo(
+    () => medicalSpecialtyOptions(categories, form?.medicalSpecialty ?? "", lang),
+    [categories, form?.medicalSpecialty, lang],
+  );
   const artOptions = useMemo(() => documentTypeOptions(arts, lang), [arts, lang]);
   const artLabel = (value: string) =>
     localizeDocumentCode(value, (key) => uiText(key, lang));
@@ -836,8 +734,8 @@ function PatientDocumentEditSheetContent({
                 >
                   <option value="">{copy.noSpecialty}</option>
                   {specialtyOptions.map((specialty) => (
-                    <option key={specialty.key} value={specialty.key}>
-                      {categoryLabel({ ...specialty, depth: 0 }, lang)}
+                    <option key={specialty.value} value={specialty.value}>
+                      {specialty.label}
                     </option>
                   ))}
                 </NativeComboboxSelect>

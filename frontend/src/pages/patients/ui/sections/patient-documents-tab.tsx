@@ -42,6 +42,7 @@ import {
   formatVersionDocumentNumber,
   FREE_TEXT_DOCUMENT_TEMPLATE_ID,
 } from "@/pages/documents/model/document-model";
+import { documentSpecialtyLabel } from "@/pages/documents/model/medical-specialty";
 import type { PatientOption as DocumentPatientOption } from "@/pages/documents/model/types";
 import {
   createDocumentPreviewObjectUrl,
@@ -834,13 +835,13 @@ export function PatientDocumentsTab({
         id: "medical_specialty",
         label: lang === "de" ? "Fachgebiet" : "Специализация",
         accessor: (doc) =>
-          doc.medical_specialty ? localizeDocumentCode(doc.medical_specialty, l) : "",
+          documentSpecialtyLabel(doc, lang, (code) => localizeDocumentCode(code, l)),
         sortable: true,
         width: 170,
         render: (doc) =>
           doc.medical_specialty ? (
             <span className="truncate text-xs text-foreground">
-              {localizeDocumentCode(doc.medical_specialty, l)}
+              {documentSpecialtyLabel(doc, lang, (code) => localizeDocumentCode(code, l))}
             </span>
           ) : (
             <span className="text-xs text-muted-foreground">{commonNotSet}</span>

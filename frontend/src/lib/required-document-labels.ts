@@ -242,6 +242,7 @@ export type DocumentCategoryLabelSource = {
   label?: string;
   label_de?: string;
   label_en?: string;
+  label_ru?: string | null;
   parent_key?: string | null;
   breadcrumb_label?: string;
   breadcrumb_label_de?: string;
@@ -257,6 +258,8 @@ export function localizeDocumentCategory(
     lang === "de"
       ? category.label_de || category.label || category.label_en || category.key
       : category.label || category.label_en || category.key;
+  // Only directory entries (medical specialties) carry a Russian name.
+  if (category.label_ru) return lang === "de" ? serverLabel : category.label_ru;
   const known = knownDocumentCodeLabel(category.key, l);
   const label = known ?? serverLabel;
   if (!withPath || !category.parent_key) return label;

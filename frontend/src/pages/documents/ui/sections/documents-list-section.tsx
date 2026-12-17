@@ -385,7 +385,7 @@ export function DocumentsListSection({
               className={cn(selectClassName, documentFilterControlClassName)}
             >
               <option value="">{text.allCategories}</option>
-              {categories.map((category) => (
+              {categories.filter((category) => !category.replaced_by).map((category) => (
                 <option key={category.key} value={category.key}>
                   {documentCategoryOptionLabel(category, lang, true)}
                 </option>

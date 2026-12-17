@@ -973,6 +973,9 @@ pub(super) async fn list_documents(
         if let Err(resp) = attach_invoice_payer(&state, &auth, &mut visible).await {
             return resp;
         }
+        if let Err(resp) = attach_specialty_names(&state, &mut visible).await {
+            return resp;
+        }
         return Json(visible).into_response();
     }
     let has_more = visible.len() > page_offset + page_limit
@@ -989,6 +992,9 @@ pub(super) async fn list_documents(
         return resp;
     }
     if let Err(resp) = attach_invoice_payer(&state, &auth, &mut items).await {
+        return resp;
+    }
+    if let Err(resp) = attach_specialty_names(&state, &mut items).await {
         return resp;
     }
     Json(json!({
@@ -1222,6 +1228,9 @@ pub(super) async fn get_document(
     if let Err(resp) =
         attach_invoice_payer(&state, &auth, std::slice::from_mut(&mut document)).await
     {
+        return resp;
+    }
+    if let Err(resp) = attach_specialty_names(&state, std::slice::from_mut(&mut document)).await {
         return resp;
     }
     Json(document).into_response()
@@ -1539,6 +1548,8 @@ pub(super) async fn list_document_categories(
                   c.access_category,
                   c.aliases,
                   c.selectable,
+                  c.name_ru,
+                  c.replaced_by,
                   parent.name_de AS parent_name_de,
                   parent.name_en AS parent_name_en
            FROM ref_document_categories c
@@ -1562,6 +1573,8 @@ pub(super) async fn list_document_categories(
                 json!({
                     "key": row.try_get::<String, _>("id").unwrap_or_default(),
                     "label": row.try_get::<String, _>("name_en").unwrap_or_default(),
+                    "label_ru": row.try_get::<Option<String>, _>("name_ru").unwrap_or_default(),
+                    "replaced_by": row.try_get::<Option<String>, _>("replaced_by").unwrap_or_default(),
                     "label_de": row.try_get::<String, _>("name_de").unwrap_or_default(),
                     "label_en": row.try_get::<String, _>("name_en").unwrap_or_default(),
                     "is_medical": row.try_get::<bool, _>("is_medical").unwrap_or(false),

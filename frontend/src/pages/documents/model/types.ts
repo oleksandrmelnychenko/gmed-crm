@@ -71,6 +71,8 @@ export type DocumentItem = {
   document_language: string | null;
   access_category: DocumentAccessCategory | null;
   medical_specialty?: string | null;
+  medical_specialty_name_de?: string | null;
+  medical_specialty_name_ru?: string | null;
   document_date: string | null;
   source_person: string | null;
   source_institution: string | null;
@@ -237,6 +239,8 @@ export type CategoryOption = {
   label: string;
   label_de?: string;
   label_en?: string;
+  label_ru?: string | null;
+  replaced_by?: string | null;
   is_medical?: boolean;
   description?: string | null;
   portal_group?: string;
