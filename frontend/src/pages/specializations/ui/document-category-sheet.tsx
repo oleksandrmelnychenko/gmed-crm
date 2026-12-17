@@ -17,6 +17,7 @@ import { sheetInputClass, sheetSelectClass } from "./specializations-primitives"
 export function DocumentCategorySheet({
   item,
   groups,
+  initialGroup,
   initialName,
   busy,
   lang,
@@ -26,6 +27,7 @@ export function DocumentCategorySheet({
 }: {
   item?: DirectoryCategory;
   groups: DirectoryCategory[];
+  initialGroup: string;
   initialName: string;
   busy: boolean;
   lang: Lang;
@@ -34,7 +36,7 @@ export function DocumentCategorySheet({
   onSave: (item: DirectoryCategory | undefined, draft: CategoryDraft) => Promise<void>;
 }) {
   const [initialDraft] = useState<CategoryDraft>(() => ({
-    parentKey: item?.parent_key ?? "",
+    parentKey: item?.parent_key ?? initialGroup,
     nameDe: item?.name_de ?? (lang === "de" ? initialName : ""),
     nameRu: item?.name_ru ?? (lang === "ru" ? initialName : ""),
     selectable: item?.selectable ?? true,
