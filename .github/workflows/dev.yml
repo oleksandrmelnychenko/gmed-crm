@@ -22,6 +22,9 @@ permissions:
 
 env:
   REGISTRY: ghcr.io
+  # Build records are artifacts, which fill the storage of the private
+  # repository.
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
 
 jobs:
   build-and-sign:
@@ -167,15 +170,20 @@ jobs:
           limit-severities-for-sarif: true
           output: trivy-dev-${{ matrix.name }}.sarif
 
-      - name: Keep the Trivy report
+      - name: Show the Trivy report
         if: always() && hashFiles(format('trivy-dev-{0}.sarif', matrix.name)) != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: trivy-dev-${{ matrix.name }}
-          path: trivy-dev-${{ matrix.name }}.sarif
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 30
+        env:
+          IMAGE_NAME: ${{ matrix.name }}
+          REPORT: trivy-dev-${{ matrix.name }}.sarif
+        run: |
+          set -euo pipefail
+          {
+            echo "## Trivy: ${IMAGE_NAME}"
+            jq -r '"Findings (HIGH and CRITICAL, fixable): \([.runs[].results[]?] | length)"' "$REPORT"
+            echo '```'
+            jq -r '.runs[].results[]? | "\(.ruleId)\n\(.message.text)\n"' "$REPORT"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       # cosign 3: Sigstore bundle as an OCI referrer. The DEV host needs
       # cosign 3 or newer to verify these (scripts/deploy-dev-current.sh).

@@ -18,6 +18,9 @@
 #        sudo git clone --depth 50 \
 #          https://github.com/oleksandrmelnychenko/gmed-crm.git \
 #          /opt/gmed/repo
+#      The repository is private: clone with a read-only deploy key. On a
+#      host that already has the clone, `deploy-prod.sh --repo-access`
+#      creates the key and switches `origin` to it.
 #
 # After that, run this script for every deploy:
 #   sudo /opt/gmed/repo/scripts/deploy-prod.sh
@@ -38,6 +41,7 @@ TMP_ENV=""
 IMPORT_BOOTSTRAP_DIRECTORY=false
 UPGRADE_ONLY=false
 DATA_CHECKS=false
+REPO_ACCESS=false
 
 if [[ "$#" -gt 1 ]]; then
   echo "ERROR: deploy-prod.sh accepts at most one argument." >&2
@@ -49,6 +53,8 @@ elif [[ "${1:-}" == "--upgrade-only" ]]; then
   UPGRADE_ONLY=true
 elif [[ "${1:-}" == "--data-checks" ]]; then
   DATA_CHECKS=true
+elif [[ "${1:-}" == "--repo-access" ]]; then
+  REPO_ACCESS=true
 elif [[ "$#" -eq 1 ]]; then
   echo "ERROR: unsupported deploy-prod.sh argument: $1" >&2
   exit 1
@@ -109,6 +115,35 @@ finish() {
 trap finish EXIT
 
 echo "deploy-prod started branch=$GIT_BRANCH repo=$REPO_DIR"
+
+# --repo-access: read access to the private GitHub repository, nothing else
+# (owner 2026-12-17). Creates the key of this host once; the private key never
+# leaves /etc/gmed. Prints the public key, which is added to the repository as
+# a deploy key WITHOUT write access. Run again after that: when GitHub accepts
+# the key, `origin` is switched to SSH. Until then the remote stays as it is.
+if [[ "$REPO_ACCESS" == "true" ]]; then
+  repo_key=/etc/gmed/repo_deploy_key
+  repo_known_hosts=/etc/gmed/github_known_hosts
+  repo_ssh_url=git@github.com:oleksandrmelnychenko/gmed-crm.git
+  repo_ssh_command="ssh -i $repo_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$repo_known_hosts"
+  if [[ ! -f "$repo_key" ]]; then
+    ssh-keygen -q -t ed25519 -N '' -C gmed-prod-read-only -f "$repo_key"
+  fi
+  chmod 600 "$repo_key"
+  # GitHub's published host key (https://api.github.com/meta, ssh_keys).
+  printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$repo_known_hosts"
+  chmod 644 "$repo_known_hosts"
+  echo "public key: $(cat "$repo_key.pub")"
+  if GIT_SSH_COMMAND="$repo_ssh_command" git -C "$REPO_DIR" ls-remote --exit-code "$repo_ssh_url" "refs/heads/$GIT_BRANCH" >/dev/null; then
+    git -C "$REPO_DIR" config core.sshCommand "$repo_ssh_command"
+    git -C "$REPO_DIR" remote set-url origin "$repo_ssh_url"
+    git -C "$REPO_DIR" fetch --quiet origin "$GIT_BRANCH"
+    echo "repository access: origin uses the deploy key"
+  else
+    echo "repository access: GitHub does not accept the key yet; origin unchanged"
+  fi
+  exit 0
+fi
 
 # --data-checks: READ-ONLY data-consistency checks, nothing else (owner
 # 2026-11-13). No pull into the working tree, no secrets decrypted, no

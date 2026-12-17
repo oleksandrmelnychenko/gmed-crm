@@ -19,6 +19,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Build records are artifacts, which fill the storage of the private
+  # repository.
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
+
 jobs:
   dev-deployment-script:
     runs-on: ubuntu-latest
