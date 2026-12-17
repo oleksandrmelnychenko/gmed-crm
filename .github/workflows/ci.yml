@@ -1,11 +1,19 @@
 name: CI
 
+# Two sizes (owner 2026-12-17: Actions minutes of the private repository are
+# limited). A push to main runs the short checks only: lint, type checks, unit
+# tests of the frontend and the parsers, audits, hygiene, compose files. The
+# full run (Rust tests, browser and live tests, images, Android, e-invoices)
+# is for pull requests and, before a release, is started by hand on main:
+#   gh workflow run ci.yml --ref main
+# release.yml skips its own gates only for a commit with a green full run.
 on:
   push:
     branches:
       - main
       - master
   pull_request:
+  workflow_dispatch:
 
 # No job here needs more than a read-only checkout: nothing is pushed,
 # commented on or uploaded to the Security tab. Without this block the token
@@ -16,7 +24,7 @@ permissions:
 # A newer push to the same branch or pull request supersedes the running CI.
 # Release builds (release.yml) are never cancelled.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -75,6 +83,7 @@ jobs:
   # its own throwaway PostgreSQL (scripts/ci-rust-tests.sh).
   rust-tests:
     name: rust-tests (${{ matrix.shard }}/3)
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -107,8 +116,8 @@ jobs:
       - name: Test
         run: bash scripts/ci-rust-tests.sh "${{ matrix.shard }}" 3 .github/workflows/ci.yml
 
-  # The required status check: green only when fmt, clippy and every test
-  # shard passed.
+  # The required status check: green only when fmt, clippy and, except on a
+  # push, every test shard passed.
   rust:
     if: always()
     needs: [rust-lint, rust-tests]
@@ -118,7 +127,9 @@ jobs:
         env:
           LINT: ${{ needs.rust-lint.result }}
           TESTS: ${{ needs.rust-tests.result }}
-        run: test "$LINT" = success && test "$TESTS" = success
+          # A push runs the short checks only.
+          EXPECTED: ${{ github.event_name == 'push' && 'skipped' || 'success' }}
+        run: test "$LINT" = success && test "$TESTS" = "$EXPECTED"
 
   rust-security:
     runs-on: ubuntu-latest
@@ -168,6 +179,7 @@ jobs:
   # and the payer link.
   frontend-browser:
     name: frontend-browser (${{ matrix.shard }}/4)
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -227,8 +239,8 @@ jobs:
           'payer-link\.spec\.ts'
           --shard=${{ matrix.shard }}/4
 
-  # The required status check: green only when the checks and every browser
-  # shard passed.
+  # The required status check: green only when the checks and, except on a
+  # push, every browser shard passed.
   frontend:
     if: always()
     needs: [frontend-checks, frontend-browser]
@@ -238,9 +250,12 @@ jobs:
         env:
           CHECKS: ${{ needs.frontend-checks.result }}
           BROWSER: ${{ needs.frontend-browser.result }}
-        run: test "$CHECKS" = success && test "$BROWSER" = success
+          # A push runs the short checks only.
+          EXPECTED: ${{ github.event_name == 'push' && 'skipped' || 'success' }}
+        run: test "$CHECKS" = success && test "$BROWSER" = "$EXPECTED"
 
   android:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -279,6 +294,7 @@ jobs:
         run: bash ./gradlew testDebugUnitTest lintDebug assembleRelease --no-daemon
 
   operations-live-e2e:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -430,7 +446,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [backend, frontend, clinical-document-parser, compose]
+        image: ${{ fromJSON(github.event_name == 'push' && '["compose"]' || '["backend", "frontend", "clinical-document-parser", "compose"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -466,7 +482,7 @@ jobs:
       # stage (the binary and the sources, not the large runtime layer).
       # Written from main only, the one branch a tag run can read caches of.
       - name: Keep the backend builder stage for the release build
-        if: matrix.image == 'backend' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: matrix.image == 'backend' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -669,6 +685,7 @@ jobs:
         run: test "$IMAGES" = success
 
   einvoice-validation:
+    if: github.event_name != 'push'
     # Outgoing e-invoices must pass the official EN 16931 / ZUGFeRD rules, not
     # only our own arithmetic. The samples come from the Rust unit tests.
     runs-on: ubuntu-latest

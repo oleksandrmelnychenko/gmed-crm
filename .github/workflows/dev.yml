@@ -1,6 +1,7 @@
 name: Dev Build
 
-# A successful CI run on main produces the deployable DEV image set. The
+# A successful full CI run on main (started by hand, see ci.yml) produces the
+# deployable DEV image set; the short run of a push does not. The
 # separate workflow identity is intentional: PROD accepts only images signed
 # by release.yml, so a DEV digest cannot be promoted accidentally.
 
@@ -31,6 +32,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 90

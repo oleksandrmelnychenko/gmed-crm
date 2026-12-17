@@ -40,10 +40,10 @@ env:
   DOCKER_BUILD_RECORD_UPLOAD: "false"
 
 jobs:
-  # CI (ci.yml) runs the same checks as most gates below, with the same
-  # commands, on every push to main. When CI already passed on this exact
+  # The full CI run (ci.yml started by hand on main) runs the same checks as most
+  # gates below, with the same commands. When it already passed on this exact
   # commit, those gates are not run a second time: the CI run is the gate.
-  # This job confirms such a run: a push to main of this commit, concluded
+  # This job confirms such a run: a manual run on main of this commit, concluded
   # success, and every CI job listed below green in its latest attempt.
   # Anything else (CI still running, cancelled by a newer push, failed, a job
   # renamed, an API error) leaves `passed` false, and every gate runs here as
@@ -59,7 +59,8 @@ jobs:
     outputs:
       passed: ${{ steps.check.outputs.passed }}
     steps:
-      - name: Find a green CI run of this commit
+      # Only the full run counts: a push to main runs the short checks.
+      - name: Find a green full CI run of this commit
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -90,16 +91,16 @@ jobs:
           set -uo pipefail
           verify() {
             local runs run_id run_url jobs missing=0 name conclusion
-            runs="$(gh api "repos/${REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=push&status=success&per_page=20")" || return 1
+            runs="$(gh api "repos/${REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=workflow_dispatch&status=success&per_page=20")" || return 1
             run_id="$(jq -r --arg repo "$REPOSITORY" --arg sha "$SHA" '
               [.workflow_runs[]
-               | select(.head_sha == $sha and .event == "push" and .head_branch == "main"
+               | select(.head_sha == $sha and .event == "workflow_dispatch" and .head_branch == "main"
                         and .conclusion == "success"
                         and .path == ".github/workflows/ci.yml"
                         and .head_repository.full_name == $repo)]
               | sort_by(.run_started_at) | last | .id // empty' <<<"$runs")" || return 1
             if [ -z "$run_id" ]; then
-              echo "No successful CI run of ${SHA} on main: every gate runs here."
+              echo "No successful full CI run of ${SHA} on main: every gate runs here."
               return 1
             fi
             run_url="https://github.com/${REPOSITORY}/actions/runs/${run_id}"
