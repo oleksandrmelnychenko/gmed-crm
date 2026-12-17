@@ -1364,6 +1364,29 @@ FROM medical_specializations s
 WHERE s.deleted_at IS NULL
 ORDER BY s.name_de;
 
+-- -----------------------------------------------------------------------------
+-- K. Directory of document categories (migration 20261217210000)
+-- -----------------------------------------------------------------------------
+
+-- K01 [BUG] Category without a German or Russian name, or an added one whose
+-- medical mark or access differs from its group. Ids: ref_document_categories.id.
+SELECT 'K01_document_category_incomplete' AS check_id, count(*) AS n,
+       (array_agg(c.id))[1:20] AS sample_ids
+FROM ref_document_categories c
+LEFT JOIN ref_document_categories g ON g.id = c.parent_id
+WHERE NULLIF(btrim(c.name_de), '') IS NULL
+   OR NULLIF(btrim(c.name_ru), '') IS NULL
+   OR (c.origin = 'custom'
+       AND (g.id IS NULL
+            OR c.is_medical IS DISTINCT FROM g.is_medical
+            OR c.access_category IS DISTINCT FROM g.access_category));
+
+-- K02 (INFO): how many categories of each kind there are.
+SELECT 'K02_document_categories_by_origin' AS check_id, origin, selectable, count(*) AS n
+FROM ref_document_categories
+GROUP BY origin, selectable
+ORDER BY origin, selectable;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
