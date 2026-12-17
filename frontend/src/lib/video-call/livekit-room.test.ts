@@ -36,6 +36,7 @@ class FakeRoom {
     isMicrophoneEnabled: false,
     isCameraEnabled: false,
     isScreenShareEnabled: false,
+    setScreenShareEnabled: vi.fn(async () => undefined),
     getTrackPublication: () => undefined,
     publishTrack: vi.fn(async () => undefined),
   };
@@ -87,6 +88,25 @@ describe("livekit room", () => {
     const tracks = room.getMediaStreams!((id) => id === "approved");
     expect(tracks.audioTracks.map((track) => track.id)).toEqual(["approved:microphone", "approved:screen_audio"]);
     expect(tracks.videoTracks.map((item) => item.userId)).toEqual(["approved", "approved"]);
+    await room.disconnect();
+  });
+
+  it("publishes native screen detail at up to 30 fps without changing camera defaults", async () => {
+    const room = await createLivekitRoom();
+    await room.connect("wss://gmed.test/livekit", "token-1");
+    const share = rooms[0].localParticipant.setScreenShareEnabled;
+    await room.setScreenShare(true);
+    expect(share).toHaveBeenCalledWith(
+      true,
+      { audio: true, resolution: { width: 0, height: 0 }, contentHint: "detail" },
+      {
+        screenShareEncoding: { maxBitrate: 8_000_000, maxFramerate: 30, priority: "medium" },
+        degradationPreference: "maintain-resolution",
+      },
+    );
+    expect(rooms[0].options).not.toHaveProperty("publishDefaults");
+    await room.setScreenShare(false);
+    expect(share).toHaveBeenLastCalledWith(false);
     await room.disconnect();
   });
 

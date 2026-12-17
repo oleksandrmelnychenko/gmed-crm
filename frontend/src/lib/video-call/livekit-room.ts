@@ -410,7 +410,20 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
 
     async setScreenShare(on) {
       if (closed || !connected) return;
-      await room.localParticipant.setScreenShareEnabled(on, on ? { audio: true } : undefined);
+      if (!on) {
+        await room.localParticipant.setScreenShareEnabled(false);
+      } else {
+        // LiveKit treats 0 × 0 as the native surface size. Avoid downscaling
+        // text before encoding, including a high-DPI window or a portrait display.
+        await room.localParticipant.setScreenShareEnabled(
+          true,
+          { audio: true, resolution: { width: 0, height: 0 }, contentHint: "detail" },
+          {
+            screenShareEncoding: { maxBitrate: 8_000_000, maxFramerate: 30, priority: "medium" },
+            degradationPreference: "maintain-resolution",
+          },
+        );
+      }
       sync();
     },
 
