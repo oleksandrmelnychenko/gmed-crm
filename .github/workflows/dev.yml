@@ -13,7 +13,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: dev-build
+  # The skipped run after a short CI must not cancel a running build.
+  group: dev-build-${{ github.event.workflow_run.event || github.event_name }}
   cancel-in-progress: true
 
 permissions:

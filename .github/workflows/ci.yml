@@ -7,6 +7,10 @@ name: CI
 # is for pull requests and, before a release, is started by hand on main:
 #   gh workflow run ci.yml --ref main
 # release.yml skips its own gates only for a commit with a green full run.
+#
+# With the repository variable CI_RUNNER set (scripts/ci-runner-pc.ps1) the
+# jobs of main run on the owner's PC, except Android and the images. Never for
+# pull requests and never while the repository is public.
 on:
   push:
     branches:
@@ -34,7 +38,7 @@ env:
 
 jobs:
   dev-deployment-script:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check deployment scripts syntax and unit tests
@@ -54,7 +58,7 @@ jobs:
   # fmt and clippy run beside the test shards: clippy only type-checks, so it
   # shares no build output with the tests and would only lengthen a shard.
   rust-lint:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     env:
       SQLX_OFFLINE: "true"
     steps:
@@ -69,6 +73,7 @@ jobs:
       # The same key in release.yml: a tag run can restore caches saved on
       # main, never those of an earlier tag (each tag run used to start cold).
       - name: Cache cargo
+        if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: rust-lint
@@ -84,7 +89,7 @@ jobs:
   rust-tests:
     name: rust-tests (${{ matrix.shard }}/3)
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -102,6 +107,7 @@ jobs:
           toolchain: "1.100"
 
       - name: Cache cargo
+        if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: rust-tests
@@ -121,7 +127,7 @@ jobs:
   rust:
     if: always()
     needs: [rust-lint, rust-tests]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: All Rust checks passed
         env:
@@ -132,7 +138,7 @@ jobs:
         run: test "$LINT" = success && test "$TESTS" = "$EXPECTED"
 
   rust-security:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -143,7 +149,7 @@ jobs:
           command: check
 
   frontend-checks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -180,7 +186,7 @@ jobs:
   frontend-browser:
     name: frontend-browser (${{ matrix.shard }}/4)
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -244,7 +250,7 @@ jobs:
   frontend:
     if: always()
     needs: [frontend-checks, frontend-browser]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: All frontend checks passed
         env:
@@ -295,7 +301,7 @@ jobs:
 
   operations-live-e2e:
     if: github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -308,6 +314,7 @@ jobs:
 
       # Shared with release.yml's frontend-live-gate (same debug backend).
       - name: Cache cargo
+        if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: live-backend
@@ -373,7 +380,7 @@ jobs:
           retention-days: 7
 
   clinical-document-parser:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: services/clinical-document-parser
@@ -415,7 +422,7 @@ jobs:
           --minimum-required-cohort-cases 1
 
   invoice-parser:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -677,7 +684,7 @@ jobs:
   containers:
     if: always()
     needs: [container-images]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: All container checks passed
         env:
@@ -688,7 +695,7 @@ jobs:
     if: github.event_name != 'push'
     # Outgoing e-invoices must pass the official EN 16931 / ZUGFeRD rules, not
     # only our own arithmetic. The samples come from the Rust unit tests.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     env:
       SQLX_OFFLINE: "true"
       MUSTANG_VERSION: 2.26.0
@@ -703,6 +710,7 @@ jobs:
           toolchain: "1.100"
 
       - name: Cache cargo
+        if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Set up Java
@@ -736,7 +744,7 @@ jobs:
           exit "$status"
 
   hygiene:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER != '' && github.event.repository.private && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
