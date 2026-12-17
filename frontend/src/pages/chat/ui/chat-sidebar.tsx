@@ -34,7 +34,9 @@ export function ChatSidebar({
   onRetryUsers,
   onRetryConversations,
   onSelectPeer,
+  conferences,
 }: {
+  conferences?: React.ReactNode;
   t: Translations;
   lang: Lang;
   isPatientUser: boolean;
@@ -172,6 +174,7 @@ export function ChatSidebar({
       ) : null}
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]">
+        {conferences}
         {loading ? (
           <div className="space-y-3 p-4" aria-label={t.common_loading} aria-busy="true">
             {[0, 1, 2, 3].map((item) => (
@@ -198,7 +201,7 @@ export function ChatSidebar({
             </Button>
           </div>
         ) : filteredConvos.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 px-5 py-10 text-center">
+          <div className="hidden flex-col items-center gap-3 px-5 py-10 text-center only:flex">
             <p className="text-sm text-muted-foreground">{t.chat_no_conversations}</p>
             <Button
               type="button"

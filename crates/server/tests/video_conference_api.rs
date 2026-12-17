@@ -1163,7 +1163,12 @@ async fn a_declined_colleague_is_rung_again_and_answers() {
             .contains(&interpreter)
     );
     invited_ago(&test.pool, call_id, interpreter, 60).await;
-    let before = Utc::now();
+    // The invitation uses PostgreSQL now(). Compare timestamps from the same
+    // clock even when the database runs in a VM with a different wall clock.
+    let before: chrono::DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&test.pool)
+        .await
+        .unwrap();
     let ringing_before = event_count(&test.pool, call_id, "video_call.ringing").await;
     let updated_before = event_count(&test.pool, call_id, "video_call.updated").await;
 
@@ -1171,7 +1176,7 @@ async fn a_declined_colleague_is_rung_again_and_answers() {
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(participant_state(&view, interpreter), "invited");
     assert_eq!(invited_by_of(&view, interpreter), json!(case.manager));
-    assert!(invited_at_of(&view, interpreter) >= before - chrono::Duration::seconds(1));
+    assert!(invited_at_of(&view, interpreter) >= before, "{view}");
     wait_for_events(
         &test.pool,
         call_id,

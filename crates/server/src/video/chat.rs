@@ -1,0 +1,328 @@
+//! One durable group per conference. Joining the media room (not an invitation,
+//! a token or permission to administer video history) establishes membership.
+use axum::{
+    Extension, Json, Router,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::Response,
+    routing::{get, post},
+};
+use chrono::{DateTime, Utc};
+use gmed_domain::access::capabilities::Capability;
+use gmed_domain::role::Role;
+use gmed_shared::crypto::Domain;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::Row;
+use uuid::Uuid;
+
+use super::{
+    access,
+    lifecycle::{self, CallRow},
+};
+use crate::{
+    audit::{self, AuditContext},
+    auth::middleware::AuthUser,
+    mail::coded,
+    routes::{me, patient_portal_closure, patients},
+    state::AppState,
+};
+
+pub(super) fn router() -> Router<AppState> {
+    Router::new()
+        .route("/video-calls/chats", get(list))
+        .route("/video-calls/{call_id}/chat", get(history).post(send))
+        .route("/video-calls/{call_id}/chat/read", post(read))
+}
+
+fn missing() -> Response {
+    coded(
+        StatusCode::NOT_FOUND,
+        "conference_chat_not_found",
+        "Conference chat not available",
+    )
+}
+
+fn failed(error: impl std::fmt::Display) -> Response {
+    tracing::error!(%error, "conference chat");
+    coded(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "conference_chat_failed",
+        "Conference chat unavailable",
+    )
+}
+
+#[derive(Serialize)]
+struct Thread {
+    id: Uuid,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    members: Value,
+    unread: i64,
+    #[serde(skip)]
+    joined: DateTime<Utc>,
+    #[serde(skip)]
+    patient_id: Option<Uuid>,
+    #[serde(skip)]
+    lead_id: Option<Uuid>,
+}
+
+// Keep checking the current patient / lead relationship after hangup. An
+// appointment's join window is not the lifetime of permission to read its history.
+async fn permitted(state: &AppState, auth: &AuthUser, call: &CallRow) -> Result<bool, Response> {
+    if let Some(patient) = call.patient_id {
+        if auth.role == Role::Patient && me::resolve_self_patient_id(state, auth).await? != patient
+        {
+            return Ok(false);
+        }
+        if patient_portal_closure::gate_for(state, patient)
+            .await?
+            .is_closed()
+        {
+            return Ok(false);
+        }
+        if let Err(error) = patients::ensure_patient_processing_not_restricted(state, patient).await
+        {
+            return if error.status().is_client_error() {
+                Ok(false)
+            } else {
+                Err(error)
+            };
+        }
+    }
+    if call.appointment_id.is_some() {
+        return access::user_can_read_ended_call(state, call, auth).await;
+    }
+    if call.patient_id.is_none() && call.lead_id.is_none() {
+        return Ok(access::counts_as_staff(auth.role));
+    }
+    let parties = access::load_parties(state, call).await?;
+    access::person_may_take_part(state, &parties, auth.user_id, auth.role, None).await
+}
+
+const PAGE: i64 = 30;
+async fn threads(
+    state: &AppState,
+    auth: &AuthUser,
+    id: Option<Uuid>,
+    offset: i64,
+) -> Result<(Vec<Thread>, bool), Response> {
+    if state.video.is_none() {
+        return Err(missing());
+    }
+    if access::counts_as_staff(auth.role) {
+        auth.require_capability(Capability::ChatUse)?;
+        auth.require_capability(Capability::VideoCallsUse)?;
+    }
+    let rows = sqlx::query(
+        r#"SELECT c.id, c.room_name, c.kind, c.appointment_id, c.patient_id, c.lead_id,
+            c.created_by, c.created_at, c.staff_joined_at, c.ended_at, c.end_reason, p.chat_joined_at,
+            COALESCE((SELECT m.created_at FROM video_call_chat_messages m
+                WHERE m.call_id=c.id AND m.created_at>=p.chat_joined_at ORDER BY seq DESC LIMIT 1),c.created_at) AS updated,
+            (SELECT count(*) FROM video_call_chat_messages m WHERE m.call_id=c.id
+                AND m.seq>p.chat_read_seq AND m.sender_id<>$1 AND m.created_at>=p.chat_joined_at) AS unread,
+            (SELECT jsonb_agg(jsonb_build_object('id',a.user_id,'name',u.name) ORDER BY a.chat_joined_at,a.user_id)
+                FROM video_call_participants a JOIN users u ON u.id=a.user_id
+                WHERE a.call_id=c.id AND a.chat_joined_at IS NOT NULL) AS members
+          FROM video_call_participants p JOIN video_calls c ON c.id=p.call_id
+          WHERE p.user_id=$1 AND p.chat_joined_at IS NOT NULL AND ($2::uuid IS NULL OR c.id=$2)
+            AND (c.kind='group' OR (c.kind='appointment' AND EXISTS
+              (SELECT 1 FROM video_call_participants x WHERE x.call_id=c.id OFFSET 2)))
+          ORDER BY updated DESC,c.id DESC LIMIT $3 OFFSET $4"#)
+        .bind(auth.user_id).bind(id).bind(PAGE+1).bind(offset)
+        .fetch_all(&state.db).await.map_err(failed)?;
+    let more = rows.len() > PAGE as usize;
+    let mut visible = Vec::new();
+    for row in rows.into_iter().take(PAGE as usize) {
+        let call = lifecycle::call_from_row(&row);
+        if !permitted(state, auth, &call).await? {
+            continue;
+        }
+        visible.push(Thread {
+            id: call.id,
+            created_at: call.created_at,
+            updated_at: row.get("updated"),
+            joined: row.get("chat_joined_at"),
+            members: row.get("members"),
+            unread: row.get("unread"),
+            patient_id: call.patient_id,
+            lead_id: call.lead_id,
+        });
+    }
+    Ok((visible, more))
+}
+
+async fn thread(state: &AppState, auth: &AuthUser, id: Uuid) -> Result<Thread, Response> {
+    threads(state, auth, Some(id), 0)
+        .await?
+        .0
+        .pop()
+        .ok_or_else(missing)
+}
+
+#[derive(Deserialize, Default)]
+struct ListQuery {
+    call_id: Option<Uuid>,
+    #[serde(default)]
+    offset: u32,
+}
+
+async fn list(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<Value>, Response> {
+    let offset = i64::from(q.offset);
+    let (items, more) = threads(&state, &auth, q.call_id, offset).await?;
+    Ok(Json(
+        json!({"items":items,"next":more.then_some(offset+PAGE)}),
+    ))
+}
+
+fn aad(id: Uuid, sender: Uuid, client: Uuid) -> String {
+    format!("video_call_chat:{id}:{sender}:{client}")
+}
+
+#[derive(Deserialize)]
+struct Cursor {
+    before: Option<i64>,
+    after: Option<i64>,
+}
+
+async fn history(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Extension(ctx): Extension<AuditContext>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<Cursor>,
+) -> Result<Json<Value>, Response> {
+    let group = thread(&state, &auth, id).await?;
+    let mut rows = sqlx::query(
+        r#"SELECT seq,sender_id,client_id,created_at,ciphertext,nonce,key_id
+           FROM video_call_chat_messages WHERE call_id=$1 AND created_at >= $2
+             AND ($3::bigint IS NULL OR seq<$3) AND ($4::bigint IS NULL OR seq>$4)
+           ORDER BY CASE WHEN $4::bigint IS NOT NULL THEN seq END ASC,seq DESC LIMIT 51"#,
+    )
+    .bind(id)
+    .bind(group.joined)
+    .bind(q.before)
+    .bind(q.after)
+    .fetch_all(&state.db)
+    .await
+    .map_err(failed)?;
+    let more = rows.len() > 50;
+    rows.truncate(50);
+    if q.after.is_none() {
+        rows.reverse();
+    }
+    if q.after.is_none() || !rows.is_empty() {
+        ctx.set_action("video_call_chat_viewed");
+        ctx.set_entity("video_call", id);
+    }
+    let mut messages = Vec::with_capacity(rows.len());
+    for row in rows {
+        let sender: Uuid = row.get("sender_id");
+        let client: Uuid = row.get("client_id");
+        let text = state
+            .message_keys
+            .decrypt_to_string_aad(
+                row.get::<&str, _>("key_id"),
+                Domain::DirectMessages,
+                aad(id, sender, client).as_bytes(),
+                row.get("ciphertext"),
+                row.get("nonce"),
+            )
+            .map_err(failed)?;
+        messages.push(
+            json!({"seq":row.get::<i64,_>("seq"),"sender_id":sender,"text":text,
+            "created_at":row.get::<DateTime<Utc>,_>("created_at")}),
+        );
+    }
+    Ok(Json(
+        json!({"thread":group,"messages":messages,"more":more}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Send {
+    client_id: Uuid,
+    text: String,
+}
+
+async fn send(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<Send>,
+) -> Result<Json<Value>, Response> {
+    let text = input.text.trim();
+    if text.is_empty() || text.contains('\0') || text.chars().count() > 4000 {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_chat_text",
+            "Expected 1–4000 characters",
+        ));
+    }
+    let group = thread(&state, &auth, id).await?;
+    let sender = auth.user_id;
+    let (ct, nonce, key) = state
+        .message_keys
+        .encrypt_str_aad(
+            Domain::DirectMessages,
+            aad(id, sender, input.client_id).as_bytes(),
+            text,
+        )
+        .map_err(failed)?;
+    let mut tx = state.db.begin().await.map_err(failed)?;
+    // Serialize with new joins and other sends: an incremental read must never
+    // miss a lower sequence number committed after a higher one.
+    let locked = lifecycle::lock_call(&mut tx, id)
+        .await
+        .map_err(failed)?
+        .ok_or_else(missing)?;
+    if locked.patient_id != group.patient_id || locked.lead_id != group.lead_id {
+        return Err(missing());
+    }
+    let seq:Option<i64>=sqlx::query_scalar(
+        "INSERT INTO video_call_chat_messages(call_id,sender_id,client_id,ciphertext,nonce,key_id)
+         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(call_id,sender_id,client_id) DO NOTHING RETURNING seq")
+        .bind(id).bind(sender).bind(input.client_id).bind(ct).bind(nonce).bind(key)
+        .fetch_optional(&mut *tx).await.map_err(failed)?;
+    if let Some(seq) = seq {
+        audit::write_in_transaction(
+            &mut tx,
+            &audit::domain_event(
+                "video_call_chat_message_sent",
+                Some(sender),
+                "video_call",
+                Some(id),
+                json!({"seq":seq}),
+            ),
+        )
+        .await
+        .map_err(failed)?;
+    }
+    tx.commit().await.map_err(failed)?;
+    Ok(Json(json!({"ok":true})))
+}
+
+#[derive(Deserialize)]
+struct Read {
+    seq: i64,
+}
+
+async fn read(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<Read>,
+) -> Result<StatusCode, Response> {
+    let group = thread(&state, &auth, id).await?;
+    sqlx::query(
+        "UPDATE video_call_participants SET chat_read_seq=$3
+         WHERE call_id=$1 AND user_id=$2 AND chat_read_seq<$3
+         AND EXISTS (SELECT 1 FROM video_call_chat_messages WHERE call_id=$1 AND seq=$3 AND created_at >= $4)")
+        .bind(id).bind(auth.user_id).bind(input.seq).bind(group.joined)
+        .execute(&state.db).await.map_err(failed)?;
+    Ok(StatusCode::NO_CONTENT)
+}

@@ -1,8 +1,11 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { ConferenceChat, ConferenceList, type ConferenceDrafts } from "@/components/video-call/conference-chat";
 import { MessageSquare, Paperclip } from "lucide-react";
 
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { cn } from "@/lib/utils";
+import { usePortalPatientId } from "@/lib/portal-patient-context";
+import { usePortalLang } from "@/lib/portal-i18n";
 
 import { useChatWorkspace } from "./model/use-chat-workspace";
 import { ChatComposer } from "./ui/chat-composer";
@@ -11,6 +14,7 @@ import { ChatSidebar } from "./ui/chat-sidebar";
 import { ChatThreadHeader } from "./ui/chat-thread-header";
 
 export function ChatPage() {
+  const [conferenceDrafts] = useState<ConferenceDrafts>(() => new Map());
   const workspaceRef = useRef<HTMLDivElement>(null);
   const messagesScrollRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -24,6 +28,10 @@ export function ChatPage() {
     composerRef,
     messageSearchInputRef,
   });
+
+  const portalPatient = usePortalPatientId(chat.myId);
+  const { portalLang } = usePortalLang();
+  const groupLang = chat.isPatientUser ? portalLang : chat.lang;
 
   if (!chat.canViewChat) {
     return (
@@ -49,7 +57,11 @@ export function ChatPage() {
         t={chat.t}
         lang={chat.lang}
         isPatientUser={chat.isPatientUser}
-        activePeer={chat.activePeer}
+        activePeer={chat.conferenceId || chat.activePeer}
+        conferences={chat.conferencesEnabled ? (
+          <ConferenceList key={[chat.myId, portalPatient].join("/")} myId={chat.myId} lang={groupLang} search={chat.search}
+            activeId={chat.conferenceId} onOpen={chat.openConference} />
+        ) : null}
         loading={chat.loading}
         conversationError={chat.conversationError}
         filteredConvos={chat.filteredConvos}
@@ -77,7 +89,7 @@ export function ChatPage() {
         data-testid="chat-message-panel"
         className={cn(
           "relative min-h-0 min-w-0 flex-1 flex-col",
-          chat.activePeer ? "flex" : "hidden md:flex",
+          chat.conferenceId || chat.activePeer ? "flex" : "hidden md:flex",
         )}
       >
         {chat.draggingFiles && chat.activePeer ? (
@@ -87,7 +99,10 @@ export function ChatPage() {
           </div>
         ) : null}
 
-        {!chat.activePeer ? (
+        {chat.conferenceId ? (
+          <ConferenceChat id={chat.conferenceId} myId={chat.myId} lang={groupLang}
+            drafts={conferenceDrafts} onClose={chat.closeConversation} />
+        ) : !chat.activePeer ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 text-muted-foreground">
             <MessageSquare className="size-12 opacity-30" />
             <p className="text-sm">{chat.t.chat_select_conversation}</p>

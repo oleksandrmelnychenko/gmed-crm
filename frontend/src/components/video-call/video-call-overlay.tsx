@@ -4,6 +4,7 @@ import {
   LoaderCircle,
   Lock,
   Maximize2,
+  MessageSquare,
   Mic,
   MicOff,
   Minimize2,
@@ -42,6 +43,8 @@ import {
 import { CallNoiseSelect } from "./call-noise-select";
 import { TrackView } from "./track-view";
 import { useCallClock, useCallScreen } from "./use-call-screen";
+import { conferenceTexts, hasConferenceChat } from "@/lib/video-call/conference-chat";
+import { ConferenceChat, ConferenceUnread, type ConferenceDrafts } from "./conference-chat";
 import { VideoCallNotesColumn } from "./video-call-notes";
 
 const VideoCallAddParticipant = lazy(() =>
@@ -59,6 +62,8 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
   const { snapshot, actions, texts } = screen;
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [drafts] = useState<ConferenceDrafts>(() => new Map());
   const call = snapshot.call;
   const open = Boolean(call) && isInCall(snapshot) && snapshot.view === "expanded";
   const staffTexts = screen.staffTexts;
@@ -101,6 +106,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
     }
   };
 
+  const chatOpen = chatId === call.id && hasConferenceChat(call);
   const ringingOut = snapshot.phase === "connected" && call.state === "ringing";
   const absent = absentParticipants(call, screen.meId);
   const share = snapshot.tiles.find((tile) => tile.kind === "screen" && !tile.isLocal)
@@ -262,7 +268,10 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
               ))}
             </div>
           )}
-          {staffTexts && screen.notesOpen ? (
+          {chatOpen && screen.meId ? (
+            <ConferenceChat id={call.id} myId={screen.meId} lang={screen.lang} drafts={drafts}
+              onClose={() => setChatId(null)} inCall />
+          ) : staffTexts && screen.notesOpen ? (
             <VideoCallNotesColumn texts={texts} staffTexts={staffTexts} onOpenRecord={() => actions.setView("panel")} />
           ) : null}
         </div>
@@ -283,7 +292,12 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-stretch justify-center gap-2">
+        <div
+          className={cn(
+            "flex flex-wrap items-stretch justify-center gap-2",
+            chatOpen && "max-sm:gap-1 max-sm:[&>button]:size-11 max-sm:[&>button]:min-w-11 max-sm:[&>button]:p-2 max-sm:[&>button>span:last-child]:sr-only",
+          )}
+        >
           <ControlButton
             label={snapshot.micOn ? texts.mic : texts.mic_off}
             icon={snapshot.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
@@ -314,6 +328,19 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
               onClick={() => void actions.enableAudio()}
             />
           ) : null}
+          {hasConferenceChat(call) && screen.meId ? (
+            <ControlButton
+              label={conferenceTexts(screen.lang).label}
+              icon={(
+                <span className="relative">
+                  <MessageSquare aria-hidden="true" className="size-4" />
+                  {!chatOpen && open && <ConferenceUnread key={call.id} id={call.id} />}
+                </span>
+              )}
+              variant={chatOpen ? "default" : "secondary"}
+              onClick={() => setChatId(chatOpen ? null : call.id)}
+            />
+          ) : null}
           {mayAdd && staffTexts ? (
             <ControlButton
               label={staffTexts.add_participant}
@@ -326,8 +353,11 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
             <ControlButton
               label={staffTexts.notes}
               icon={<NotebookPen aria-hidden="true" />}
-              variant={screen.notesOpen ? "default" : "secondary"}
-              onClick={screen.toggleNotes}
+              variant={!chatOpen && screen.notesOpen ? "default" : "secondary"}
+              onClick={() => {
+                setChatId(null);
+                if (!chatOpen || !screen.notesOpen) screen.toggleNotes();
+              }}
             />
           ) : null}
           {canToggleRecording ? (

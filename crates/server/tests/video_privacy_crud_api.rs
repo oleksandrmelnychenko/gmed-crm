@@ -1209,3 +1209,173 @@ async fn call_notes_go_into_the_medical_record_and_stay_linked_to_the_call() {
     assert_eq!(status, StatusCode::OK, "{details}");
     assert_eq!(details["clinical_entries"], json!([]));
 }
+
+#[tokio::test]
+async fn conference_chat_requires_actual_attendance_and_preserves_the_join_boundary() {
+    use gmed_server::video::lifecycle::record_join;
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "conf-chat").await;
+    let staff = seed_user(&test.pool, &unique_tag("chat-peer"), "interpreter").await;
+    seed_patient_assignment(&test.pool, case.patient, staff, test.admin_id).await;
+    let invited = sign_in(&test.pool, staff, "interpreter").await;
+    let manager = &case.manager_bearer;
+    let patient = &case.portal_bearer;
+    let scope = Some(case.patient);
+    let (status, body) = call_api(
+        &test.app,
+        "POST",
+        "",
+        manager,
+        Some(json!({"user_ids":[case.portal,staff]})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = call_id_of(&body);
+    let path = format!("/{id}/chat");
+    let msg = |text: &str| Some(json!({"text":text,"client_id":Uuid::new_v4()}));
+    assert_eq!(
+        call_api(&test.app, "GET", &path, manager, None, None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    record_join(&test.state, id, case.manager, "mgr", Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(
+        call_api(&test.app, "POST", &path, &invited, msg("not joined"), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let first = msg("Before patient");
+    for _ in 0..2 {
+        let (status, body) = call_api(&test.app, "POST", &path, manager, first.clone(), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    record_join(
+        &test.state,
+        id,
+        case.portal,
+        "patient",
+        Utc::now() - chrono::Duration::minutes(5),
+    )
+    .await
+    .unwrap();
+    let (status, body) = call_api(&test.app, "GET", &path, patient, None, scope).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["thread"]["members"].as_array().unwrap().len(), 2);
+    assert_eq!(body["messages"], json!([]));
+    assert_eq!(
+        call_api(&test.app, "POST", &path, manager, msg("Together"), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    record_join(&test.state, id, case.portal, "reconnect", Utc::now())
+        .await
+        .unwrap();
+    let (_, list) = call_api(&test.app, "GET", "/chats", patient, None, scope).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    assert_eq!(list["items"][0]["unread"], 1);
+    let (_, body) = call_api(&test.app, "GET", &path, patient, None, scope).await;
+    assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(body["messages"][0]["text"], "Together");
+    let seq = &body["messages"][0]["seq"];
+    assert_eq!(
+        call_api(
+            &test.app,
+            "POST",
+            &format!("{path}/read"),
+            patient,
+            Some(json!({"seq":seq})),
+            scope
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, list) = call_api(&test.app, "GET", "/chats", patient, None, scope).await;
+    assert_eq!(list["items"][0]["unread"], 0);
+    let (status, res) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{id}/end"),
+        manager,
+        Some(json!({})),
+        None,
+    )
+    .await;
+    assert!(status.is_success(), "{res}");
+    assert_eq!(
+        call_api(&test.app, "POST", &path, patient, msg("After call"), scope)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (_, history) = call_api(&test.app, "GET", &path, manager, None, None).await;
+    assert_eq!(history["messages"].as_array().unwrap().len(), 3);
+    let (_, delta) = call_api(
+        &test.app,
+        "GET",
+        &format!("{path}?after={seq}"),
+        manager,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(delta["messages"][0]["text"], "After call");
+    let (_, page) = call_api(
+        &test.app,
+        "GET",
+        &format!("{path}?before={seq}"),
+        patient,
+        None,
+        scope,
+    )
+    .await;
+    assert_eq!(page["messages"], json!([]));
+    let stored: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT ciphertext FROM video_call_chat_messages WHERE call_id=$1")
+            .bind(id)
+            .fetch_all(&test.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.len(), 3);
+    assert!(
+        stored
+            .iter()
+            .all(|v| !String::from_utf8_lossy(v).contains("Together"))
+    );
+    crate::video_calls_api::revoke_assignment(&test.pool, case.patient, case.manager).await;
+    assert_eq!(
+        call_api(&test.app, "GET", &path, manager, None, None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call_api(&test.app, "POST", &path, manager, msg("revoked"), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    sqlx::query("DELETE FROM video_calls WHERE id=$1")
+        .bind(id)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM video_call_chat_messages WHERE call_id=$1"
+        )
+        .bind(id)
+        .fetch_one(&test.pool)
+        .await
+        .unwrap(),
+        0
+    );
+}

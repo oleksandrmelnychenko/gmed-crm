@@ -30,6 +30,7 @@ vi.mock("lucide-react", () => {
       "LoaderCircle",
       "Lock",
       "Maximize2",
+      "MessageSquare",
       "Mic",
       "MicOff",
       "Minimize2",
@@ -97,6 +98,13 @@ afterEach(() => {
 });
 
 describe("VideoCallOverlayView", () => {
+  it("offers the shared thread to staff and portal attendees in a conference only", () => {
+    const call = makeCall({ kind: "group", participants: people(3) });
+    expect(buttonNames(overlay({ call }, { lang: "ru" }))).toContain("Чат конференции");
+    expect(buttonNames(overlay({ call }, { portal: true, lang: "en" }))).toContain("Conference chat");
+    expect(buttonNames(overlay({ call: makeCall() }, { lang: "ru" }))).not.toContain("Чат конференции");
+  });
+
   it("starts with the remote screen, promotes its presenter and restores the grid when sharing stops", () => {
     const share = makeTile({ key: "presenter:screen", kind: "screen" });
     const camera = makeTile();

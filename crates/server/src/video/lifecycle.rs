@@ -410,6 +410,18 @@ pub async fn record_join(
     .await?
     .rows_affected()
         > 0;
+    if inserted {
+        // The same call can grow from direct to group. Keep the first confirmed join
+        // even across reconnects, including the users who joined before it grew.
+        sqlx::query(
+            "UPDATE video_call_participants SET chat_joined_at = clock_timestamp()
+             WHERE call_id = $1 AND user_id = $2 AND chat_joined_at IS NULL",
+        )
+        .bind(call_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     Ok(inserted)
 }

@@ -73,6 +73,8 @@ export function useChatWorkspace({
   const [searchParams, setSearchParams] = useSearchParams();
   const myId = user?.id ?? "";
   const canViewChat = canAccessChat(user?.role);
+  const conferencesEnabled = Boolean(user?.video_calls_enabled);
+  const conferenceId = conferencesEnabled && !searchParams.has("peer") ? searchParams.get("conference") : null;
 
   const [chatState, dispatchChatState] = useReducer(
     chatPageReducer,
@@ -672,6 +674,7 @@ export function useChatWorkspace({
     setSearchParams(
       (current) => {
         const next = new URLSearchParams(current);
+        next.delete("conference");
         next.set("peer", userId);
         next.delete("name");
         next.delete("role");
@@ -682,12 +685,20 @@ export function useChatWorkspace({
     );
   };
 
+  const openConference = (callId: string) => {
+    ignoredRoutePeerRef.current = activePeerRef.current;
+    clearActiveConversation();
+    setShowNewChat(false);
+    setSearchParams({ conference: callId }, { replace: true });
+  };
+
   const closeConversation = () => {
     ignoredRoutePeerRef.current = activePeerRef.current;
     clearActiveConversation();
     setSearchParams(
       (current) => {
         const next = new URLSearchParams(current);
+        next.delete("conference");
         next.delete("peer");
         next.delete("name");
         next.delete("role");
@@ -961,6 +972,9 @@ export function useChatWorkspace({
     loadAttachmentBlob,
     openConversation,
     closeConversation,
+    conferencesEnabled,
+    conferenceId,
+    openConference,
     addPendingFiles,
     removePendingFile,
     handleSelectPatient,
