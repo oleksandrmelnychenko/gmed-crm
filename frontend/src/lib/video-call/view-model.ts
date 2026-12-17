@@ -19,6 +19,7 @@ export interface CallScreen {
   portal: boolean;
   meId: string | null;
   isStaff: boolean;
+  canChat: boolean;
   /** The open notes window belongs to this call (staff only). */
   notesOpen: boolean;
   /** Opens the notes of this call, or saves and closes them. */

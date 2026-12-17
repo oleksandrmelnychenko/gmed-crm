@@ -62,7 +62,7 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogDescription: ({ children }: { children?: ReactNode }) => <p>{children}</p>,
 }));
 
-function overlay(snapshot: Partial<VideoCallSnapshot>, options: { portal?: boolean; lang?: "ru" | "de" | "en" } = {}) {
+function overlay(snapshot: Partial<VideoCallSnapshot>, options: { portal?: boolean; canChat?: boolean; lang?: "ru" | "de" | "en" } = {}) {
   return renderToStaticMarkup(
     <VideoCallOverlayView screen={makeScreen({ view: "expanded", ...snapshot }, options)} now={61_000} />,
   );
@@ -102,6 +102,9 @@ describe("VideoCallOverlayView", () => {
     const call = makeCall({ kind: "group", participants: people(3) });
     expect(buttonNames(overlay({ call }, { lang: "ru" }))).toContain("Чат конференции");
     expect(buttonNames(overlay({ call }, { portal: true, lang: "en" }))).toContain("Conference chat");
+    const videoOnly = buttonNames(overlay({ call }, { portal: true, canChat: false, lang: "en" }));
+    expect(videoOnly).not.toContain("Conference chat");
+    expect(videoOnly).toContain("Leave");
     expect(buttonNames(overlay({ call: makeCall() }, { lang: "ru" }))).not.toContain("Чат конференции");
   });
 

@@ -1379,3 +1379,74 @@ async fn conference_chat_requires_actual_attendance_and_preserves_the_join_bound
         0
     );
 }
+
+#[tokio::test]
+async fn conference_chat_follows_portal_subscription_without_blocking_video() {
+    use gmed_server::video::lifecycle::record_join;
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "conf-tariff").await;
+    let staff = seed_user(&test.pool, &unique_tag("conf-staff"), "interpreter").await;
+    seed_patient_assignment(&test.pool, case.patient, staff, test.admin_id).await;
+    let manager = &case.manager_bearer;
+    let patient = &case.portal_bearer;
+    let scope = Some(case.patient);
+    let change_plan = |status: &'static str| {
+        sqlx::query("UPDATE patient_service_packages SET status=$2 WHERE patient_id=$1")
+            .bind(case.patient)
+            .bind(status)
+            .execute(&test.pool)
+    };
+    assert_eq!(change_plan("cancelled").await.unwrap().rows_affected(), 1);
+    let (status, body) = call_api(
+        &test.app,
+        "POST",
+        "",
+        manager,
+        Some(json!({"user_ids":[case.portal, staff]})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = call_id_of(&body);
+    for (user, token, session) in [
+        (case.manager, manager, "mgr"),
+        (case.portal, patient, "patient"),
+    ] {
+        let (status, body) = join(&test.app, token, id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        record_join(&test.state, id, user, session, Utc::now())
+            .await
+            .unwrap();
+    }
+    let path = format!("/{id}/chat");
+    let read = format!("{path}/read");
+    let msg = || Some(json!({"text":"Hello","client_id":Uuid::new_v4()}));
+    let (status, group) = call_api(&test.app, "GET", &path, manager, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{group}");
+    assert_eq!(group["thread"]["members"].as_array().unwrap().len(), 2);
+    for (method, route, payload) in [
+        ("GET", "/chats", None),
+        ("GET", path.as_str(), None),
+        ("POST", path.as_str(), msg()),
+        ("POST", read.as_str(), Some(json!({"seq":1}))),
+    ] {
+        let (status, body) = call_api(&test.app, method, route, patient, payload, scope).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["error"], "subscription_required");
+    }
+    change_plan("paused").await.unwrap();
+    let (status, body) = call_api(&test.app, "POST", &path, patient, msg(), scope).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call_api(&test.app, "GET", &path, patient, None, scope).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+    change_plan("cancelled").await.unwrap();
+    assert_eq!(
+        call_api(&test.app, "GET", &path, patient, None, scope)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+}

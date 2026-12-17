@@ -24,7 +24,7 @@ use crate::{
     audit::{self, AuditContext},
     auth::middleware::AuthUser,
     mail::coded,
-    routes::{me, patient_portal_closure, patients},
+    routes::{me, patient_portal_closure, patients, portal_subscription},
     state::AppState,
 };
 
@@ -113,6 +113,10 @@ async fn threads(
     if access::counts_as_staff(auth.role) {
         auth.require_capability(Capability::ChatUse)?;
         auth.require_capability(Capability::VideoCallsUse)?;
+    } else {
+        // The portal middleware exempts video calls so invited patients can
+        // join without a plan. Only the shared thread follows the chat gate.
+        portal_subscription::require_subscription_or_pause(state, auth).await?;
     }
     let rows = sqlx::query(
         r#"SELECT c.id, c.room_name, c.kind, c.appointment_id, c.patient_id, c.lead_id,

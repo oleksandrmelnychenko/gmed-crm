@@ -102,7 +102,7 @@ export function makeActions(): VideoCallStore {
 
 export function makeScreen(
   snapshot: Partial<VideoCallSnapshot> = {},
-  options: { lang?: VideoCallLang; portal?: boolean; isStaff?: boolean; meId?: string } = {},
+  options: { lang?: VideoCallLang; portal?: boolean; canChat?: boolean; isStaff?: boolean; meId?: string } = {},
 ): CallScreen {
   const lang = options.lang ?? "ru";
   const portal = options.portal ?? false;
@@ -115,6 +115,7 @@ export function makeScreen(
     portal,
     meId: options.meId ?? ME,
     isStaff: options.isStaff ?? true,
+    canChat: options.canChat ?? true,
     notesOpen: false,
     toggleNotes: vi.fn(),
     attach: () => () => undefined,

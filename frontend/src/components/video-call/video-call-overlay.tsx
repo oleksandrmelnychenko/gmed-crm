@@ -106,7 +106,8 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
     }
   };
 
-  const chatOpen = chatId === call.id && hasConferenceChat(call);
+  const chatAvailable = screen.canChat && hasConferenceChat(call);
+  const chatOpen = chatAvailable && chatId === call.id;
   const ringingOut = snapshot.phase === "connected" && call.state === "ringing";
   const absent = absentParticipants(call, screen.meId);
   const share = snapshot.tiles.find((tile) => tile.kind === "screen" && !tile.isLocal)
@@ -328,7 +329,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
               onClick={() => void actions.enableAudio()}
             />
           ) : null}
-          {hasConferenceChat(call) && screen.meId ? (
+          {chatAvailable && screen.meId ? (
             <ControlButton
               label={conferenceTexts(screen.lang).label}
               icon={(
