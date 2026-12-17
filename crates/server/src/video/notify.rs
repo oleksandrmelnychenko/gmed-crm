@@ -285,6 +285,36 @@ pub async fn ring_added(state: &AppState, call_id: Uuid, adder: Uuid, invitee: U
     deliver_ring(state, &call, &invitees, false).await;
 }
 
+/// A busy person gets a missed-call bell entry without a ringing event,
+/// e-mail or access to details about the other call.
+pub async fn busy(state: &AppState, call: &CallRow, caller: Uuid, users: &[Uuid]) {
+    if users.is_empty() {
+        return;
+    }
+    let patient_notices = cabinet_lists_notices(state, call.patient_id).await;
+    for &user_id in users {
+        let Some(rows) = ring_targets(state, call, caller, Some(user_id)).await else {
+            continue;
+        };
+        let Some(row) = rows.first() else { continue };
+        let portal = Role::parse(row.get::<&str, _>("role")) == Some(Role::Patient);
+        if portal && !patient_notices {
+            continue;
+        }
+        withdraw_invitation(state, call.id, user_id).await;
+        let params =
+            json!({"caller_name":row.get::<Option<String>,_>("inviter_name"),"silent":true});
+        let patient_id = if portal { call.patient_id } else { None };
+        match insert_notice(&state.db, user_id, MISSED, call.id, patient_id, &params).await {
+            Ok(Some(id)) => {
+                publish_notice_event(state, "notification.created", call.id, &[(id, user_id)]).await
+            }
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error,call_id=%call.id,"write busy call notice"),
+        }
+    }
+}
+
 /// Rings `invitee` again («Позвонить ещё раз»): replaces any prior
 /// `video_call_invite` row for `invitee` atomically inside the `FOR SHARE`
 /// lock on the open call row, so a concurrent close sees either the old or
@@ -316,7 +346,9 @@ async fn ring_targets(
     let is_appointment = call.kind == "appointment";
     // For appointment calls, a patient may have opened the waiting room first
     // (`created_by = patient_id`), so staff joining must still ring them.
-    let exclude_initiator = (!is_appointment).then_some(call.created_by).flatten();
+    let exclude_initiator = (!is_appointment && only.is_none())
+        .then_some(call.created_by)
+        .flatten();
     let rows = sqlx::query(
         r#"SELECT p.user_id, p.invited_by, u.role, u.name, u.email, u.preferred_language,
                   CASE
@@ -511,7 +543,7 @@ async fn write_invitations(
     let candidates: Vec<Uuid> = invitees.iter().map(|row| row.get("user_id")).collect();
     let still_invited: HashSet<Uuid> = sqlx::query_scalar::<_, Uuid>(
         "SELECT user_id FROM video_call_participants
-         WHERE call_id = $1 AND user_id = ANY($2) AND declined_at IS NULL",
+         WHERE call_id = $1 AND user_id = ANY($2) AND declined_at IS NULL AND NOT busy",
     )
     .bind(call.id)
     .bind(&candidates)

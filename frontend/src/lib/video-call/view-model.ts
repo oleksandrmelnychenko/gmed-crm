@@ -63,7 +63,7 @@ export function callerOf(call: VideoCall, meId: string | null): VideoCallPartici
 export interface AbsentParticipant {
   userId: string;
   name: string;
-  state: "invited" | "declined";
+  state: "invited" | "declined" | "left" | "busy";
   /** When they were last invited (the server's `invited_at`). */
   invitedAt: string;
 }
@@ -73,7 +73,7 @@ export function absentParticipants(call: VideoCall, meId: string | null): Absent
   const absent: AbsentParticipant[] = [];
   for (const p of call.participants) {
     if (p.user_id === meId) continue;
-    if (p.state === "invited" || p.state === "declined") {
+    if (p.state !== "present") {
       absent.push({ userId: p.user_id, name: p.name, state: p.state, invitedAt: p.invited_at });
     }
   }
@@ -108,11 +108,8 @@ export function canAddParticipant(snapshot: VideoCallSnapshot, meId: string | nu
 export const RING_AGAIN_AFTER_MS = 30_000;
 
 /**
- * Whether «Позвонить ещё раз» shows next to `person`: I am staff and in the
- * call, the person declined or no longer rings («Без ответа»), is not the
- * initiator, was rung at least 30 s ago (`GREATEST(invited_at, staff_joined_at)`),
- * and a decliner coming back would not make a seventh person. The server checks
- * all of it again.
+ * A departure releases the person for an immediate return invitation.
+ * All other retries respect the server cooldown and the six-person limit.
  */
 export function canRingAgain(
   snapshot: VideoCallSnapshot,
@@ -124,9 +121,13 @@ export function canRingAgain(
   const call = snapshot.call;
   if (!isStaff || meId === null || snapshot.phase !== "connected" || !call) return false;
   if (participantOf(call, meId)?.state !== "present") return false;
-  if (person.userId === call.initiator_user_id) return false;
+  if (person.userId === meId || !call.staff_joined_at) return false;
+  if (person.state === "left") return true;
+  const target = participantOf(call, person.userId);
+  if (person.userId === call.initiator_user_id && (!target?.invited_by || target.invited_by === person.userId)) return false;
   const started = ringStartedAt(call, person.invitedAt);
   if (started === null || !(now - started >= RING_AGAIN_AFTER_MS)) return false;
+  if (person.state === "busy") return true;
   if (person.state === "declined") {
     return call.participants.filter((p) => p.state !== "declined").length < MAX_PEOPLE_PER_CALL;
   }

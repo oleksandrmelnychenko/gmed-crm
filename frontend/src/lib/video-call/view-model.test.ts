@@ -92,6 +92,7 @@ describe("conference view model", () => {
     expect(absentParticipants(conference, ME)).toEqual([
       { userId: "u-dora", name: "Dora Test", state: "invited", invitedAt: INVITED },
       { userId: "u-emil", name: "Emil Test", state: "declined", invitedAt: INVITED },
+      { userId: "u-fritz", name: "Fritz Test", state: "left", invitedAt: INVITED },
     ]);
     // I am never listed, whatever my own state.
     const rung = makeCall({ participants: [person("u-anna", "Anna Test", "present"), person(ME, "Boris Test", "invited")] });
@@ -181,9 +182,12 @@ describe("conference view model", () => {
       true,
     );
 
-    // Never the initiator (the server never rings them).
+    // The original caller can be rung after a departure, never while present.
     const anna = { userId: "u-anna", name: "Anna Test", state: "invited" as const, invitedAt: INVITED };
     expect(canRingAgain(connected, ME, true, anna, later)).toBe(false);
+    expect(canRingAgain(connected, ME, true, { ...anna, state: "left" }, joined + 1)).toBe(true);
+    expect(canRingAgain(connected, ME, true, { ...emil, state: "busy" }, joined + 1)).toBe(false);
+    expect(canRingAgain(connected, ME, true, { ...emil, state: "busy" }, later)).toBe(true);
 
     // A decliner back would make a seventh person: not while six have not declined.
     const full = makeCall({

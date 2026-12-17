@@ -830,6 +830,10 @@ async fn adding_a_patient_sets_the_calls_patient_and_checks_every_staff_member()
     assert_eq!(view["kind"], "group");
     assert_eq!(call_patient(&test.pool, call_id).await, Some(case.patient));
 
+    assert_eq!(
+        post_action(&test.app, &case.manager_bearer, call_id, "end").await,
+        StatusCode::NO_CONTENT
+    );
     for role in ["billing", "it_admin"] {
         let (other, _) = assigned(&test, &case, "add-patient", role).await;
         let call_id = started_call(&test, &case.manager_bearer, &[other]).await;
@@ -842,6 +846,10 @@ async fn adding_a_patient_sets_the_calls_patient_and_checks_every_staff_member()
         assert_eq!(
             audit_count(&test.pool, call_id, "video_call_participant_added").await,
             0
+        );
+        assert_eq!(
+            post_action(&test.app, &case.manager_bearer, call_id, "end").await,
+            StatusCode::NO_CONTENT
         );
     }
 }
@@ -1321,7 +1329,7 @@ async fn ring_again_is_refused_to_whoever_may_not_and_for_whoever_cannot_be_rung
     let view = view_of(&test.app, manager, call_id).await;
     assert_eq!(participant_state(&view, interpreter), "declined");
 
-    // The initiator is never rung again: the CEO, in the call now, may not ring the manager who left.
+    // A staff member in the room may invite the initiator back after a departure.
     connect(&test, call_id, &[ceo]).await;
     sqlx::query(
         "UPDATE video_call_presence SET left_at = now()
@@ -1334,15 +1342,22 @@ async fn ring_again_is_refused_to_whoever_may_not_and_for_whoever_cannot_be_rung
     .unwrap();
     invited_ago(&test.pool, call_id, case.manager, 60).await;
     let (status, body) = ring(&test.app, &ceo_bearer, call_id, case.manager).await;
-    assert_code(
-        status,
-        &body,
-        StatusCode::CONFLICT,
-        "video_call_not_ringable",
-    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(participant_state(&body, case.manager), "invited");
     assert_eq!(
         audit_count(&test.pool, call_id, "video_call_participant_rung").await,
-        0
+        1
+    );
+    assert_eq!(
+        post_action(&test.app, manager, call_id, "decline").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        participant_state(
+            &view_of(&test.app, &ceo_bearer, call_id).await,
+            case.manager
+        ),
+        "declined"
     );
 
     // An ended call.
@@ -3297,7 +3312,7 @@ async fn a_lead_only_login_is_refused_by_video_calls_and_cannot_be_called() {
 }
 
 #[tokio::test]
-async fn ring_again_rejects_a_participant_who_already_entered_and_left() {
+async fn staff_can_reinvite_a_ceo_who_left_while_the_conference_continues() {
     let Some(test) = video_test().await else {
         return;
     };
@@ -3305,7 +3320,7 @@ async fn ring_again_rejects_a_participant_who_already_entered_and_left() {
     let (ceo, ceo_bearer) = colleague(&test, "ring-left", "ceo").await;
     let (concierge, _) = colleague(&test, "ring-left", "concierge").await;
     let call_id = started_call(&test, &manager_bearer, &[ceo, concierge]).await;
-    connect(&test, call_id, &[manager, ceo]).await;
+    connect(&test, call_id, &[manager, ceo, concierge]).await;
 
     assert_eq!(
         post_action(&test.app, &ceo_bearer, call_id, "leave").await,
@@ -3315,23 +3330,92 @@ async fn ring_again_rejects_a_participant_who_already_entered_and_left() {
         participant_state(&view_of(&test.app, &manager_bearer, call_id).await, ceo),
         "left"
     );
-    invited_ago(&test.pool, call_id, ceo, 60).await;
-
+    let (status, body) = ring(&test.app, &manager_bearer, call_id, ceo).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(participant_state(&body, ceo), "invited");
+    assert_eq!(body["participants"].as_array().unwrap().len(), 3);
     let (status, body) = ring(&test.app, &manager_bearer, call_id, ceo).await;
     assert_code(
         status,
         &body,
         StatusCode::CONFLICT,
-        "video_call_not_ringable",
+        "video_call_rung_recently",
     );
+    let (status, body) = join(&test.app, &ceo_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["token"].is_string());
+    lifecycle::record_join(&test.state, call_id, ceo, "ceo-return", Utc::now())
+        .await
+        .unwrap();
+    let view = view_of(&test.app, &manager_bearer, call_id).await;
+    assert_eq!(participant_state(&view, ceo), "present");
     assert_eq!(
         audit_count(&test.pool, call_id, "video_call_participant_rung").await,
-        0
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_second_caller_gets_busy_and_only_a_silent_notice_is_delivered() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (ceo, owner) = colleague(&test, "busy", "ceo").await;
+    let (peer, _) = colleague(&test, "busy", "interpreter").await;
+    let (_, caller) = colleague(&test, "busy", "patient_manager").await;
+    let (available, _) = colleague(&test, "busy", "concierge").await;
+    let first = started_call(&test, &owner, &[peer]).await;
+    connect(&test, first, &[ceo, peer]).await;
+
+    let (status, body) = create_with(&test.app, &caller, &[ceo], None).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let second = call_id_of(&body);
+    let (status, body) = join(&test.app, &caller, second).await;
+    assert_code(status, &body, StatusCode::CONFLICT, "video_call_busy");
+    assert!(body.get("token").is_none());
+    wait_for_events(&test.pool, second, "video_call.ended", 1).await;
+    assert_eq!(
+        notified(&test.pool, second, "video_call_missed").await,
+        vec![ceo]
+    );
+    assert!(
+        notified(&test.pool, second, "video_call_invite")
+            .await
+            .is_empty()
     );
     assert_eq!(
-        participant_state(&view_of(&test.app, &manager_bearer, call_id).await, ceo),
-        "left"
+        event_count(&test.pool, second, "video_call.ringing").await,
+        0
     );
+    assert!(end_state(&test.pool, second).await.0);
+    assert_eq!(
+        participant_state(&view_of(&test.app, &owner, first).await, ceo),
+        "present"
+    );
+
+    let group = started_call(&test, &caller, &[ceo, available]).await;
+    let view = view_of(&test.app, &caller, group).await;
+    assert_eq!(participant_state(&view, ceo), "busy");
+    assert_eq!(
+        notified(&test.pool, group, "video_call_missed").await,
+        vec![ceo]
+    );
+    assert_eq!(
+        notified(&test.pool, group, "video_call_invite").await,
+        vec![available]
+    );
+    let (status, body) = join(&test.app, &owner, group).await;
+    assert_code(
+        status,
+        &body,
+        StatusCode::CONFLICT,
+        "video_call_already_connected",
+    );
+    assert_eq!(
+        post_action(&test.app, &owner, first, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(join(&test.app, &owner, group).await.0, StatusCode::OK);
 }
 
 #[tokio::test]

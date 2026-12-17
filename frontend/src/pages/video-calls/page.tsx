@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { FileText, Film, PhoneCall, Trash2 } from "lucide-react";
+import { FileText, Film, PhoneCall, PhoneOff, Trash2 } from "lucide-react";
 
 import { Banner, PageHeader, Section } from "@/components/ui-shell";
+import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
@@ -15,6 +16,7 @@ import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { cn } from "@/lib/utils";
 import {
   deleteVideoCall,
+  endVideoCall,
   fetchRecentVideoCalls,
   type RecentVideoCall,
 } from "@/lib/video-call/api";
@@ -46,6 +48,9 @@ export interface VideoCallsPageViewProps {
   onNewCall: () => void;
   onJoin: (callId: string) => void;
   onExpand: () => void;
+  onEnd?: (callId: string) => Promise<void>;
+  onLeave?: () => void;
+  onDecline?: (callId: string) => void;
   onRetry: () => void;
   /** CRUD filter & row action props (optional for backwards compatibility in tests). */
   isCeo?: boolean;
@@ -75,6 +80,9 @@ export function VideoCallsPageView({
   onNewCall,
   onJoin,
   onExpand,
+  onEnd,
+  onLeave,
+  onDecline,
   onRetry,
   isCeo = false,
   scope = "mine",
@@ -91,6 +99,26 @@ export function VideoCallsPageView({
   deletingCallId = null,
 }: VideoCallsPageViewProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [endTarget, setEndTarget] = useState<{ id: string; name: string } | null>(null);
+  const [ending, setEnding] = useState(false);
+  async function confirmEnd() {
+    if (!endTarget || !onEnd || ending) return;
+    setEnding(true);
+    try {
+      await onEnd(endTarget.id);
+      setEndTarget(null);
+    } catch {
+      toast.error(staffTexts.end_failed);
+    } finally {
+      setEnding(false);
+    }
+  }
+  const stop = (id: string, name: string) => (
+    <Button type="button" size="sm" variant="destructive"
+      disabled={ending} onClick={() => setEndTarget({ id, name })}>
+      <PhoneOff aria-hidden="true" />{texts.end_for_all}
+    </Button>
+  );
   const idle = snapshot.phase === "idle";
   const mineInTab = isInCall(snapshot) ? (snapshot.call?.id ?? null) : null;
   const showToolbar = Boolean(
@@ -116,6 +144,10 @@ export function VideoCallsPageView({
         }
       />
 
+      <DirtyDismissConfirmDialog open={endTarget !== null} destructive
+        title={texts.end_for_all} message={[endTarget?.name, staffTexts.confirm_end].filter(Boolean).join(" · ")}
+        cancelLabel={staffTexts.cancel} confirmLabel={texts.end_for_all} confirmDisabled={ending}
+        onCancel={() => { if (!ending) setEndTarget(null); }} onConfirm={() => void confirmEnd()} />
       {snapshot.open.length > 0 ? (
         <Section title={staffTexts.running_now}>
           <ul className="grid gap-2">
@@ -127,24 +159,29 @@ export function VideoCallsPageView({
                 <span className="min-w-0 truncate text-sm font-medium text-foreground">
                   {otherPartyLabel(call, meId)}
                 </span>
-                {call.id === mineInTab ? (
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm text-muted-foreground">{staffTexts.in_call}</span>
-                    <Button type="button" size="sm" variant="outline" onClick={onExpand}>
-                      {texts.expand}
-                    </Button>
-                  </span>
-                ) : (
-                  <span className="flex flex-wrap items-center gap-2">
-                    {/* In it on another tab or device: «Присоединиться» moves it here. */}
-                    {meId !== null && participantOf(call, meId)?.state === "present" ? (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {call.id === mineInTab ? (
+                    <>
                       <span className="text-sm text-muted-foreground">{staffTexts.in_call}</span>
-                    ) : null}
-                    <Button type="button" size="sm" disabled={!idle} onClick={() => onJoin(call.id)}>
-                      {staffTexts.join}
-                    </Button>
-                  </span>
-                )}
+                      <Button type="button" size="sm" variant="outline" onClick={onExpand}>{texts.expand}</Button>
+                      {onLeave && <Button type="button" size="sm" variant="outline" onClick={onLeave}>{texts.leave}</Button>}
+                    </>
+                  ) : (
+                    <>
+                      {meId && participantOf(call, meId)?.state === "present" && (
+                        <span className="text-sm text-muted-foreground">{staffTexts.in_call}</span>
+                      )}
+                      {onDecline && meId && participantOf(call, meId)?.state === "invited" &&
+                        participantOf(call, meId)?.invited_by !== meId && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => onDecline(call.id)}>{texts.decline}</Button>
+                      )}
+                      <Button type="button" size="sm" disabled={!idle} onClick={() => onJoin(call.id)}>
+                        {meId && participantOf(call, meId)?.state === "left" ? texts.return : staffTexts.join}
+                      </Button>
+                    </>
+                  )}
+                  {onEnd && call.can_end && stop(call.id, otherPartyLabel(call, meId))}
+                </div>
               </li>
             ))}
           </ul>
@@ -237,7 +274,10 @@ export function VideoCallsPageView({
                 confirmingDelete={confirmDeleteId === call.id}
                 deleting={deletingCallId === call.id}
                 onOpenDetails={onOpenDetails}
-                onCallAgain={onCallAgain}
+                onCallAgain={call.outcome === "open" ? undefined : onCallAgain}
+                stop={onEnd && call.outcome === "open" && (scope === "mine" || call.outgoing ||
+                  call.people.some((p) => p.user_id === meId)) && !snapshot.open.some((c) => c.id === call.id)
+                  ? stop(call.id, call.people.map((p) => p.name).join(", ")) : null}
                 onRequestDelete={() => setConfirmDeleteId(call.id)}
                 onCancelDelete={() => setConfirmDeleteId(null)}
                 onConfirmDelete={() => {
@@ -255,6 +295,7 @@ export function VideoCallsPageView({
 
 function RecentRow({
   call,
+  stop,
   staffTexts,
   idle,
   confirmingDelete,
@@ -266,6 +307,7 @@ function RecentRow({
   onConfirmDelete,
 }: {
   call: RecentVideoCall;
+  stop: React.ReactNode;
   staffTexts: VideoCallStaffTexts;
   idle: boolean;
   confirmingDelete: boolean;
@@ -339,6 +381,7 @@ function RecentRow({
           )}
         </span>
 
+        {stop && <div className="relative z-10">{stop}</div>}
         {onCallAgain || canDelete ? (
           <div className="relative z-10 flex shrink-0 items-center gap-1">
             {onCallAgain && call.people.length > 0 ? (
@@ -444,6 +487,20 @@ function AccountVideoCallsPage() {
   const [hasRecordingOnly, setHasRecordingOnly] = useState(false);
 
   const requestSeq = useRef(0);
+  // A pre-join room or a CEO history entry may disappear without changing
+  // the number of active calls in this tab.
+  const hasOpenHistory = recent?.some((entry) => entry.outcome === "open");
+  useEffect(() => {
+    if (mode !== "page" || !hasOpenHistory) return;
+    const refresh = () => { if (!document.hidden) setReload((n) => n + 1); };
+    const handle = window.setInterval(refresh, 30_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(handle);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [mode, hasOpenHistory]);
+
   const openCount = call.snapshot.open.length;
   const previousOpenCount = useRef(openCount);
   const finished = call.snapshot.finished;
@@ -540,6 +597,15 @@ function AccountVideoCallsPage() {
         onNewCall={() => setDialogOpen(true)}
         onJoin={(id) => void call.actions.openPrejoin(id)}
         onExpand={() => call.actions.setView("expanded")}
+        onLeave={() => void call.actions.leave()}
+        onDecline={(id) => void call.actions.decline(id)}
+        onEnd={async (id) => {
+          // The selected row may be a different call. Never hang up the current one by mistake.
+          if (call.actions.getSnapshot().call?.id === id) await call.actions.endForAll();
+          else await endVideoCall(id);
+          await call.actions.refresh();
+          setReload((n) => n + 1);
+        }}
         onRetry={() => setReload((value) => value + 1)}
         onOpenDetails={setDetailCallId}
         onCallAgain={(row) =>

@@ -1,3 +1,4 @@
+import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
 import {
   Circle,
@@ -66,6 +67,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [endingId, setEndingId] = useState<string | null>(null);
   const [chatId, setChatId] = useState<string | null>(null);
   const [drafts] = useState<ConferenceDrafts>(() => new Map());
   const call = snapshot.call;
@@ -75,6 +77,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
     if (!open) {
       setMoreOpen(false);
       setDevicesOpen(false);
+      setEndingId(null);
     }
   }, [open]);
   const staffTexts = screen.staffTexts;
@@ -261,7 +264,9 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
               <li key={person.userId} className="flex min-w-0 items-center gap-2">
                 <span className="min-w-0 truncate">
                   {`${person.name} · ${
-                    person.state === "declined"
+                    person.state === "left" ? texts.participant_left
+                    : person.state === "busy" ? texts.busy
+                    : person.state === "declined"
                       ? texts.participant_declined
                       : stillRinging(call, person.invitedAt, now)
                         ? texts.calling
@@ -430,7 +435,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
                 label={texts.end_for_all}
                 icon={<PhoneOff aria-hidden="true" />}
                 variant="destructive"
-                onClick={() => void actions.endForAll()}
+                onClick={() => setEndingId(call.id)}
               />
             ) : null}
           </div>
@@ -446,6 +451,17 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
         </div>
         </div>
 
+        {staffTexts && call.can_end && (
+          <DirtyDismissConfirmDialog open={endingId === call.id} destructive
+            title={texts.end_for_all} message={staffTexts.confirm_end} cancelLabel={staffTexts.cancel}
+            confirmLabel={texts.end_for_all} onCancel={() => setEndingId(null)}
+            onConfirm={() => {
+              setEndingId(null);
+              if (actions.getSnapshot().call?.id === call.id) {
+                void actions.endForAll().catch(() => toast.error(staffTexts.end_failed));
+              }
+            }} />
+        )}
         {staffTexts && addOpen && mayAdd ? (
           <Suspense fallback={null}>
             <VideoCallAddParticipant

@@ -11,7 +11,7 @@ const KEYS = [
   "calling", "waiting_staff", "enter", "retry", "you", "return", "declined", "ended", "staff_left",
   "appointment_changed", "reconnecting", "device_denied", "camera_missing", "connect_failed", "call_full",
   "appointment_outside_window", "appointment_not_online", "lead_no_portal_access", "online", "join_call_short",
-  "notif_invite", "notif_missed", "notif_patient_waiting", "participant_declined", "participant_no_answer",
+  "notif_invite", "notif_missed", "notif_patient_waiting", "participant_declined", "participant_left", "busy", "leave_first", "participant_no_answer",
   "e2ee_active", "e2ee_unsupported", "record", "stop_recording", "recording_waiting_consent",
   "recording_active", "recording_uploading", "recording_consent_title", "recording_consent_body",
   "recording_consent_allow", "recording_consent_decline", "recording_withdraw_consent",
@@ -20,7 +20,7 @@ const KEYS = [
 
 const STAFF_KEYS = [
   "new_call", "call_people", "search", "patient", "not_allowed", "one_patient_only", "running_now",
-  "in_call", "join", "start_video_call", "recent", "no_calls", "outgoing", "incoming", "outcome_open", "outcome_missed",
+  "in_call", "confirm_end", "end_failed", "join", "start_video_call", "recent", "no_calls", "outgoing", "incoming", "outcome_open", "outcome_missed",
   "outcome_unanswered", "outcome_declined", "outcome_answered", "add_participant", "add",
   "too_many_people", "already_invited", "not_present", "cannot_add", "ring_again",
   "my_calls", "all_calls", "search_calls_placeholder", "filter_all", "filter_with_recording",

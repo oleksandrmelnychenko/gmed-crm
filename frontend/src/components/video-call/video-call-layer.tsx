@@ -88,6 +88,10 @@ function noticeText(
 
 function errorText(error: VideoCallError, texts: VideoCallTexts): string {
   switch (error) {
+    case "busy":
+      return texts.busy;
+    case "leave_first":
+      return texts.leave_first;
     case "call_full":
       return texts.call_full;
     case "e2ee_unsupported":

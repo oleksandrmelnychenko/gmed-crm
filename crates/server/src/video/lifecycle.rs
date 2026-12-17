@@ -414,8 +414,9 @@ pub async fn record_join(
         // The same call can grow from direct to group. Keep the first confirmed join
         // even across reconnects, including the users who joined before it grew.
         sqlx::query(
-            "UPDATE video_call_participants SET chat_joined_at = clock_timestamp()
-             WHERE call_id = $1 AND user_id = $2 AND chat_joined_at IS NULL",
+            "UPDATE video_call_participants SET chat_joined_at = COALESCE(chat_joined_at, clock_timestamp()),
+                joining_until=NULL, return_invited=false, busy=false
+             WHERE call_id = $1 AND user_id = $2",
         )
         .bind(call_id)
         .bind(user_id)
@@ -516,6 +517,15 @@ pub async fn record_leave(
         return Ok(LeaveOutcome::NotOpen);
     }
 
+    if session_id.is_none() {
+        sqlx::query(
+            "UPDATE video_call_participants SET joining_until=NULL WHERE call_id=$1 AND user_id=$2",
+        )
+        .bind(call_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
     let closed_rows = sqlx::query(
         r#"UPDATE video_call_presence
            SET left_at = GREATEST($4, joined_at)

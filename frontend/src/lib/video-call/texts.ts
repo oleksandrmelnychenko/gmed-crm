@@ -60,6 +60,9 @@ export interface VideoCallTexts {
   notif_patient_waiting: string;
   /** A participant who said no, next to their name. */
   participant_declined: string;
+  participant_left: string;
+  busy: string;
+  leave_first: string;
   /** A participant rung for more than two minutes without an answer. */
   participant_no_answer: string;
   /** End-to-end encryption badge label. */
@@ -133,6 +136,9 @@ const RU: VideoCallTexts = {
   notif_missed: "Пропущенный видеозвонок от {caller}",
   notif_patient_waiting: "Пациент ожидает видеозвонок",
   participant_declined: "Отклонено",
+  participant_left: "Вышел из звонка",
+  busy: "Занято",
+  leave_first: "Сначала выйдите из текущего звонка.",
   participant_no_answer: "Без ответа",
   e2ee_active: "E2EE",
   e2ee_unsupported: "Ваш браузер не поддерживает сквозное шифрование (E2EE) для видеозвонков",
@@ -202,6 +208,9 @@ const DE: VideoCallTexts = {
   notif_missed: "Verpasster Videoanruf von {caller}",
   notif_patient_waiting: "Patient wartet auf den Videoanruf",
   participant_declined: "Abgelehnt",
+  participant_left: "Anruf verlassen",
+  busy: "Besetzt",
+  leave_first: "Verlassen Sie zuerst den aktuellen Anruf.",
   participant_no_answer: "Nicht angenommen",
   e2ee_active: "E2EE",
   e2ee_unsupported: "Ihr Browser unterstützt keine Ende-zu-Ende-Verschlüsselung (E2EE) für Videoanrufe",
@@ -271,6 +280,9 @@ const EN: VideoCallTexts = {
   notif_missed: "Missed video call from {caller}",
   notif_patient_waiting: "Patient is waiting for the video call",
   participant_declined: "Declined",
+  participant_left: "Left the call",
+  busy: "Busy",
+  leave_first: "Leave the current call first.",
   participant_no_answer: "No answer",
   e2ee_active: "E2EE",
   e2ee_unsupported: "Your browser does not support end-to-end encryption (E2EE) for video calls",
@@ -340,6 +352,9 @@ const ES: VideoCallTexts = {
   notif_missed: "Videollamada perdida de {caller}",
   notif_patient_waiting: "El paciente espera la videollamada",
   participant_declined: "Rechazado",
+  participant_left: "Salió de la llamada",
+  busy: "Ocupado",
+  leave_first: "Sal primero de la llamada actual.",
   participant_no_answer: "Sin respuesta",
   e2ee_active: "E2EE",
   e2ee_unsupported: "Su navegador no admite el cifrado de extremo a extremo (E2EE) para videollamadas",
@@ -375,6 +390,8 @@ export interface VideoCallStaffTexts {
   one_patient_only: string;
   running_now: string;
   in_call: string;
+  confirm_end: string;
+  end_failed: string;
   join: string;
   start_video_call: string;
   recent: string;
@@ -459,6 +476,8 @@ const STAFF_RU: VideoCallStaffTexts = {
   one_patient_only: "В звонке может быть только один пациент",
   running_now: "Сейчас идёт",
   in_call: "Вы в звонке",
+  end_failed: "Не удалось завершить звонок для всех. Попробуйте ещё раз.",
+  confirm_end: "Все участники будут отключены. Чат и история сохранятся.",
   join: "Присоединиться",
   start_video_call: "Начать видеозвонок",
   recent: "Последние звонки",
@@ -537,6 +556,8 @@ const STAFF_DE: VideoCallStaffTexts = {
   one_patient_only: "Im Anruf kann nur ein Patient sein",
   running_now: "Läuft gerade",
   in_call: "Sie sind im Anruf",
+  end_failed: "Der Anruf konnte nicht für alle beendet werden. Bitte erneut versuchen.",
+  confirm_end: "Alle Teilnehmenden werden getrennt. Chat und Verlauf bleiben erhalten.",
   join: "Beitreten",
   start_video_call: "Videoanruf starten",
   recent: "Letzte Anrufe",

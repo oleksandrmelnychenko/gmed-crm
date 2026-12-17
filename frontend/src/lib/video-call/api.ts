@@ -12,7 +12,7 @@ export type VideoCallEndReason =
   | "staff_left"
   | "timeout"
   | "appointment_changed";
-export type VideoCallParticipantState = "invited" | "present" | "declined" | "left";
+export type VideoCallParticipantState = "invited" | "present" | "declined" | "left" | "busy";
 export type VideoCallRecordingConsent = "granted" | "declined";
 
 export interface VideoCallRecordingState {
@@ -27,7 +27,7 @@ export interface VideoCallParticipant {
   role: string;
   is_staff: boolean;
   state: VideoCallParticipantState;
-  /** Who invited this person (the initiator's own row names the initiator). */
+  /** Who last invited this person, including a return invitation to the initial caller. */
   invited_by: string | null;
   /** When this person was last invited (create, add, «Позвонить ещё раз»), RFC 3339. */
   invited_at: string;

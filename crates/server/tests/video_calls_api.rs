@@ -1053,6 +1053,20 @@ async fn a_parent_of_two_children_joins_the_call_about_the_child_not_selected() 
         json!(parent.to_string())
     );
 
+    // The manager and parent must be free for the call about the other child.
+    assert_eq!(
+        call_api(
+            &test.app,
+            "POST",
+            &format!("/{call_b}/end"),
+            &manager_bearer,
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
     // A call about child A is its own call; once the parent's assignment to
     // child A is revoked, it gives the parent no token.
     let (status, about_a) = create(&test.app, &manager_bearer, parent, Some(child_a)).await;

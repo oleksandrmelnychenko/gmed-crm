@@ -89,6 +89,25 @@ describe("VideoCallsPageView", () => {
     expect(buttonOf(busy, "Присоединиться")).toMatch(/\sdisabled=""/);
   });
 
+  it("separates leaving the current room, ending an authorized call and returning to a conference", () => {
+    const mine = makeCall({ id: "call-current", kind: "group", can_end: true });
+    const active = render({
+      snapshot: makeSnapshot({ phase: "connected", call: mine, open: [mine] }),
+      onEnd: vi.fn(), onLeave: vi.fn(),
+    });
+    expect(buttonOf(active, "Выйти")).not.toBe("");
+    expect(buttonOf(active, "Завершить для всех")).not.toBe("");
+    const left = { ...mine, can_end: false, participants: mine.participants.map((p) =>
+      p.user_id === ME ? { ...p, state: "left" as const } : p) };
+    const inactive = render({
+      snapshot: makeSnapshot({ phase: "idle", call: null, open: [left] }),
+      onEnd: vi.fn(), onLeave: vi.fn(),
+    });
+    expect(buttonOf(inactive, "Вернуться в звонок")).not.toBe("");
+    expect(buttonOf(inactive, "Завершить для всех")).toBe("");
+    expect(buttonOf(inactive, "Выйти")).toBe("");
+  });
+
   it("a_running_call_of_this_tab_offers_expand_not_join", () => {
     const mine = makeCall({ id: "call-1" });
     const html = render({ snapshot: makeSnapshot({ phase: "connected", call: mine, open: [mine] }) });

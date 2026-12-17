@@ -1599,6 +1599,20 @@ async fn minor_lead_calls_both_guardians_and_allows_leads_view_staff_addition() 
     assert_eq!(refused["code"], "video_call_invitees_not_allowed");
     assert_eq!(refused["refused_user_ids"], json!([billing]));
 
+    // End this scenario before the same people open their next room.
+    assert_eq!(
+        call_api(
+            &test.app,
+            "POST",
+            &format!("/{call_id}/end"),
+            &pm_bearer,
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
     // 3. Starting with 1 guardian then adding the 2nd guardian succeeds (NOT video_call_one_patient_only).
     let (status, one_guard) = call_api(
         &test.app,

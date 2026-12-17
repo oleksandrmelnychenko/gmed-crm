@@ -48,7 +48,7 @@ export function VideoCallAddParticipant({
   open: boolean;
   onClose: () => void;
   call: VideoCall;
-  actions: Pick<VideoCallStore, "addParticipant">;
+  actions: Pick<VideoCallStore, "addParticipant" | "ringAgain">;
   texts: VideoCallTexts;
   staffTexts: VideoCallStaffTexts;
   lang: "ru" | "de";
@@ -88,7 +88,7 @@ function AddParticipantForm({
   onDone,
 }: {
   call: VideoCall;
-  actions: Pick<VideoCallStore, "addParticipant">;
+  actions: Pick<VideoCallStore, "addParticipant" | "ringAgain">;
   texts: VideoCallTexts;
   staffTexts: VideoCallStaffTexts;
   lang: "ru" | "de";
@@ -116,7 +116,11 @@ function AddParticipantForm({
     setPatientRequired(false);
     setNotice(null);
     try {
-      await actions.addParticipant({ userId, patientId: selection.patientId });
+      if (call.participants.some((p) => p.user_id === userId && p.state === "left")) {
+        await actions.ringAgain(userId);
+      } else {
+        await actions.addParticipant({ userId, patientId: selection.patientId });
+      }
       onDone();
     } catch (error) {
       const refusal = callRefusal(error, texts, staffTexts);
@@ -140,7 +144,22 @@ function AddParticipantForm({
     }
   };
 
+  const departed = call.participants.filter((person) => person.state === "left");
   return (
+    <>
+      {departed.length > 0 && (
+        <ul className="max-h-36 space-y-1 overflow-auto">
+          {departed.map((person) => (
+            <li key={person.user_id} className="flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-1.5">
+              <span className="min-w-0 truncate text-sm">{person.name}</span>
+              <button type="button" disabled={busy} className="min-h-10 shrink-0 text-sm font-medium text-primary disabled:opacity-50"
+                onClick={() => void submit({ userIds: [person.user_id], patientId: null, portalUserId: null, portalHasPatientChoice: false })}>
+                {staffTexts.ring_again}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     <VideoCallPeoplePicker
       mode="one"
       texts={staffTexts}
@@ -155,5 +174,6 @@ function AddParticipantForm({
       retryLabel={texts.retry}
       onSubmit={(selection) => void submit(selection)}
     />
+    </>
   );
 }

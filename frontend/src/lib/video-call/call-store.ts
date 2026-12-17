@@ -50,6 +50,8 @@ export const RING_START_LIMIT_MS = 120_000;
 export type VideoCallPhase = "idle" | "prejoin" | "connecting" | "connected" | "reconnecting";
 export type VideoCallView = "panel" | "expanded";
 export type VideoCallError =
+  | "busy"
+  | "leave_first"
   | "device_denied"
   | "connect_failed"
   | "call_full"
@@ -196,6 +198,8 @@ export function mapCallApiError(error: unknown): VideoCallError {
   if (code === "appointment_outside_window") return "appointment_outside_window";
   if (code === "appointment_not_online") return "appointment_not_online";
   if (code === "video_call_lead_no_portal_access") return "lead_no_portal_access";
+  if (code === "video_call_busy") return "busy";
+  if (code === "video_call_already_connected") return "leave_first";
   if (code === "video_call_full") return "call_full";
   return "connect_failed";
 }
@@ -416,7 +420,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     call.state !== "ended" &&
     // The server rings only once a staff member is in.
     call.staff_joined_at !== null &&
-    (call.kind === "appointment" || call.initiator_user_id !== meId) &&
+    (call.kind === "appointment" || call.initiator_user_id !== meId ||
+      call.participants.some((p) => p.user_id === meId && p.invited_by && p.invited_by !== meId)) &&
     myState(call, meId) === "invited";
 
   const ringingForMe = (meId: string, now: number) =>
@@ -438,7 +443,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
 
   const computeIncoming = (): VideoCall[] => {
     const me = deps.me();
-    return me ? ringingForMe(me.id, deps.now()) : [];
+    if (!me || base.phase === "connected" || base.phase === "connecting" || base.phase === "reconnecting") return [];
+    return ringingForMe(me.id, deps.now());
   };
 
   const computeResumable = (): VideoCall | null => {
@@ -452,6 +458,10 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
           !leaving.has(call.id) &&
           !noResume.has(call.id) &&
           (myState(call, me.id) === "present" || call.id === stored),
+      ) ?? active.find((call) =>
+        call.kind !== "direct" && call.state !== "ended" && !leaving.has(call.id) &&
+        !noResume.has(call.id) && myState(call, me.id) === "left" &&
+        call.participants.some((p) => p.state === "present"),
       ) ?? null
     );
   };
@@ -694,7 +704,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     void releaseRoom();
     forget();
     handled.add(call ? ringKey(call, deps.me()?.id ?? null) : keyOf(callId));
-    publish({ ...outOfCall, error: null, notice: noticeFor(call, deps.me()?.id ?? null) });
+    const targets = call?.participants.filter((person) => person.user_id !== deps.me()?.id);
+    const busy = call?.initiator_user_id === deps.me()?.id && targets?.length && targets.every((p) => p.state === "busy");
+    publish({ ...outOfCall, error: busy ? "busy" : null, notice: busy ? null : noticeFor(call, deps.me()?.id ?? null) });
   };
 
   /** In the call on another device now, or removed from it: over in this tab, nothing to resume. */
@@ -813,6 +825,10 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       if (meId === null || !mayRingFor(call, meId)) continue;
       const key = ringKey(call, meId);
       ringable.add(key);
+      if (base.call?.id !== call.id && (inCall() || base.phase === "connecting")) {
+        quiet.add(key);
+        continue;
+      }
       if (firstSeen.has(key) || quiet.has(key)) continue;
       const start = ringStartedAt(call, participantInvitedAt(call, meId));
       const fresh = start === null || !(now - start > RING_START_LIMIT_MS);
@@ -927,7 +943,12 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         void releaseRoom();
         const back: Partial<BaseState> = { phase: "prejoin", micOn: false, camOn: false };
         const code = errorCode(error);
-        if (code === "video_call_waiting_for_staff") publish({ ...back, waitingForStaff: true });
+        if (code === "video_call_busy" || code === "video_call_already_connected") {
+          pendingChoice = null;
+          if (code === "video_call_busy") active = active.filter((entry) => entry.id !== call.id);
+          publish({ ...outOfCall, error: mapCallApiError(error), notice: null, finished: base.finished + 1 });
+          void refresh();
+        } else if (code === "video_call_waiting_for_staff") publish({ ...back, waitingForStaff: true });
         else if (code === "video_call_full") publish({ ...back, waitingForStaff: false, error: "call_full" });
         else if (code === "appointment_outside_window") {
           publish({ ...back, waitingForStaff: false, error: "appointment_outside_window" });
@@ -959,6 +980,14 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         // Left (or reset) while connecting: this room is not ours any more.
         void created.disconnect().catch(() => undefined);
         return;
+      }
+      // Invitations already pending in parallel must not start ringing
+      // again on hang-up, even if no intervening refresh ran.
+      const joiningUser = deps.me()?.id;
+      for (const other of active) {
+        if (other.id !== call.id && joiningUser && mayRingFor(other, joiningUser)) {
+          quiet.add(ringKey(other, joiningUser));
+        }
       }
       remember(call.id);
       handled.add(ringKey(base.call ?? call, deps.me()?.id ?? null));
@@ -993,8 +1022,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       !wasJoined &&
       !isAppointmentPatientWaiting &&
       meId !== null &&
-      call.initiator_user_id !== meId &&
-      myState(call, meId) === "invited";
+      mayRingFor(call, meId);
     const cancelsOwn =
       how === "leave" &&
       base.phase === "prejoin" &&
@@ -1025,11 +1053,13 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     forget();
     publish({ ...outOfCall, error: null, notice: null });
     await disconnecting;
+    let endFailure: unknown;
     try {
       if (how === "end") await deps.api.endVideoCall(call.id);
       else if (wasJoined || cancelsOwn) await deps.api.leaveVideoCall(call.id);
       else if (declines) await deps.api.declineVideoCall(call.id);
-    } catch {
+    } catch (error) {
+      if (how === "end") endFailure = error;
       /* The server closes a call nobody is in on its own (webhook, reconciler);
          a decline it refuses (`video_call_not_declinable`) changes nothing. */
     }
@@ -1038,6 +1068,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     await refresh();
     leaving.delete(call.id);
     publish({ finished: base.finished + 1 });
+    if (endFailure) throw endFailure;
   };
 
   deps.claim.onClaimed((callId, claimedKey) => {

@@ -858,7 +858,8 @@ describe("video call store", () => {
     const context = setup({ active: [makeCall(), makeCall({ id: "call-9" })] });
     const room = await connected(context);
     await context.store.refresh();
-    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["call-9"]);
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+    expect(context.store.getSnapshot().open.map((c) => c.id)).toEqual(expect.arrayContaining(["call-9"]));
 
     context.store.reset();
     await flush();
@@ -1018,6 +1019,33 @@ describe("video call store", () => {
     expect(snapshot.error).toBe("connect_failed");
     expect(snapshot.notice).toBeNull();
     expect(room.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["video_call_busy", "busy"],
+    ["video_call_already_connected", "leave_first"],
+  ])("releases the preview without opening a second room for %s", async (code, expected) => {
+    const context = setup({ active: [makeCall()] });
+    context.api.joinVideoCall.mockRejectedValueOnce(apiError(409, code));
+    await context.store.openPrejoin("call-1");
+    await context.store.enter({ mic: true, cam: true });
+    await flush();
+    expect(context.store.getSnapshot()).toMatchObject({ phase: "idle", error: expected, call: null });
+    expect(context.rooms[0].connect).not.toHaveBeenCalled();
+    expect(context.rooms[0].disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows the original caller to receive a new invitation from a colleague", async () => {
+    const call = makeConference({ initiator_user_id: STAFF_ME.id, participants: [
+      person(COLLEAGUE, true, "present", STAFF_ME.id),
+      person(STAFF_ME, true, "invited", COLLEAGUE.id, joinedAgo(1)),
+    ] });
+    const context = setup({ active: [call] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming.map((item) => item.id)).toEqual([call.id]);
+    await context.store.openPrejoin(call.id);
+    await context.store.leave();
+    expect(context.api.declineVideoCall).toHaveBeenCalledWith(call.id);
   });
 
   it("a_full_room_is_reported_as_call_full", async () => {
@@ -1680,7 +1708,8 @@ describe("video call store", () => {
       STAFF_ME.id,
       INTERPRETER.id,
     ]);
-    expect(context.store.getSnapshot().incoming.map((c) => c.id)).toEqual(["call-incoming-1"]);
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+    expect(context.store.getSnapshot().open.map((c) => c.id)).toEqual(expect.arrayContaining(["call-incoming-1"]));
 
     // 2. In-flight refresh running while ringAgain resolves.
     const activeRefresh2 = deferred<VideoCall[]>();
@@ -1721,7 +1750,8 @@ describe("video call store", () => {
         .open.find((c) => c.id === "call-1")
         ?.participants.find((p) => p.user_id === INTERPRETER.id)?.invited_at,
     ).toBe(reRungAt);
-    expect(context.store.getSnapshot().incoming.map((c) => c.id)).toEqual(["call-incoming-1", "call-incoming-2"]);
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+    expect(context.store.getSnapshot().open.map((c) => c.id)).toEqual(expect.arrayContaining(["call-incoming-1", "call-incoming-2"]));
   });
 
   it("open_calls_are_in_the_snapshot", async () => {
@@ -1747,7 +1777,7 @@ describe("video call store", () => {
     expect(context.store.getSnapshot().open.map((call) => call.id)).toEqual(["conf-5"]);
   });
 
-  it("leaving_a_conference_that_goes_on_keeps_it_open_but_offers_nothing", async () => {
+  it("leaving_a_running_conference_offers_a_manual_return_without_ringing", async () => {
     const conference = makeConference({
       participants: [
         person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
@@ -1778,8 +1808,10 @@ describe("video call store", () => {
     expect(snapshot.phase).toBe("idle");
     expect(snapshot.notice).toBeNull();
     expect(snapshot.incoming).toEqual([]);
-    expect(snapshot.resumable).toBeNull();
+    expect(snapshot.resumable?.id).toBe("conf-1");
     expect(snapshot.open.map((call) => call.id)).toEqual(["conf-1"]);
+    await context.store.openPrejoin("conf-1");
+    expect(context.store.getSnapshot().phase).toBe("prejoin");
   });
 
   it("the snapshot keeps its identity until something changes", async () => {

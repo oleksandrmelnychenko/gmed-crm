@@ -65,7 +65,7 @@ pub struct ParticipantView {
     pub name: String,
     pub role: String,
     pub is_staff: bool,
-    /// `invited` | `present` | `declined` | `left`.
+    /// `invited` | `present` | `declined` | `left` | `busy`.
     pub state: &'static str,
     /// Who invited this person: the initiator, or whoever added them to the
     /// running call (the initiator's own row names the initiator).
@@ -237,7 +237,7 @@ where
 {
     let rows = sqlx::query(
         r#"SELECT p.user_id, p.invited_by, p.invited_at, u.name, u.role,
-                  p.declined_at IS NOT NULL AS declined,
+                  p.declined_at IS NOT NULL AS declined, p.return_invited, p.busy,
                   p.recording_consent,
                   c.recording_requested_by,
                   c.recording_requested_at,
@@ -297,10 +297,12 @@ where
                 role,
                 state: if present {
                     "present"
-                } else if entered {
-                    "left"
+                } else if row.get::<bool, _>("busy") {
+                    "busy"
                 } else if declined {
                     "declined"
+                } else if entered && !row.get::<bool, _>("return_invited") {
+                    "left"
                 } else {
                     "invited"
                 },
@@ -1661,6 +1663,50 @@ async fn get_call(
     Ok(Json(view_for(&state, &call, &auth).await?).into_response())
 }
 
+/// Serialize simultaneous joins, including the gap between issuing a token
+/// and LiveKit confirming attendance. Always lock in user order.
+async fn busy_elsewhere(
+    tx: &mut sqlx::PgConnection,
+    id: Uuid,
+    users: &[Uuid],
+) -> Result<Vec<Uuid>, Response> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('video-join:' || u::text, 0))
+         FROM unnest($1::uuid[]) AS u ORDER BY u",
+    )
+    .bind(users)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| failed(e, "lock video join slots"))?;
+    sqlx::query_scalar(
+        "SELECT DISTINCT p.user_id FROM video_call_participants p
+         JOIN video_calls c ON c.id=p.call_id
+         WHERE p.user_id = ANY($2) AND p.call_id<>$1 AND c.ended_at IS NULL
+           AND (p.joining_until > clock_timestamp() OR EXISTS (
+             SELECT 1 FROM video_call_presence pr WHERE pr.call_id=p.call_id
+             AND pr.user_id=p.user_id AND pr.left_at IS NULL))",
+    )
+    .bind(id)
+    .bind(users)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| failed(e, "check other live calls"))
+}
+
+async fn mark_busy(tx: &mut sqlx::PgConnection, id: Uuid, busy: &[Uuid]) -> Result<(), Response> {
+    if !busy.is_empty() {
+        sqlx::query(
+            "UPDATE video_call_participants SET busy=true WHERE call_id=$1 AND user_id=ANY($2)",
+        )
+        .bind(id)
+        .bind(busy)
+        .execute(tx)
+        .await
+        .map_err(|e| failed(e, "mark busy video invitees"))?;
+    }
+    Ok(())
+}
+
 /// `POST /video-calls/{id}/join`: creates the LiveKit room explicitly (for
 /// `room.auto_create: false`), binds the participant's `session_family_id`,
 /// ensures the per-call E2EE media key, and returns a short-lived 45s join
@@ -1753,6 +1799,24 @@ async fn join_call(
             "The video call is full",
         ));
     }
+    let first_ring = is_staff && call.staff_joined_at.is_none();
+    let targets =
+        if first_ring {
+            sqlx::query_scalar::<_, Uuid>(
+            "SELECT user_id FROM video_call_participants WHERE call_id=$1 AND declined_at IS NULL"
+        ).bind(call.id).fetch_all(&mut *tx).await.map_err(|e| failed(e, "load video join slots"))?
+        } else {
+            vec![auth.user_id]
+        };
+    let busy = busy_elsewhere(&mut tx, call.id, &targets).await?;
+    if busy.contains(&auth.user_id) {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_already_connected",
+            "Leave the current call first",
+        ));
+    }
+    mark_busy(&mut tx, call.id, &busy).await?;
     // The first staff join is what rings the others.
     let rings = is_staff
         && sqlx::query(
@@ -1765,14 +1829,34 @@ async fn join_call(
         .map_err(|error| failed(error, "record first staff join"))?
         .rows_affected()
             > 0;
+    if rings && call.kind != "appointment" && !busy.is_empty() && busy.len() + 1 == targets.len() {
+        let closed = close_call_in_tx(&mut tx, call.id, EndReason::Missed, Some(auth.user_id))
+            .await
+            .map_err(|e| failed(e, "close busy video call"))?
+            .ok_or_else(call_ended)?;
+        tx.commit()
+            .await
+            .map_err(|e| failed(e, "commit busy video call"))?;
+        tokio::spawn(async move {
+            notify::busy(&state, &closed, auth.user_id, &busy).await;
+            lifecycle::after_close(&state, &closed).await;
+        });
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "video_call_busy",
+            "The other participants are busy",
+        ));
+    }
     sqlx::query(
         "UPDATE video_call_participants
-         SET declined_at = NULL, session_family_id = $3
+         SET declined_at = NULL, session_family_id = $3, busy = false,
+             joining_until = clock_timestamp() + make_interval(secs => $4)
          WHERE call_id = $1 AND user_id = $2",
     )
     .bind(call.id)
     .bind(auth.user_id)
     .bind(auth.family_id)
+    .bind(super::token::JOIN_TOKEN_SECONDS as f64)
     .execute(&mut *tx)
     .await
     .map_err(|error| failed(error, "bind session family on video call join"))?;
@@ -1800,8 +1884,10 @@ async fn join_call(
     // would never come again once `staff_joined_at` is set.
     let notices_state = state.clone();
     let (call_id, joiner) = (call.id, auth.user_id);
+    let call_for_notices = call.clone();
     tokio::spawn(async move {
         if rings {
+            notify::busy(&notices_state, &call_for_notices, joiner, &busy).await;
             notify::ring(&notices_state, call_id, joiner).await;
         }
         notify::changed(&notices_state, call_id).await;
@@ -2088,6 +2174,8 @@ async fn add_participant(
         )
         .await
         .map_err(|error| failed(error, "audit video call participant added"))?;
+        let busy = busy_elsewhere(&mut tx, locked_call.id, &[body.user_id]).await?;
+        mark_busy(&mut tx, locked_call.id, &busy).await?;
         let reloaded = lifecycle::load_call(&mut tx, locked_call.id)
             .await
             .map_err(|error| failed(error, "reload video call"))?
@@ -2095,10 +2183,10 @@ async fn add_participant(
         tx.commit()
             .await
             .map_err(|error| failed(error, "commit video call add"))?;
-        committed_call = Some(reloaded);
+        committed_call = Some((reloaded, busy));
         break;
     }
-    let Some(call) = committed_call else {
+    let Some((call, busy)) = committed_call else {
         return Err(coded(
             StatusCode::CONFLICT,
             "video_call_changed",
@@ -2108,8 +2196,13 @@ async fn add_participant(
     // Detached, like the first ring: a dropped request must not lose it.
     let notices_state = state.clone();
     let (adder, invitee) = (auth.user_id, body.user_id);
+    let call_for_notices = call.clone();
     tokio::spawn(async move {
-        notify::ring_added(&notices_state, call_id, adder, invitee).await;
+        if busy.is_empty() {
+            notify::ring_added(&notices_state, call_id, adder, invitee).await;
+        } else {
+            notify::busy(&notices_state, &call_for_notices, adder, &busy).await;
+        }
         notify::changed(&notices_state, call_id).await;
     });
 
@@ -2144,6 +2237,10 @@ where
                ) AS recent,
                EXISTS (SELECT 1 FROM video_call_presence
                        WHERE call_id = $1 AND user_id = $3) AS target_entered,
+               EXISTS (SELECT 1 FROM video_call_presence
+                       WHERE call_id = $1 AND user_id = $3 AND left_at IS NULL)
+                 OR COALESCE(p.joining_until > clock_timestamp(),false) AS target_present,
+               COALESCE(p.return_invited OR p.busy OR p.declined_at IS NOT NULL, false) AS retried,
                (SELECT count(*) FROM video_call_participants
                 WHERE call_id = $1 AND declined_at IS NULL) AS taken,
                ARRAY(SELECT user_id FROM video_call_participants
@@ -2171,16 +2268,20 @@ where
     }
     if !row.get::<bool, _>("listed")
         || user_id == caller_id
-        || (call.kind != "appointment" && call.created_by == Some(user_id))
-        || row.get::<bool, _>("target_entered")
+        || (call.kind != "appointment"
+            && call.created_by == Some(user_id)
+            && !row.get::<bool, _>("target_entered"))
+        || row.get::<bool, _>("target_present")
     {
         return Err(coded(
             StatusCode::CONFLICT,
             "video_call_not_ringable",
-            "Only a participant who has not entered the call can be rung again",
+            "Only an absent participant can be rung again",
         ));
     }
-    if row.get::<bool, _>("recent") {
+    if row.get::<bool, _>("recent")
+        && (!row.get::<bool, _>("target_entered") || row.get::<bool, _>("retried"))
+    {
         return Err(coded(
             StatusCode::CONFLICT,
             "video_call_rung_recently",
@@ -2202,9 +2303,8 @@ where
 
 /// `POST /video-calls/{id}/participants/{user_id}/ring` («Позвонить ещё
 /// раз»): a staff member who is in the call rings a participant again who
-/// declined or did not answer. The same gates as «Добавить участника»; the
-/// person must be a participant (not the caller, not the initiator) who never
-/// entered the call, must not have been rung in the last 30 s (counted from
+/// declined, left or did not answer. An actual departure, including the
+/// initiator's, permits an immediate invitation. Retries wait 30 seconds from
 /// the later of `invited_at` and `staff_joined_at`) and must still pass the
 /// access rule against the call's parties with the caller as the inviter.
 /// The decline is cleared, the caller becomes the inviter and the invitation
@@ -2280,7 +2380,8 @@ async fn ring_again(
 
         sqlx::query(
             r#"UPDATE video_call_participants
-               SET declined_at = NULL, invited_by = $3, invited_at = now()
+               SET declined_at = NULL, invited_by = $3, invited_at = clock_timestamp(), busy=false,
+                   return_invited = EXISTS (SELECT 1 FROM video_call_presence WHERE call_id=$1 AND user_id=$2)
                WHERE call_id = $1 AND user_id = $2"#,
         )
         .bind(locked_call.id)
@@ -2301,6 +2402,8 @@ async fn ring_again(
         )
         .await
         .map_err(|error| failed(error, "audit video call participant rung"))?;
+        let busy = busy_elsewhere(&mut tx, locked_call.id, &[user_id]).await?;
+        mark_busy(&mut tx, locked_call.id, &busy).await?;
         let reloaded = lifecycle::load_call(&mut tx, locked_call.id)
             .await
             .map_err(|error| failed(error, "reload video call"))?
@@ -2308,10 +2411,10 @@ async fn ring_again(
         tx.commit()
             .await
             .map_err(|error| failed(error, "commit video call ring again"))?;
-        committed_call = Some(reloaded);
+        committed_call = Some((reloaded, busy));
         break;
     }
-    let Some(call) = committed_call else {
+    let Some((call, busy)) = committed_call else {
         return Err(coded(
             StatusCode::CONFLICT,
             "video_call_changed",
@@ -2322,8 +2425,13 @@ async fn ring_again(
     // atomically under the call row's share lock inside `notify::ring_again`.
     let notices_state = state.clone();
     let caller = auth.user_id;
+    let call_for_notices = call.clone();
     tokio::spawn(async move {
-        notify::ring_again(&notices_state, call_id, caller, user_id).await;
+        if busy.is_empty() {
+            notify::ring_again(&notices_state, call_id, caller, user_id).await;
+        } else {
+            notify::busy(&notices_state, &call_for_notices, caller, &busy).await;
+        }
         notify::changed(&notices_state, call_id).await;
     });
 
@@ -2380,9 +2488,6 @@ async fn decline_call(
             "Only an invited person who is not in the call can decline it",
         )
     };
-    if call.kind != "appointment" && call.created_by == Some(auth.user_id) {
-        return Err(not_declinable());
-    }
 
     let mut tx = state
         .db
@@ -2395,22 +2500,25 @@ async fn decline_call(
     let Some(call) = locked.filter(CallRow::is_open) else {
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
-    // Anyone who was ever in the call (an open or a closed presence row)
-    // cannot close it as `declined`: leaving is not a «no».
-    let was_in: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM video_call_presence
-                        WHERE call_id = $1 AND user_id = $2)",
+    // A fresh invitation after a departure can be declined, even by
+    // the original host. It must not close the call for those still there.
+    let may_decline: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM video_call_participants p
+            WHERE call_id=$1 AND user_id=$2 AND (return_invited OR
+                ($3 AND NOT EXISTS (SELECT 1 FROM video_call_presence WHERE call_id=$1 AND user_id=$2)))
+            AND NOT EXISTS (SELECT 1 FROM video_call_presence WHERE call_id=$1 AND user_id=$2 AND left_at IS NULL))",
     )
     .bind(call.id)
     .bind(auth.user_id)
+    .bind(call.kind == "appointment" || call.created_by != Some(auth.user_id))
     .fetch_one(&mut *tx)
     .await
     .map_err(|error| failed(error, "check video call presence"))?;
-    if was_in {
+    if !may_decline {
         return Err(not_declinable());
     }
     sqlx::query(
-        "UPDATE video_call_participants SET declined_at = now()
+        "UPDATE video_call_participants SET declined_at = now(), return_invited=false, busy=false
          WHERE call_id = $1 AND user_id = $2",
     )
     .bind(call.id)
