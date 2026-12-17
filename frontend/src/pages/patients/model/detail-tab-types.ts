@@ -112,6 +112,8 @@ export type DocumentItem = {
   document_language?: string | null;
   access_category?: string | null;
   medical_specialty?: string | null;
+  category_name_de?: string | null;
+  category_name_ru?: string | null;
   medical_specialty_name_de?: string | null;
   medical_specialty_name_ru?: string | null;
   document_date?: string | null;

@@ -20,7 +20,6 @@ import { uiText, useLang } from "@/lib/i18n";
 import { LANGUAGE_OPTIONS } from "@/components/ui/language-multi-select";
 import { hasCapability } from "@/lib/permissions";
 import {
-  localizeDocumentCategory,
   localizeDocumentCode,
 } from "@/lib/required-document-labels";
 import { cn } from "@/lib/utils";
@@ -53,9 +52,12 @@ import type {
 } from "@/pages/documents/model/types";
 
 import { runWithFinally } from "../../model/async-task";
-import { orderCategoryTree } from "../../model/document-category-tree";
 import {
-  categoriesWithoutSpecialties,
+  categoryChoiceLabel,
+  documentCategoryChoices,
+  mergeCategories,
+} from "../../model/document-category-options";
+import {
   medicalSpecialtyOptions,
   specialtyOfCategory,
 } from "@/pages/documents/model/medical-specialty";
@@ -206,37 +208,6 @@ const COPY: Record<"de" | "ru", Copy> = {
     paymentMethod: "Способ оплаты",
   },
 };
-
-function mergeCategories(
-  categories: CategoryOption[],
-  currentCategory: string,
-) {
-  const merged = categories.filter(
-    (category) => category.selectable !== false || category.key === currentCategory,
-  );
-  if (currentCategory && !categories.some((item) => item.key === currentCategory)) {
-    merged.unshift({
-      key: currentCategory,
-      label: currentCategory,
-      label_de: currentCategory,
-      level: "type",
-      sort_order: -1,
-    });
-  }
-  return orderCategoryTree(merged);
-}
-
-function categoryLabel(
-  category: CategoryOption & { depth: number },
-  lang: "de" | "ru",
-) {
-  const label = localizeDocumentCategory(category, lang, (key) =>
-    uiText(key, lang),
-  );
-  const prefix = category.short_code ? `${category.short_code} · ` : "";
-  const indent = category.depth > 0 ? `${"—".repeat(category.depth)} ` : "";
-  return `${indent}${prefix}${label}`;
-}
 
 const EMPTY_CODED_OPTIONS: Array<{ value: string; label: string }> = [];
 
@@ -466,8 +437,8 @@ function PatientDocumentEditSheetContent({
     [categories, form?.category],
   );
   const categoryOptions = useMemo(
-    () => orderCategoryTree(categoriesWithoutSpecialties(mergedCategories)),
-    [mergedCategories],
+    () => documentCategoryChoices(categories, form?.category ?? ""),
+    [categories, form?.category],
   );
   const specialtyOptions = useMemo(
     () => medicalSpecialtyOptions(categories, form?.medicalSpecialty ?? "", lang),
@@ -717,7 +688,7 @@ function PatientDocumentEditSheetContent({
                   <option value="">{copy.noCategory}</option>
                   {categoryOptions.map((category) => (
                     <option key={category.key} value={category.key}>
-                      {categoryLabel(category, lang)}
+                      {categoryChoiceLabel(category, lang, (key) => uiText(key, lang))}
                     </option>
                   ))}
                 </NativeComboboxSelect>

@@ -21,7 +21,7 @@ use axum::{
     extract::{DefaultBodyLimit, Extension, Multipart, Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use chrono::{Datelike, NaiveDate, NaiveTime};
 use rust_decimal::Decimal;
@@ -64,8 +64,10 @@ use gmed_domain::{
 
 mod acl;
 mod acl_metadata;
+mod category_directory;
 mod clinical_contract_pdfs;
 mod clinical_pdfs;
+mod directory_names;
 mod generation;
 mod generation_clinical;
 mod generation_helpers;
@@ -85,7 +87,6 @@ mod pdf_admin_layout;
 mod pdf_layout;
 mod shares;
 mod signatures;
-mod specialty_names;
 mod storage;
 mod templates;
 mod templates_catalog;
@@ -99,8 +100,10 @@ mod uploads_staff;
 
 use acl::*;
 use acl_metadata::*;
+use category_directory::*;
 use clinical_contract_pdfs::*;
 use clinical_pdfs::*;
+pub(crate) use directory_names::attach_directory_names;
 use generation::*;
 use generation_clinical::*;
 use generation_helpers::*;
@@ -120,7 +123,6 @@ use pdf_admin_layout::*;
 use pdf_layout::*;
 use shares::*;
 use signatures::*;
-pub(crate) use specialty_names::attach_specialty_names;
 use storage::*;
 use templates::*;
 use templates_catalog::*;
@@ -212,6 +214,14 @@ pub fn router() -> Router<AppState> {
             get(get_document_upload_access),
         )
         .route("/documents/meta/categories", get(list_document_categories))
+        .route(
+            "/documents/category-directory",
+            get(list_category_directory).post(create_directory_category),
+        )
+        .route(
+            "/documents/category-directory/{key}",
+            put(update_directory_category).delete(delete_directory_category),
+        )
         .route("/documents/shares/bulk", post(create_bulk_document_shares))
         .route(
             "/documents/translation-requests",

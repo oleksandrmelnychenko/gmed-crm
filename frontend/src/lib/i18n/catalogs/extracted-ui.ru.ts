@@ -1278,7 +1278,6 @@ export const extractedUiRu = {
   "patients_label_format_standard_105x74": "Стандартная 105 x 74 mm",
   "patients_label_format_sheet_70x37": "Лист 70 x 36 mm",
   "patients_document_art_placeholder": "Оставьте пустым: тип определится автоматически",
-  "patients_document_category_placeholder": "медицинская",
   "patients_languages_select_placeholder": "Добавить язык",
   "patients_minor_guardian_notice": "Пациент несовершеннолетний. Укажите контакт родителя или законного представителя.",
   "patients_guardian_parent_contact": "Родитель / законный представитель",

@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { formatDocumentSourceLabel } from "@/lib/document-source-labels";
 import { useLang } from "@/lib/i18n";
-import { localizeDocumentCode } from "@/lib/required-document-labels";
+import { documentCategoryName, localizeDocumentCode } from "@/lib/required-document-labels";
 import { cn } from "@/lib/utils";
 import { documentSelectClassName } from "../../appearance/document-tones";
 import { translationStatusBadge } from "../../appearance/status-appearance";
@@ -163,6 +163,22 @@ export type DocumentTranslationRequestsTableProps = {
   t: DocumentsPageTranslations;
 };
 
+function translationCategoryName(
+  request: TranslationRequest,
+  lang: string,
+  l: (key: string) => string,
+) {
+  return documentCategoryName(
+    {
+      category: request.document_category,
+      category_name_de: request.document_category_name_de,
+      category_name_ru: request.document_category_name_ru,
+    },
+    lang,
+    (code) => localizeDocumentCode(code, l),
+  );
+}
+
 export function DocumentTranslationRequestsTable({
   canUpdateTranslation,
   canTakeOverAssigned,
@@ -244,9 +260,9 @@ export function DocumentTranslationRequestsTable({
           request.document_category ? (
             <span
               className="inline-flex max-w-full truncate rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-sky-700"
-              title={localizeDocumentCode(request.document_category, l)}
+              title={translationCategoryName(request, lang, l)}
             >
-              {localizeDocumentCode(request.document_category, l)}
+              {translationCategoryName(request, lang, l)}
             </span>
           ) : (
             <span className="text-xs text-muted-foreground">{t.documents_unclassified}</span>

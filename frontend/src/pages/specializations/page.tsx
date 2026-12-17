@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   BriefcaseMedical,
+  FolderTree,
   LoaderCircle,
   Pencil,
   Plus,
@@ -14,6 +16,7 @@ import { PageHeader } from "@/components/ui-shell";
 import { Button } from "@/components/ui/button";
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
@@ -46,12 +49,45 @@ import {
   type WorkTypeSheetState,
 } from "./model/specializations-catalog";
 import { differingLanguageNames } from "./specialization-names";
+import { DocumentCategoriesDirectory } from "./ui/document-categories-directory";
 import { SpecializationSheet } from "./ui/specialization-sheet";
 import { activeBadge } from "./ui/specializations-primitives";
 import { WorkTypeSheet } from "./ui/work-type-sheet";
 import { WorkTypesListSection } from "./ui/work-types-list-section";
 
 export function SpecializationsPage() {
+  const { user } = useAuth();
+  const { lang } = useLang();
+  const [params, setParams] = useSearchParams();
+  if (!providerPermissions(user).canManageRegistry) return <SpecializationsDirectory />;
+  const tab = params.get("tab") === "categories" ? "categories" : "specializations";
+  const tabs = (
+    <Tabs
+      value={tab}
+      onValueChange={(value) =>
+        setParams(value === "categories" ? { tab: "categories" } : {}, { replace: true })
+      }
+    >
+      <TabsList className="w-max max-w-full flex-wrap justify-start gap-1 rounded-none bg-transparent p-0 group-data-horizontal/tabs:h-auto">
+        <TabsTrigger value="specializations" className="h-9 min-w-0 px-3 text-xs sm:h-8">
+          <BriefcaseMedical />
+          {lang === "ru" ? "Специализации" : "Spezialisierungen"}
+        </TabsTrigger>
+        <TabsTrigger value="categories" className="h-9 min-w-0 px-3 text-xs sm:h-8">
+          <FolderTree />
+          {lang === "ru" ? "Категории документов" : "Dokumentkategorien"}
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
+  );
+  return tab === "categories" ? (
+    <DocumentCategoriesDirectory tabs={tabs} />
+  ) : (
+    <SpecializationsDirectory tabs={tabs} />
+  );
+}
+
+function SpecializationsDirectory({ tabs }: { tabs?: ReactNode }) {
   const { user } = useAuth();
   const { lang } = useLang();
   const tx: Translate = (ru, de) => (lang === "ru" ? ru : de);
@@ -309,6 +345,8 @@ export function SpecializationsPage() {
           </>
         }
       />
+
+      {tabs}
 
       {specializationsError ? (
         <Banner tone="error" withIcon>

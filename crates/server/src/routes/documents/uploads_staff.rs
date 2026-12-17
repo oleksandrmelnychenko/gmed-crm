@@ -605,15 +605,22 @@ pub(super) async fn upload_document_with_mode(
     } else {
         access_category
     };
-    let requested_access_category = access_category.clone().unwrap_or_else(|| {
-        infer_document_access_category(
-            resolved_category.as_deref(),
-            resolved_art.as_str(),
-            requested_is_medical,
-            visibility.as_str(),
-        )
-        .to_string()
-    });
+    let office_access_category = match office_category(&state, resolved_category.as_deref()).await {
+        Ok(value) => value.and_then(|category| category.access),
+        Err(response) => return response,
+    };
+    let requested_access_category = access_category
+        .clone()
+        .or(office_access_category)
+        .unwrap_or_else(|| {
+            infer_document_access_category(
+                resolved_category.as_deref(),
+                resolved_art.as_str(),
+                requested_is_medical,
+                visibility.as_str(),
+            )
+            .to_string()
+        });
     let medical = enforce_medical_classification(
         match document_classification_is_medical(
             &state,
@@ -1165,8 +1172,18 @@ pub(super) async fn update_document(
                 .is_some_and(|stored| stored.eq_ignore_ascii_case(chosen))
         });
     let category = body.category.clone().or(current_category);
+    let office_category = match office_category(&state, category.as_deref()).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
     let art = if category_chosen {
-        classified_document_art(art, category.as_deref())
+        classified_document_art(
+            art,
+            office_category
+                .as_ref()
+                .and_then(|office| office.group.as_deref())
+                .or(category.as_deref()),
+        )
     } else {
         art
     };
@@ -1402,7 +1419,13 @@ pub(super) async fn update_document(
     };
 
     let requested_is_medical = is_medical;
-    let requested_access_category = access_category;
+    let access_follows_category = (category_chosen
+        && matches!(body.access_category, NullableJsonField::Missing))
+        || (access_category.as_deref() == Some("medical") && !is_medical);
+    let office_access_category = office_category
+        .filter(|_| access_follows_category)
+        .and_then(|office| office.access);
+    let requested_access_category = office_access_category.or(access_category);
     let medical = enforce_medical_classification(
         match document_classification_is_medical(&state, category.as_deref(), art.trim()).await {
             Ok(value) => value || medical_specialty.is_some(),

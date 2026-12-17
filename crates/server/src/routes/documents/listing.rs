@@ -973,7 +973,7 @@ pub(super) async fn list_documents(
         if let Err(resp) = attach_invoice_payer(&state, &auth, &mut visible).await {
             return resp;
         }
-        if let Err(resp) = attach_specialty_names(&state, &mut visible).await {
+        if let Err(resp) = attach_directory_names(&state, &mut visible).await {
             return resp;
         }
         return Json(visible).into_response();
@@ -994,7 +994,7 @@ pub(super) async fn list_documents(
     if let Err(resp) = attach_invoice_payer(&state, &auth, &mut items).await {
         return resp;
     }
-    if let Err(resp) = attach_specialty_names(&state, &mut items).await {
+    if let Err(resp) = attach_directory_names(&state, &mut items).await {
         return resp;
     }
     Json(json!({
@@ -1230,7 +1230,7 @@ pub(super) async fn get_document(
     {
         return resp;
     }
-    if let Err(resp) = attach_specialty_names(&state, std::slice::from_mut(&mut document)).await {
+    if let Err(resp) = attach_directory_names(&state, std::slice::from_mut(&mut document)).await {
         return resp;
     }
     Json(document).into_response()
@@ -1551,7 +1551,8 @@ pub(super) async fn list_document_categories(
                   c.name_ru,
                   c.replaced_by,
                   parent.name_de AS parent_name_de,
-                  parent.name_en AS parent_name_en
+                  parent.name_en AS parent_name_en,
+                  parent.name_ru AS parent_name_ru
            FROM ref_document_categories c
            LEFT JOIN ref_document_categories parent ON parent.id = c.parent_id
            ORDER BY c.sort_order, c.name_en"#,
@@ -1596,6 +1597,8 @@ pub(super) async fn list_document_categories(
                         Some(parent) if !parent.is_empty() => format!("{} / {}", parent, row.try_get::<String, _>("name_de").unwrap_or_default()),
                         _ => row.try_get::<String, _>("name_de").unwrap_or_default(),
                     },
+                    "parent_label_de": row.try_get::<Option<String>, _>("parent_name_de").unwrap_or_default(),
+                    "parent_label_ru": row.try_get::<Option<String>, _>("parent_name_ru").unwrap_or_default(),
                 })
             })
             .collect::<Vec<_>>(),

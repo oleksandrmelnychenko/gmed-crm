@@ -71,6 +71,8 @@ export type DocumentItem = {
   document_language: string | null;
   access_category: DocumentAccessCategory | null;
   medical_specialty?: string | null;
+  category_name_de?: string | null;
+  category_name_ru?: string | null;
   medical_specialty_name_de?: string | null;
   medical_specialty_name_ru?: string | null;
   document_date: string | null;
@@ -166,6 +168,8 @@ export type TranslationRequest = {
   document_name?: string | null;
   document_art?: string | null;
   document_category?: string | null;
+  document_category_name_de?: string | null;
+  document_category_name_ru?: string | null;
   patient_pid?: string | null;
   patient_name?: string | null;
   can_open_document?: boolean;
@@ -254,6 +258,8 @@ export type CategoryOption = {
   selectable?: boolean;
   breadcrumb_label?: string;
   breadcrumb_label_de?: string;
+  parent_label_de?: string | null;
+  parent_label_ru?: string | null;
 };
 export type CategoriesResponse = { categories: CategoryOption[]; arts: string[] };
 export type PatientOption = {

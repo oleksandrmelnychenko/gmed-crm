@@ -30,6 +30,7 @@ import { toast } from "@/components/ui/toast";
 import { EmptyCell, TabLoader } from "@/components/ui-shell";
 import { apiFetch } from "@/lib/api";
 import {
+  documentCategoryName,
   localizeDocumentCode,
   localizeRequiredDocumentLabel,
 } from "@/lib/required-document-labels";
@@ -276,8 +277,15 @@ function partySourceLabel(doc: Pick<DocumentItem, "art" | "source_person">, lang
   return null;
 }
 
-function documentTypeText(doc: Pick<DocumentItem, "art" | "category">, localize: LocalizeFn): string {
-  return documentPartyUploadTypeLabel(doc.art) ?? (doc.category ? localizeDocumentCode(doc.category, localize) : "");
+function documentTypeText(
+  doc: Pick<DocumentItem, "art" | "category" | "category_name_de" | "category_name_ru">,
+  lang: Lang,
+  localize: LocalizeFn,
+): string {
+  return (
+    documentPartyUploadTypeLabel(doc.art) ??
+    documentCategoryName(doc, lang, (code) => localizeDocumentCode(code, localize))
+  );
 }
 
 function documentDisplayName(
@@ -456,6 +464,16 @@ export function PatientDocumentsTab({
   formatDate,
 }: PatientDocumentsTabProps) {
   const { lang, t } = useLang();
+  const categoryNames = useMemo(
+    () =>
+      new Map(
+        documents.map((doc) => [
+          doc.category ?? "",
+          documentCategoryName(doc, lang, (code) => localizeDocumentCode(code, l)),
+        ]),
+      ),
+    [documents, l, lang],
+  );
   const [generateOpen, setGenerateOpen] = useState(false);
   const [generateTemplateId, setGenerateTemplateId] = useState<string | null>(
     null,
@@ -800,11 +818,11 @@ export function PatientDocumentsTab({
       {
         id: "category",
         label: appointmentsTypeLabel,
-        accessor: (doc) => documentTypeText(doc, l),
+        accessor: (doc) => documentTypeText(doc, lang, l),
         filterType: "enum",
         filterOptions: documentCategoryOptions.map((category) => ({
-          value: localizeDocumentCode(category, l),
-          label: localizeDocumentCode(category, l),
+          value: categoryNames.get(category) ?? category,
+          label: categoryNames.get(category) ?? category,
         })),
         sortable: true,
         width: 220,
@@ -816,7 +834,7 @@ export function PatientDocumentsTab({
               </span>
             );
           }
-          const typeText = documentTypeText(doc, l);
+          const typeText = documentTypeText(doc, lang, l);
           return (
             <Badge
               variant="outline"
@@ -1234,7 +1252,7 @@ export function PatientDocumentsTab({
                 <option value="all">{l("patients_all_document_types")}</option>
                 {documentCategoryOptions.map((category) => (
                   <option key={category} value={category}>
-                    {localizeDocumentCode(category, l)}
+                    {categoryNames.get(category) ?? category}
                   </option>
                 ))}
               </NativeComboboxSelect>

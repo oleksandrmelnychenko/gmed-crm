@@ -1278,7 +1278,6 @@ export const extractedUiDe = {
   "patients_label_format_standard_105x74": "Standard 105 x 74 mm",
   "patients_label_format_sheet_70x37": "Bogen 70 x 36 mm",
   "patients_document_art_placeholder": "Leer lassen: Typ wird automatisch erkannt",
-  "patients_document_category_placeholder": "medizinisch",
   "patients_languages_select_placeholder": "Sprache hinzufügen",
   "patients_minor_guardian_notice": "Patient ist minderjahrig. Bitte Kontakt von Elternteil oder gesetzlichem Vertreter erfassen.",
   "patients_guardian_parent_contact": "Eltern / gesetzlicher Vertreter",

@@ -243,6 +243,9 @@ export type DocumentCategoryLabelSource = {
   label_de?: string;
   label_en?: string;
   label_ru?: string | null;
+  level?: string;
+  parent_label_de?: string | null;
+  parent_label_ru?: string | null;
   parent_key?: string | null;
   breadcrumb_label?: string;
   breadcrumb_label_de?: string;
@@ -258,8 +261,12 @@ export function localizeDocumentCategory(
     lang === "de"
       ? category.label_de || category.label || category.label_en || category.key
       : category.label || category.label_en || category.key;
-  // Only directory entries (medical specialties) carry a Russian name.
-  if (category.label_ru) return lang === "de" ? serverLabel : category.label_ru;
+  // The directory names its entries in both languages.
+  if (category.label_ru) {
+    const name = lang === "de" ? serverLabel : category.label_ru;
+    const parent = lang === "de" ? category.parent_label_de : category.parent_label_ru;
+    return withPath && parent && category.level !== "subcategory" ? `${parent} / ${name}` : name;
+  }
   const known = knownDocumentCodeLabel(category.key, l);
   const label = known ?? serverLabel;
   if (!withPath || !category.parent_key) return label;
@@ -270,4 +277,22 @@ export function localizeDocumentCategory(
       ? category.breadcrumb_label_de || category.breadcrumb_label
       : category.breadcrumb_label;
   return !known && serverPath ? serverPath : label;
+}
+
+/** A document's category as the directory names it. */
+export function documentCategoryName(
+  document: {
+    category?: string | null;
+    category_name_de?: string | null;
+    category_name_ru?: string | null;
+  },
+  lang: string,
+  localizeCode: (code: string) => string,
+): string {
+  const key = document.category?.trim();
+  if (!key) return "";
+  return (
+    (lang === "de" ? document.category_name_de : document.category_name_ru) ||
+    localizeCode(key)
+  );
 }

@@ -1,22 +1,38 @@
-//! Names of a document's medical specialty, as the specialty directory has them.
+//! Names of a document's category and medical specialty, as the directory has them.
 
 use super::*;
 
+const NAMED_KEYS: [(&str, &str, &str); 3] = [
+    (
+        "medical_specialty",
+        "medical_specialty_name_de",
+        "medical_specialty_name_ru",
+    ),
+    ("category", "category_name_de", "category_name_ru"),
+    (
+        "document_category",
+        "document_category_name_de",
+        "document_category_name_ru",
+    ),
+];
+
 fn named(item: &mut Value, names: &HashMap<String, (String, String)>) {
-    let Some((name_de, name_ru)) = item
-        .get("medical_specialty")
-        .and_then(Value::as_str)
-        .and_then(|key| names.get(key))
-    else {
-        return;
-    };
-    item["medical_specialty_name_de"] = json!(name_de);
-    item["medical_specialty_name_ru"] = json!(name_ru);
+    for (field, field_de, field_ru) in NAMED_KEYS {
+        let Some((name_de, name_ru)) = item
+            .get(field)
+            .and_then(Value::as_str)
+            .and_then(|key| names.get(key))
+        else {
+            continue;
+        };
+        item[field_de] = json!(name_de);
+        item[field_ru] = json!(name_ru);
+    }
 }
 
-/// Adds `medical_specialty_name_de` and `medical_specialty_name_ru` to
-/// documents with a specialty, their previous versions included.
-pub(crate) async fn attach_specialty_names(
+/// Adds the German and Russian names of the category and the specialty to
+/// documents, their previous versions included.
+pub(crate) async fn attach_directory_names(
     state: &AppState,
     items: &mut [Value],
 ) -> Result<(), axum::response::Response> {
@@ -24,8 +40,10 @@ pub(crate) async fn attach_specialty_names(
     for item in items.iter() {
         let versions = item.get("previous_versions").and_then(Value::as_array);
         for document in std::iter::once(item).chain(versions.into_iter().flatten()) {
-            if let Some(key) = document.get("medical_specialty").and_then(Value::as_str) {
-                keys.insert(key.to_string());
+            for (field, _, _) in NAMED_KEYS {
+                if let Some(key) = document.get(field).and_then(Value::as_str) {
+                    keys.insert(key.to_string());
+                }
             }
         }
     }
@@ -39,7 +57,7 @@ pub(crate) async fn attach_specialty_names(
     .fetch_all(&state.db)
     .await
     .map_err(|error| {
-        tracing::error!(%error, "load specialty names of documents");
+        tracing::error!(%error, "load directory names of documents");
         err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to load documents",

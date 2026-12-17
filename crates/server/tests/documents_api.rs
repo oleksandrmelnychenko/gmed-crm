@@ -15736,3 +15736,121 @@ async fn document_specialties_follow_the_specialization_directory() {
         .unwrap();
     assert_eq!(category(&key).await["selectable"], false);
 }
+
+#[tokio::test]
+async fn office_document_categories_take_access_from_their_group() {
+    let Some((app, pool, admin_id, bearer)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("office-category");
+    let directory = "/api/v1/documents/category-directory";
+    let create = async |group: &str, name: &str| {
+        json_request(
+            &app,
+            "POST",
+            directory,
+            &bearer,
+            Some(json!({ "parent_key": group, "name_de": name, "name_ru": format!("{name} ru") })),
+        )
+        .await
+    };
+
+    let (status, finance) = create("finance", &format!("Finanz {tag}")).await;
+    assert_eq!(status, StatusCode::CREATED, "{finance}");
+    let finance = finance["key"].as_str().unwrap().to_string();
+    let (status, medical) = create("medical", &format!("Medizin {tag}")).await;
+    assert_eq!(status, StatusCode::CREATED, "{medical}");
+    let medical = medical["key"].as_str().unwrap().to_string();
+    let (status, body) = create("finance", &format!("finanz {tag}").to_uppercase()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    for group in ["medical_kardio", "invoice", "unknown", finance.as_str()] {
+        let (status, body) = create(group, &format!("{group} {tag}")).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{group}: {body}");
+    }
+
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let document_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO documents (id, version_root_document_id, auto_name, art, category, is_medical, access_category, uploaded_by, patient_id)
+         VALUES ($1, $1, 'Beleg', 'uploaded_document', 'administrative', false, 'internal', $2, $3)",
+    )
+    .bind(document_id)
+    .bind(admin_id)
+    .bind(patient_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let path = format!("/api/v1/documents/{document_id}");
+    let file_under = async |category: &str| {
+        let (status, body) = json_request(
+            &app,
+            "POST",
+            &format!("{path}/update"),
+            &bearer,
+            Some(json!({ "category": category })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        sqlx::query_as::<_, (String, bool, Option<String>)>(
+            "SELECT art, is_medical, access_category FROM documents WHERE id = $1",
+        )
+        .bind(document_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        file_under(&finance).await,
+        ("finance".into(), false, Some("financial".into()))
+    );
+
+    let edit = async |key: &str, name: &str, selectable: bool| {
+        json_request(
+            &app,
+            "PUT",
+            &format!("{directory}/{key}"),
+            &bearer,
+            Some(json!({ "name_de": name, "name_ru": name, "selectable": selectable })),
+        )
+        .await
+    };
+    let (status, body) = edit(&finance, &format!("Neu {tag}"), false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = json_request(&app, "GET", &path, &bearer, None).await;
+    assert_eq!(body["category_name_de"], format!("Neu {tag}"));
+    let (status, _) = edit("finance", "Finanzen", false).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = edit("medical_kardio", &tag, true).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let remove = async |key: &str| {
+        json_request(&app, "DELETE", &format!("{directory}/{key}"), &bearer, None)
+            .await
+            .0
+    };
+    assert_eq!(remove(&finance).await, StatusCode::CONFLICT);
+    assert_eq!(remove("consent").await, StatusCode::CONFLICT);
+    assert_eq!(remove("medical_kardio").await, StatusCode::NOT_FOUND);
+
+    let (_, is_medical, access) = file_under(&medical).await;
+    assert!(is_medical);
+    assert_eq!(access.as_deref(), Some("medical"));
+    assert_eq!(remove(&finance).await, StatusCode::OK);
+
+    let (status, list) = json_request(&app, "GET", directory, &bearer, None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let list = list.as_array().unwrap();
+    let entry = |key: &str| list.iter().find(|item| item["key"] == key);
+    assert_eq!(entry(&medical).unwrap()["document_count"], 1);
+    assert_eq!(entry(&medical).unwrap()["custom"], true);
+    assert!(entry("medical_kardio").is_none() && entry("lab_analysis").is_none());
+    assert!(list.iter().all(|item| item["name_ru"] != ""));
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_log WHERE action LIKE '%_document_category' AND user_id = $1",
+    )
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(audited >= 4);
+}

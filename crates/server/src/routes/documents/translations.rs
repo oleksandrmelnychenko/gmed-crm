@@ -167,7 +167,7 @@ pub(super) async fn list_document_translation_request_queue(
         }
     };
 
-    let items = rows
+    let mut items = rows
         .iter()
         .filter_map(|row| {
             let document_id = row
@@ -198,6 +198,9 @@ pub(super) async fn list_document_translation_request_queue(
         })
         .take(100)
         .collect::<Vec<_>>();
+    if let Err(resp) = attach_directory_names(&state, &mut items).await {
+        return resp;
+    }
 
     Json(items).into_response()
 }

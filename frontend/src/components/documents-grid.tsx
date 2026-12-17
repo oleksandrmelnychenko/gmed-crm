@@ -1,3 +1,4 @@
+import { documentCategoryName } from "@/lib/required-document-labels";
 import {
   createContext,
   memo,
@@ -67,6 +68,8 @@ import {
 export type DocumentsGridItem = {
   id: string;
   medical_specialty?: string | null;
+  category_name_de?: string | null;
+  category_name_ru?: string | null;
   medical_specialty_name_de?: string | null;
   medical_specialty_name_ru?: string | null;
   auto_name: string;
@@ -123,12 +126,13 @@ type DocumentsGridLabels = {
 };
 
 function documentTypeLabel(
-  item: Pick<DocumentsGridItem, "art" | "category">,
+  item: Pick<DocumentsGridItem, "art" | "category" | "category_name_de" | "category_name_ru">,
+  lang: string,
   localizeCode: (value: string) => string,
 ) {
   return (
     documentPartyUploadTypeLabel(item.art) ??
-    localizeCode(item.category?.trim() || item.art || "")
+    (documentCategoryName(item, lang, localizeCode) || localizeCode(item.art || ""))
   );
 }
 
@@ -674,7 +678,7 @@ export function DocumentsGrid({
     {
       id: "category",
       label: categoryLabel,
-      accessor: (item) => documentTypeLabel(item, localizeCode),
+      accessor: (item) => documentTypeLabel(item, lang, localizeCode),
       sortable: true,
       searchable: true,
       width: 210,
@@ -684,7 +688,7 @@ export function DocumentsGrid({
             className="inline-flex max-w-full truncate rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-sky-700"
             title={item.art ? localizeCode(item.art) : undefined}
           >
-            {documentTypeLabel(item, localizeCode)}
+            {documentTypeLabel(item, lang, localizeCode)}
           </span>
         ) : (
           <span className="text-xs text-muted-foreground">{unclassifiedLabel}</span>

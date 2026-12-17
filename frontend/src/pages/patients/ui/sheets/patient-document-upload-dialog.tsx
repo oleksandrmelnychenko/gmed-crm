@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -26,8 +27,15 @@ import {
 import { apiFetch, clearApiCache } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { hasCapability } from "@/lib/permissions";
-import { releaseDocumentToPortal } from "@/pages/documents/data/document-api";
-import type { ProviderOption } from "@/pages/documents/model/types";
+import {
+  fetchDocumentCategories,
+  releaseDocumentToPortal,
+} from "@/pages/documents/data/document-api";
+import {
+  categoryChoiceLabel,
+  documentCategoryChoices,
+} from "@/pages/patients/model/document-category-options";
+import type { CategoryOption, ProviderOption } from "@/pages/documents/model/types";
 import { DocumentSourceInstitutionField } from "@/pages/documents/ui/document-source-institution-field";
 import { useCanRenewOutdatedDocuments } from "@/pages/documents/ui/outdated-document-renewal";
 import { cn } from "@/lib/utils";
@@ -475,6 +483,25 @@ function DocumentDetailsSection({
   setReleaseToPortalNow,
   statusLabel,
 }: DocumentDetailsSectionProps) {
+  const language = lang === "de" ? "de" : "ru";
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDocumentCategories()
+      .then((response) => {
+        if (!cancelled) setCategories(response.categories);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) toast.error(error instanceof Error ? error.message : String(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const categoryChoices = useMemo(
+    () => documentCategoryChoices(categories, form.category),
+    [categories, form.category],
+  );
   const hint = portalVisibilityHint(
     { visibility: form.visibility, status: form.status },
     lang,
@@ -511,15 +538,27 @@ function DocumentDetailsSection({
           />
         </FormField>
         <FormField label={l("patients_category")} htmlFor="document-category">
-          <Input
+          <NativeComboboxSelect
             id="document-category"
+            className={selectClass}
             value={form.category}
-            onChange={(event) =>
-              setForm((current) => ({ ...current, category: event.target.value }))
-            }
-            className={inputClass}
-            placeholder={l("patients_document_category_placeholder")}
-          />
+            onChange={(event) => {
+              const category = event.target.value;
+              const selected = categoryChoices.find((option) => option.key === category);
+              setForm((current) => ({
+                ...current,
+                category,
+                isMedical: selected?.is_medical ?? current.isMedical,
+              }));
+            }}
+          >
+            <option value="">{language === "de" ? "Nicht zugeordnet" : "Не назначена"}</option>
+            {categoryChoices.map((category) => (
+              <option key={category.key} value={category.key}>
+                {categoryChoiceLabel(category, language, l)}
+              </option>
+            ))}
+          </NativeComboboxSelect>
         </FormField>
         <FormField label={l("patients_status")} htmlFor="document-status">
           <NativeComboboxSelect
