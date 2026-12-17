@@ -28,7 +28,7 @@ export type DocumentPreviewDialogProps = {
   documentPreview: DocumentPreviewData;
   documentPreviewBusy: boolean;
   canUpdateTranslation: boolean;
-  documents: DocumentItem[];
+  documents: (Pick<DocumentItem, "id" | "auto_name" | "original_filename"> & { has_stored_file?: boolean })[];
   onClose: () => void;
   onRenderTranslationPdf: (id: string) => void;
   onOpenTranslationDialog: (target: TranslationDialogTarget) => void;

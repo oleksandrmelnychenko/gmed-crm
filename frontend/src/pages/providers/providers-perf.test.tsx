@@ -28,6 +28,11 @@ import {
 import { ProvidersListToolbar } from "./ui/sections/providers-list-toolbar";
 import { ProvidersPageOverlays } from "./ui/sheets/providers-page-overlays";
 
+vi.mock("@/lib/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth")>()),
+  useAuth: () => ({ user: null }),
+}));
+
 function walkNonTestSourceFiles(rootDir: string): string[] {
   const results: string[] = [];
   for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {

@@ -316,6 +316,66 @@ async fn provider_documents_link_medical_files_to_both_provider_and_patient_with
     .await
     .unwrap();
     assert_eq!(linked, (provider_id, patient_id));
+
+    // Off the provider, still with the patient.
+    assert_eq!(visible[0]["can_unlink"], true);
+    let item = format!("{path}/{document_id}");
+    for bearer in [&concierge, &interpreter, &it_admin] {
+        let (status, denied) = json_request(&ctx.app, "DELETE", &item, bearer, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
+    }
+    let (status, unlinked) = json_request(&ctx.app, "DELETE", &item, &ceo, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{unlinked}");
+    let (status, again) = json_request(&ctx.app, "DELETE", &item, &ceo, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{again}");
+    let (_, rest) = json_request(&ctx.app, "GET", &path, &ceo, None).await;
+    assert_eq!(rest.as_array().map(Vec::len), Some(0), "{rest}");
+    let kept: (Option<Uuid>, bool, i64) = sqlx::query_as(
+        "SELECT patient_id, file_deleted_at IS NULL,
+                (SELECT count(*) FROM audit_log
+                 WHERE entity_id = documents.id AND action = 'unlink_provider_document')
+         FROM documents WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(document_id).unwrap())
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, (Some(patient_id), true, 1));
+
+    // A document only this provider holds is deleted, not unlinked.
+    let (status, general) = multipart_upload(
+        &ctx.app,
+        &path,
+        &ceo,
+        &[("title", format!("General file {tag}"))],
+        "general.png",
+        "image/png",
+        TINY_TRANSPARENT_PNG,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{general}");
+    let general_id = general["id"].as_str().expect("document id");
+    let (status, refused) = json_request(
+        &ctx.app,
+        "DELETE",
+        &format!("{path}/{general_id}"),
+        &ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"], "provider_document_only_link");
+    let (status, deleted) = json_request(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/documents/{general_id}/delete"),
+        &ceo,
+        Some(json!({ "reason": "Wrong provider" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    let (_, rest) = json_request(&ctx.app, "GET", &path, &ceo, None).await;
+    assert_eq!(rest.as_array().map(Vec::len), Some(0), "{rest}");
 }
 
 #[tokio::test]

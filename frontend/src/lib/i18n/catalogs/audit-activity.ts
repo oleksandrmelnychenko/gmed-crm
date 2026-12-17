@@ -667,6 +667,7 @@ const ACTIONS: Record<string, Pair> = {
   store_document: ["Документ сохранён", "Dokument gespeichert"],
   patient_portal_upload_document: ["Пациент загрузил документ в портал", "Patient hat ein Dokument im Portal hochgeladen"],
   upload_provider_document: ["Документ провайдера загружен", "Dokument des Anbieters hochgeladen"],
+  unlink_provider_document: ["Документ отвязан от провайдера", "Dokument vom Anbieter gelöst"],
   generate_document_from_template: ["Документ создан из шаблона", "Dokument aus Vorlage erzeugt"],
   run_document_text_extraction: ["Распознавание текста документа", "Texterkennung des Dokuments"],
   auto_send_partner_preparation_documents: [

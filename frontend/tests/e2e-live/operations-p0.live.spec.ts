@@ -184,6 +184,47 @@ test.describe("P0 operations modules", () => {
     await expect(documentRow.getByText(scenario.patient.name)).toBeVisible();
     await expect(documentRow.getByText(/^(Medizinisch|Medical)$/i)).toBeVisible();
 
+    await documentRow.getByRole("button", { name: /^Vorschau/ }).click();
+    const preview = page.getByRole("dialog");
+    await expect(preview.getByRole("img").first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeHidden();
+    await documentRow.getByRole("button", { name: /^Übersetzen/ }).click();
+    await expect(page.getByRole("dialog").getByText("Übersetzungen dieses Dokuments")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+
+    // A file only this provider holds can be deleted, but not taken off it.
+    const generalTitle = `Provider general ${scenario.tag}`;
+    const generalUpload = await request.post(
+      `${ceoApi.backendUrl}/api/v1/providers/${SEEDED_MEDICAL_PROVIDER_ID}/documents`,
+      {
+        headers: ceoApi.headers,
+        multipart: {
+          title: generalTitle,
+          file: { name: `provider-general-${scenario.tag}.png`, mimeType: "image/png", buffer: TINY_TRANSPARENT_PNG },
+        },
+      },
+    );
+    expect(generalUpload.ok()).toBe(true);
+    await page.reload();
+    const generalRow = page.getByRole("row").filter({ hasText: generalTitle }).first();
+    await expect(generalRow).toBeVisible();
+    await expect(generalRow.getByRole("button", { name: /^Vom Provider lösen/ })).toHaveCount(0);
+    await generalRow.getByRole("button", { name: /^Datei löschen/ }).click();
+    await page.getByRole("dialog").getByRole("textbox").fill("Falscher Provider");
+    await page.getByRole("dialog").locator('button[type="submit"]').click();
+    await expect(generalRow).toHaveCount(0);
+
+    await documentRow.getByRole("button", { name: /^Vom Provider lösen/ }).click();
+    await page.getByRole("button", { name: "Vom Provider lösen", exact: true }).click();
+    await expect(documentRow).toHaveCount(0);
+    const kept = await request.get(
+      `${ceoApi.backendUrl}/api/v1/documents?patient_id=${scenario.patient.id}`,
+      { headers: ceoApi.headers },
+    );
+    expect(await kept.text()).toContain(documentTitle);
+
     await page.goto(`/patients/${scenario.patient.id}?tab=invoices`);
     await expect(page.getByText(/Konto aktiv|Account active/i).first()).toBeVisible();
     const portalAccountButton = page

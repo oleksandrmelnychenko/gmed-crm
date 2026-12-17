@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { ContactRound, NotebookPen, Download, FileText, FileUp, FolderOpen, LoaderCircle, Paperclip, Plus, Search } from "lucide-react";
+import { ContactRound, NotebookPen, FileText, FileUp, FolderOpen, LoaderCircle, Paperclip, Plus, Search } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Badge } from "@/components/ui/badge";
@@ -10,15 +10,15 @@ import { AdminDialogScaffold, AdminFormSection } from "@/components/admin-dialog
 import { SheetActionsFooter } from "@/components/admin-page-patterns";
 import { Field, checkboxClass, inputClass, selectClass, textareaClass } from "@/components/ui-shell";
 import { Input } from "@/components/ui/input";
-import { apiFetch, clearApiCache, downloadApiFile } from "@/lib/api";
+import { apiFetch, clearApiCache } from "@/lib/api";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import type { PatientSummary } from "@/pages/patients/model/list-model";
 import { runWithErrorHandling } from "../model/async-helpers";
 import type { ProviderDetail } from "../model/types";
-import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
+import { useProviderDocumentActions } from "./provider-document-actions";
 
-type ProviderDocument = {
+export type ProviderDocument = {
   id: string;
   patient_id: string | null;
   patient_name: string | null;
@@ -30,6 +30,7 @@ type ProviderDocument = {
   file_size: number | null;
   uploaded_by_name: string;
   created_at: string;
+  can_unlink: boolean;
 };
 
 type PatientOption = {
@@ -302,6 +303,18 @@ export function ProviderDocumentsSection({
     };
   }, [loadDocuments]);
 
+  const reload = useCallback(() => void loadDocuments(), [loadDocuments]);
+  const reportError = useCallback((error: unknown) => {
+    setErrorState(error === null ? EMPTY_ERROR : toErrorState(error));
+  }, []);
+  const { renderActions, dialogs } = useProviderDocumentActions({
+    providerId: detail.id,
+    documents,
+    canManage,
+    onChanged: reload,
+    onError: reportError,
+  });
+
   const handleOpenUpload = useCallback(() => {
     setErrorState(EMPTY_ERROR);
     setDialogOpen(true);
@@ -340,29 +353,11 @@ export function ProviderDocumentsSection({
                 <p className="break-words font-medium">{document.auto_name}</p>
                 <p className="mt-0.5 break-all text-xs text-muted-foreground">{document.original_filename} · {formatSize(document.file_size)}</p>
               </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <DocumentSignatureAction documentId={document.id} title={document.original_filename || document.auto_name} iconOnly onDone={() => void loadDocuments()} />
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-                  aria-label={document.original_filename || document.auto_name}
-                  title={document.original_filename || document.auto_name}
-                  onClick={() => {
-                    setErrorState(EMPTY_ERROR);
-                    void downloadApiFile(`/documents/${document.id}/download`, document.original_filename || document.auto_name).catch((downloadError: unknown) => {
-                      setErrorState(toErrorState(downloadError));
-                    });
-                  }}
-                >
-                  <Download />
-                </Button>
-              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="outline" className={document.is_medical ? "border-sky-200 bg-sky-50 text-sky-700" : ""}>{document.is_medical ? labels.medical : labels.provider}</Badge>
             </div>
+            <div className="flex flex-wrap items-center gap-1">{renderActions(document)}</div>
             <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
               <div className="min-w-0">
                 <dt className="text-muted-foreground">{labels.patient}</dt>
@@ -386,7 +381,7 @@ export function ProviderDocumentsSection({
       </div>
       <div className="hidden overflow-x-auto md:block">
         <table className="w-full min-w-[720px] text-left text-sm">
-          <thead className="bg-muted/50 text-xs text-muted-foreground"><tr><th className="px-3 py-2">{labels.name}</th><th className="px-3 py-2">{labels.patient}</th><th className="px-3 py-2">{labels.type}</th><th className="px-3 py-2">{labels.uploaded}</th><th className="w-11 px-1 py-2 text-right"><span className="sr-only">{labels.actions}</span></th></tr></thead>
+          <thead className="bg-muted/50 text-xs text-muted-foreground"><tr><th className="px-3 py-2">{labels.name}</th><th className="px-3 py-2">{labels.patient}</th><th className="px-3 py-2">{labels.type}</th><th className="px-3 py-2">{labels.uploaded}</th><th className="w-56 px-1 py-2 text-right"><span className="sr-only">{labels.actions}</span></th></tr></thead>
           <tbody className="divide-y">
             {documents.map((document) => (
               <tr key={document.id} className="hover:bg-muted/20">
@@ -394,7 +389,7 @@ export function ProviderDocumentsSection({
                 <td className="px-3 py-2.5"><p>{document.patient_name || labels.noPatient}</p>{document.patient_number ? <p className="text-xs text-muted-foreground">{document.patient_number}</p> : null}</td>
                 <td className="px-3 py-2.5"><Badge variant="outline" className={document.is_medical ? "border-sky-200 bg-sky-50 text-sky-700" : ""}>{document.is_medical ? labels.medical : labels.provider}</Badge></td>
                 <td className="px-3 py-2.5"><p>{formatAppDate(document.created_at)}</p><p className="text-xs text-muted-foreground">{document.uploaded_by_name}</p></td>
-                <td className="px-1 py-2.5"><div className="flex items-center justify-end gap-1"><DocumentSignatureAction documentId={document.id} title={document.original_filename || document.auto_name} iconOnly onDone={() => void loadDocuments()} /><Button type="button" size="icon-sm" variant="ghost" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label={document.original_filename || document.auto_name} title={document.original_filename || document.auto_name} onClick={() => { setErrorState(EMPTY_ERROR); void downloadApiFile(`/documents/${document.id}/download`, document.original_filename || document.auto_name).catch((downloadError: unknown) => { setErrorState(toErrorState(downloadError)); }); }}><Download /></Button></div></td>
+                <td className="px-1 py-2.5"><div className="flex items-center justify-end gap-1">{renderActions(document)}</div></td>
               </tr>
             ))}
             {!loading && documents.length === 0 ? <tr><td colSpan={5} className="px-3 py-5 text-center text-muted-foreground">{labels.empty}</td></tr> : null}
@@ -403,6 +398,7 @@ export function ProviderDocumentsSection({
         </table>
       </div>
 
+      {dialogs}
       {dialogOpen ? (
         <ProviderDocumentUploadDialog
           providerId={detail.id}

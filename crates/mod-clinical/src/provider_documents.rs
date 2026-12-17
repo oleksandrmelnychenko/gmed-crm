@@ -3,7 +3,7 @@ use axum::{
     extract::{DefaultBodyLimit, Extension, Multipart, Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::get,
+    routing::{delete, get},
 };
 use serde::Deserialize;
 use sqlx::Row;
@@ -80,7 +80,8 @@ pub trait ProviderDocumentsDeps: Clone + Send + Sync + 'static {
 pub fn router_with_deps<D: ProviderDocumentsDeps>(deps: D) -> Router<AppState> {
     let max_body = deps.max_file_size() + 1024 * 1024;
     let list_deps = deps.clone();
-    let upload_deps = deps;
+    let upload_deps = deps.clone();
+    let unlink_deps = deps;
     Router::new()
         .route(
             "/providers/{provider_id}/documents",
@@ -89,6 +90,12 @@ pub fn router_with_deps<D: ProviderDocumentsDeps>(deps: D) -> Router<AppState> {
             })
             .post(move |state, auth, path, multipart| {
                 upload_provider_document(state, auth, path, multipart, upload_deps.clone())
+            }),
+        )
+        .route(
+            "/providers/{provider_id}/documents/{document_id}",
+            delete(move |state, auth, path| {
+                unlink_provider_document(state, auth, path, unlink_deps.clone())
             }),
         )
         .layer(DefaultBodyLimit::max(max_body))
@@ -100,6 +107,14 @@ struct ProviderDocumentQuery {
     q: Option<String>,
     general_only: Option<bool>,
 }
+
+/// The document belongs to a record besides this provider, so taking it off the
+/// provider does not leave the file without any place it is found at.
+const KEPT_ELSEWHERE_SQL: &str = r#"(document.patient_id IS NOT NULL OR document.lead_id IS NOT NULL
+                   OR document.order_id IS NOT NULL OR document.appointment_id IS NOT NULL
+                   OR EXISTS (SELECT 1 FROM provider_document_links other
+                              WHERE other.document_id = document.id
+                                AND other.provider_id <> link.provider_id))"#;
 
 async fn list_provider_documents<D: ProviderDocumentsDeps>(
     State(state): State<AppState>,
@@ -122,7 +137,7 @@ async fn list_provider_documents<D: ProviderDocumentsDeps>(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(|value| format!("%{value}%"));
-    let rows = match sqlx::query(
+    let sql = format!(
         r#"SELECT document.id, document.patient_id, document.auto_name,
                   document.original_filename, document.art, document.category,
                   document.status, document.visibility, document.is_medical,
@@ -133,7 +148,8 @@ async fn list_provider_documents<D: ProviderDocumentsDeps>(
                    OR document.order_id IS NOT NULL OR document.appointment_id IS NOT NULL
                    OR document.is_medical) AS record_bound,
                   NULLIF(BTRIM(CONCAT_WS(' ', patient.first_name, patient.last_name)), '') AS patient_name,
-                  patient.patient_id AS patient_number
+                  patient.patient_id AS patient_number,
+                  {KEPT_ELSEWHERE_SQL} AS can_unlink
            FROM provider_document_links link
            JOIN documents document ON document.id = link.document_id
            JOIN users uploader ON uploader.id = document.uploaded_by
@@ -149,19 +165,23 @@ async fn list_provider_documents<D: ProviderDocumentsDeps>(
                   OR COALESCE(document.original_filename, '') ILIKE $3
                   OR COALESCE(patient.patient_id, '') ILIKE $3
                   OR CONCAT_WS(' ', patient.first_name, patient.last_name) ILIKE $3)
-           ORDER BY document.created_at DESC"#,
-    )
-    .bind(provider_id)
-    .bind(query.patient_id)
-    .bind(search)
-    .bind(query.general_only.unwrap_or(false))
-    .fetch_all(&state.db)
-    .await
+           ORDER BY document.created_at DESC"#
+    );
+    let rows = match sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(provider_id)
+        .bind(query.patient_id)
+        .bind(search)
+        .bind(query.general_only.unwrap_or(false))
+        .fetch_all(&state.db)
+        .await
     {
         Ok(value) => value,
         Err(error) => {
             tracing::error!(error = %error, provider_id = %provider_id, "list provider documents");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load provider documents");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load provider documents",
+            );
         }
     };
     let assignments = match deps.load_assignment_set(&state, &auth).await {
@@ -231,6 +251,7 @@ async fn list_provider_documents<D: ProviderDocumentsDeps>(
         "document_date": row.try_get::<Option<chrono::NaiveDate>, _>("document_date").unwrap_or_default().map(|value| value.to_string()),
         "notes": row.try_get::<Option<String>, _>("notes").unwrap_or_default(),
         "uploaded_by_name": row.try_get::<String, _>("uploaded_by_name").unwrap_or_default(),
+        "can_unlink": row.try_get::<bool, _>("can_unlink").unwrap_or(false),
         "created_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").ok()?.to_rfc3339(),
         "updated_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at").ok()?.to_rfc3339(),
     }))).collect::<Vec<_>>()).into_response()
@@ -422,6 +443,107 @@ async fn upload_provider_document<D: ProviderDocumentsDeps>(
         Json(serde_json::json!({ "id": document_id, "provider_id": provider_id, "patient_id": patient_id })),
     )
         .into_response()
+}
+
+/// Takes a document off the provider. The document itself stays with its
+/// patient, order or other provider; deleting the file is a separate action.
+async fn unlink_provider_document<D: ProviderDocumentsDeps>(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((provider_id, document_id)): Path<(Uuid, Uuid)>,
+    deps: D,
+) -> axum::response::Response {
+    if let Err(response) = require_provider_document_view_role(&auth) {
+        return response;
+    }
+    if let Err(response) = require_provider_document_upload_role(&auth) {
+        return response;
+    }
+    if let Err(response) =
+        crate::providers::ensure_provider_access(&state, &auth, provider_id, true).await
+    {
+        return response;
+    }
+    let assignments = match deps.load_assignment_set(&state, &auth).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    match deps
+        .caller_can_view_document(&state, &auth, document_id, &assignments)
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => return err(StatusCode::NOT_FOUND, "Document not found"),
+        Err(response) => return response,
+    }
+    match unlink_in_transaction(&state, auth.user_id, provider_id, document_id).await {
+        Ok(Unlinked::Done) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Unlinked::NotLinked) => err(StatusCode::NOT_FOUND, "Document not found"),
+        Ok(Unlinked::OnlyPlace) => err(StatusCode::CONFLICT, "provider_document_only_link"),
+        Err(error) => {
+            tracing::error!(error = %error, provider_id = %provider_id, document_id = %document_id, "unlink provider document");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to unlink document",
+            )
+        }
+    }
+}
+
+enum Unlinked {
+    Done,
+    NotLinked,
+    OnlyPlace,
+}
+
+async fn unlink_in_transaction(
+    state: &AppState,
+    user_id: Uuid,
+    provider_id: Uuid,
+    document_id: Uuid,
+) -> Result<Unlinked, sqlx::Error> {
+    let mut tx = state.db.begin().await?;
+    // The document row is the lock: two providers unlinking at once must not
+    // both see the other's link as the one that stays.
+    sqlx::query("SELECT id FROM documents WHERE id = $1 FOR UPDATE")
+        .bind(document_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let sql = format!(
+        r#"SELECT {KEPT_ELSEWHERE_SQL}
+           FROM provider_document_links link
+           JOIN documents document ON document.id = link.document_id
+           WHERE link.provider_id = $1 AND link.document_id = $2
+             AND document.file_deleted_at IS NULL"#
+    );
+    let kept_elsewhere = sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(sql))
+        .bind(provider_id)
+        .bind(document_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    match kept_elsewhere {
+        None => return Ok(Unlinked::NotLinked),
+        Some(false) => return Ok(Unlinked::OnlyPlace),
+        Some(true) => {}
+    }
+    sqlx::query("DELETE FROM provider_document_links WHERE provider_id = $1 AND document_id = $2")
+        .bind(provider_id)
+        .bind(document_id)
+        .execute(&mut *tx)
+        .await?;
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "unlink_provider_document",
+            Some(user_id),
+            "document",
+            Some(document_id),
+            serde_json::json!({ "provider_id": provider_id }),
+        ),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Unlinked::Done)
 }
 
 fn normalized(value: Option<String>, max: usize) -> Option<String> {
