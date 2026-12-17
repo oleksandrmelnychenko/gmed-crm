@@ -1450,3 +1450,176 @@ async fn conference_chat_follows_portal_subscription_without_blocking_video() {
         StatusCode::FORBIDDEN
     );
 }
+
+#[tokio::test]
+async fn conference_chat_files_are_private_scanned_and_deleted_with_the_call() {
+    use gmed_server::video::lifecycle::record_join;
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "conf-files").await;
+    let staff = seed_user(&test.pool, &unique_tag("file-peer"), "interpreter").await;
+    seed_patient_assignment(&test.pool, case.patient, staff, test.admin_id).await;
+    let absent = sign_in(&test.pool, staff, "interpreter").await;
+    let manager = &case.manager_bearer;
+    let patient = &case.portal_bearer;
+    let (status, body) = call_api(
+        &test.app,
+        "POST",
+        "",
+        manager,
+        Some(json!({"user_ids":[case.portal, staff]})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = call_id_of(&body);
+    let path = format!("/{id}/chat");
+    let files = format!("/api/v1/video-calls{path}/attachments");
+    let content = "private synthetic note";
+    let upload = |token: &str, client: Uuid, name: &str, text: &str| {
+        let metadata = json!({"client_id":client, "text":text});
+        let body = format!(
+            "--test\r\nContent-Disposition: form-data; name=\"message\"\r\n\r\n{metadata}\r\n--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: text/plain\r\n\r\n{content}\r\n--test--\r\n"
+        );
+        test.app.clone().oneshot(
+            Request::post(&files)
+                .header(header::AUTHORIZATION, token)
+                .header(header::CONTENT_TYPE, "multipart/form-data; boundary=test")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+    };
+    let download = |token: &str, seq: i64| {
+        test.app.clone().oneshot(
+            Request::get(format!("{files}/{seq}"))
+                .header(header::AUTHORIZATION, token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    record_join(&test.state, id, case.manager, "mgr", Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(
+        upload(&absent, Uuid::new_v4(), "note.txt", "")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        !upload(manager, Uuid::new_v4(), "bad.exe", "")
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    assert!(
+        !upload(manager, Uuid::new_v4(), "mismatch.png", "")
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        upload(manager, Uuid::new_v4(), "before.txt", "")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    record_join(&test.state, id, case.portal, "pt", Utc::now())
+        .await
+        .unwrap();
+    let client = Uuid::new_v4();
+    for _ in 0..2 {
+        assert_eq!(
+            upload(manager, client, "analysis.txt", "caption")
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+    }
+    let (_, history) = call_api(&test.app, "GET", &path, patient, None, Some(case.patient)).await;
+    let messages = history["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["attachment_filename"], "analysis.txt");
+    assert_eq!(messages[0]["attachment_size"], content.len());
+    assert_eq!(messages[0]["text"], "caption");
+    let seq = messages[0]["seq"].as_i64().unwrap();
+    let stored:Vec<(i64,Vec<u8>,Vec<u8>)>=sqlx::query_as("SELECT seq,ciphertext,attachment_ciphertext FROM video_call_chat_messages WHERE call_id=$1 ORDER BY seq").bind(id).fetch_all(&test.pool).await.unwrap();
+    assert_eq!(stored.len(), 2);
+    assert!(!String::from_utf8_lossy(&stored[1].1).contains("analysis.txt"));
+    assert!(!String::from_utf8_lossy(&stored[1].2).contains(content));
+    assert_eq!(
+        download(patient, stored[0].0).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        download(&absent, seq).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{id}/end"),
+        manager,
+        Some(json!({})),
+        None,
+    )
+    .await;
+    assert!(status.is_success());
+    let response = download(patient, seq).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(
+        axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap(),
+        content
+    );
+    assert_eq!(
+        upload(patient, Uuid::new_v4(), "reply.txt", "")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    sqlx::query("UPDATE patient_service_packages SET status='cancelled' WHERE patient_id=$1")
+        .bind(case.patient)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        download(patient, seq).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        upload(patient, Uuid::new_v4(), "blocked.txt", "")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query("DELETE FROM video_calls WHERE id=$1")
+        .bind(id)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM chat_attachment_sizes WHERE sender_id=$1"
+        )
+        .bind(case.manager)
+        .fetch_one(&test.pool)
+        .await
+        .unwrap(),
+        0
+    );
+}

@@ -33,7 +33,16 @@ export function TrackView({
   useEffect(() => {
     const element = videoRef.current;
     if (!showVideo || !element) return undefined;
-    return attach(trackKey, element);
+    const updateAspect = () => {
+      element.toggleAttribute("data-wide", element.videoWidth > element.videoHeight);
+    };
+    element.addEventListener("resize", updateAspect);
+    const detach = attach(trackKey, element);
+    updateAspect();
+    return () => {
+      element.removeEventListener("resize", updateAspect);
+      detach();
+    };
   }, [attach, bindKey, showVideo, trackKey]);
 
   return (

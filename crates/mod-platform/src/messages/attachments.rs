@@ -1,5 +1,102 @@
 use super::*;
 
+/// Shared by personal and conference messages. Never trust the browser's MIME.
+pub async fn scan_chat_attachment(
+    user_id: Uuid,
+    name: &str,
+    mime: &str,
+    data: &[u8],
+) -> Result<String, axum::response::Response> {
+    if data.is_empty() || data.len() > MAX_FILE_SIZE {
+        return Err(err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Invalid attachment size",
+        ));
+    }
+    if name.len() > MAX_ATTACHMENT_FILENAME_BYTES
+        || mime.len() > MAX_ATTACHMENT_MIME_BYTES
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+    {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Invalid attachment filename or MIME",
+        ));
+    }
+    let allowed = e2e_attachment_mime_type(name).ok_or_else(|| {
+        err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Attachment file type is not allowed",
+        )
+    })?;
+    let detected = validate_upload_magic_bytes(Some(name), Some(mime), data)
+        .map_err(file_sniff::upload_refusal)?;
+    match scan_upload_bytes(
+        Some(name),
+        data,
+        gmed_server_core::config::is_production_env_from_process(),
+    )
+    .await
+    {
+        Ok(FileScanOutcome::Clean) => {}
+        Ok(FileScanOutcome::Skipped) => {
+            tracing::warn!(%user_id, "virus scanner unavailable; chat attachment scan skipped");
+        }
+        Err(message) => return Err(err(StatusCode::UNPROCESSABLE_ENTITY, &message)),
+    }
+    Ok(detected.unwrap_or_else(|| allowed.to_owned()))
+}
+
+/// Serialize reservations across both kinds of chats until the insert commits.
+pub async fn check_chat_attachment_quota(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user: Uuid,
+    size: i64,
+) -> Result<i64, axum::response::Response> {
+    let failed = |error: sqlx::Error| {
+        tracing::error!(%error, "check chat attachment quota");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error")
+    };
+    sqlx::query("SELECT pg_advisory_xact_lock(824_202_608_31)")
+        .execute(&mut **tx)
+        .await
+        .map_err(failed)?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 2))")
+        .bind(user)
+        .execute(&mut **tx)
+        .await
+        .map_err(failed)?;
+    let (mine, total): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(sum(attachment_size) FILTER (WHERE sender_id=$1),0)::bigint,
+                COALESCE(sum(attachment_size),0)::bigint FROM chat_attachment_sizes",
+    )
+    .bind(user)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(failed)?;
+    if mine.saturating_add(size) > MAX_CHAT_ATTACHMENT_BYTES_PER_USER {
+        return Err(err(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "Chat attachment quota exceeded",
+        ));
+    }
+    let projected = total.saturating_add(size);
+    if projected > MAX_CHAT_ATTACHMENT_BYTES_GLOBAL {
+        return Err(err(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "Chat storage capacity exceeded",
+        ));
+    }
+    if projected >= MAX_CHAT_ATTACHMENT_BYTES_GLOBAL * 4 / 5 {
+        tracing::warn!(
+            used_bytes = projected,
+            capacity_bytes = MAX_CHAT_ATTACHMENT_BYTES_GLOBAL,
+            "chat attachment storage is above 80 percent capacity"
+        );
+    }
+    Ok(projected)
+}
+
 pub(super) async fn upload_file<D: MessagesDeps>(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -204,24 +301,10 @@ pub(super) async fn upload_file<D: MessagesDeps>(
         }
     }
 
-    match validate_upload_magic_bytes(Some(&file_name), Some(mime_type.as_str()), &data) {
-        Ok(Some(validated_mime)) => mime_type = validated_mime,
-        Ok(None) => {}
-        Err(message) => return file_sniff::upload_refusal(message),
-    }
-    match scan_upload_bytes(
-        Some(&file_name),
-        &data,
-        gmed_server_core::config::is_production_env_from_process(),
-    )
-    .await
-    {
-        Ok(FileScanOutcome::Clean) => {}
-        Ok(FileScanOutcome::Skipped) => {
-            tracing::warn!(user_id = %auth.user_id, "virus scanner unavailable; chat attachment scan skipped");
-        }
-        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
-    }
+    mime_type = match scan_chat_attachment(auth.user_id, &file_name, &mime_type, &data).await {
+        Ok(mime) => mime,
+        Err(response) => return response,
+    };
 
     let att_aad = message_attachment_aad(auth.user_id, user_id);
     let (stored_file_bytes, file_nonce, encryption_key_id) = match state.message_keys.encrypt_aad(
@@ -274,65 +357,11 @@ pub(super) async fn upload_file<D: MessagesDeps>(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error");
         }
     };
-    if let Err(error) = sqlx::query("SELECT pg_advisory_xact_lock(824_202_608_31)")
-        .execute(&mut *storage_tx)
-        .await
-    {
-        tracing::error!(error = %error, "lock global chat attachment quota");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error");
-    }
-    if let Err(error) = sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 2))")
-        .bind(auth.user_id)
-        .execute(&mut *storage_tx)
-        .await
-    {
-        tracing::error!(error = %error, user_id = %auth.user_id, "lock user chat attachment quota");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error");
-    }
-    let user_used = sqlx::query_scalar::<_, i64>(
-        r#"SELECT COALESCE(sum(attachment_size), 0)::bigint
-           FROM direct_messages
-           WHERE from_user = $1
-             AND attachment_key IS NOT NULL"#,
-    )
-    .bind(auth.user_id)
-    .fetch_one(&mut *storage_tx)
-    .await;
-    let global_used = sqlx::query_scalar::<_, i64>(
-        r#"SELECT COALESCE(sum(attachment_size), 0)::bigint
-           FROM direct_messages
-           WHERE attachment_key IS NOT NULL"#,
-    )
-    .fetch_one(&mut *storage_tx)
-    .await;
-    let (user_used, global_used) = match (user_used, global_used) {
-        (Ok(user_used), Ok(global_used)) => (user_used, global_used),
-        (user_result, global_result) => {
-            tracing::error!(user_error = ?user_result.err(), global_error = ?global_result.err(), "measure chat attachment quota");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error");
-        }
-    };
-    deps.set_chat_attachment_storage_bytes(global_used as f64);
-    if user_used.saturating_add(file_size) > MAX_CHAT_ATTACHMENT_BYTES_PER_USER {
-        return err(
-            StatusCode::INSUFFICIENT_STORAGE,
-            "Chat attachment quota exceeded",
-        );
-    }
-    if global_used.saturating_add(file_size) > MAX_CHAT_ATTACHMENT_BYTES_GLOBAL {
-        return err(
-            StatusCode::INSUFFICIENT_STORAGE,
-            "Chat storage capacity exceeded",
-        );
-    }
-    let projected_global_used = global_used.saturating_add(file_size);
-    if projected_global_used >= MAX_CHAT_ATTACHMENT_BYTES_GLOBAL * 4 / 5 {
-        tracing::warn!(
-            used_bytes = projected_global_used,
-            capacity_bytes = MAX_CHAT_ATTACHMENT_BYTES_GLOBAL,
-            "chat attachment storage is above 80 percent capacity"
-        );
-    }
+    let projected_global_used =
+        match check_chat_attachment_quota(&mut storage_tx, auth.user_id, file_size).await {
+            Ok(bytes) => bytes,
+            Err(response) => return response,
+        };
 
     let dir = std::path::Path::new(UPLOAD_DIR);
     if let Err(e) = tokio::fs::create_dir_all(dir).await {

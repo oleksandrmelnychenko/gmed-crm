@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
 import {
   Circle,
+  Ellipsis,
   LoaderCircle,
   Lock,
   Maximize2,
@@ -42,6 +43,7 @@ import {
 
 import { CallNoiseSelect } from "./call-noise-select";
 import { TrackView } from "./track-view";
+import "./video-call-mobile.css";
 import { useCallClock, useCallScreen } from "./use-call-screen";
 import { conferenceTexts, hasConferenceChat } from "@/lib/video-call/conference-chat";
 import { ConferenceChat, ConferenceUnread, type ConferenceDrafts } from "./conference-chat";
@@ -61,11 +63,19 @@ const VideoCallAddParticipant = lazy(() =>
 export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now: number }) {
   const { snapshot, actions, texts } = screen;
   const [devicesOpen, setDevicesOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [chatId, setChatId] = useState<string | null>(null);
   const [drafts] = useState<ConferenceDrafts>(() => new Map());
   const call = snapshot.call;
+  useEffect(() => () => drafts.clear(), [drafts, call?.id, screen.meId]);
   const open = Boolean(call) && isInCall(snapshot) && snapshot.view === "expanded";
+  useEffect(() => {
+    if (!open) {
+      setMoreOpen(false);
+      setDevicesOpen(false);
+    }
+  }, [open]);
   const staffTexts = screen.staffTexts;
   const mayAdd = open && staffTexts !== null && canAddParticipant(snapshot, screen.meId, screen.isStaff);
   // Collapsed, ended, reconnecting or full: the add dialog closes for good, never to pop up again by itself.
@@ -148,14 +158,28 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
       <DialogContent
         showCloseButton={false}
         data-testid="video-call-overlay"
-        className="inset-0 top-0 left-0 right-0 flex h-[var(--vvh,100dvh)] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-3 rounded-none bg-background p-3 pt-[max(0.75rem,var(--safe-area-top))] pb-[max(0.75rem,var(--safe-area-bottom))] ring-0 sm:left-0 sm:right-0 sm:w-full sm:max-h-none sm:max-w-none sm:translate-x-0 sm:p-4"
+        onKeyDownCapture={(event) => {
+          if (event.key !== "Escape" || (!moreOpen && !devicesOpen)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setMoreOpen(false);
+          setDevicesOpen(false);
+        }}
+        onPointerDownCapture={(event) => {
+          if (moreOpen && !(event.target as HTMLElement).closest(".call-extras, .call-more")) setMoreOpen(false);
+        }}
+        className="call-overlay inset-0 top-0 left-0 right-0 flex h-[var(--vvh,100dvh)] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-3 rounded-none bg-background p-3 pt-[max(0.75rem,var(--safe-area-top))] pb-[max(0.75rem,var(--safe-area-bottom))] ring-0 sm:left-0 sm:right-0 sm:w-full sm:max-h-none sm:max-w-none sm:translate-x-0 sm:p-4"
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <DialogTitle className="min-w-0 truncate pr-0 text-base font-semibold sm:pr-0">
+        <div className="call-heading flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <button type="button" className="call-minimise" aria-label={texts.collapse} title={texts.collapse}
+            onClick={() => actions.setView("panel")}>
+            <Minimize2 aria-hidden="true" className="size-5" />
+          </button>
+          <DialogTitle className="call-title min-w-0 truncate pr-0 text-base font-semibold sm:pr-0">
             {otherPartyLabel(call, screen.meId)}
           </DialogTitle>
           {snapshot.e2eeActive ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            <span className="call-encryption inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
               <Lock aria-hidden="true" className="size-3" />
               {texts.e2ee_active}
             </span>
@@ -192,7 +216,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           ) : ringingOut ? (
             <span className="text-sm text-muted-foreground">{texts.calling}</span>
           ) : (
-            <span className="font-mono text-sm tabular-nums text-muted-foreground">
+            <span className="call-duration font-mono text-sm tabular-nums text-muted-foreground">
               {formatCallDuration(snapshot.connectedAt, now)}
             </span>
           )}
@@ -230,7 +254,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
         ) : null}
 
         {absent.length > 0 ? (
-          <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+          <ul className="call-absent flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
             {absent.map((person) => (
               <li key={person.userId} className="flex min-w-0 items-center gap-2">
                 <span className="min-w-0 truncate">
@@ -259,11 +283,14 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           </ul>
         ) : null}
 
-        <div className="flex min-h-0 flex-1 flex-col gap-2 lg:flex-row">
+        <div className="call-stage flex min-h-0 flex-1 flex-col gap-2 lg:flex-row"
+          data-panel={chatOpen || (staffTexts && screen.notesOpen) ? "open" : undefined}>
           {share ? (
             <SharedScreenLayout key={call.id + share.key} screen={screen} share={share} />
           ) : (
-            <div className={cn("grid min-h-0 min-w-0 flex-1 auto-rows-fr gap-2 overflow-y-auto", columns)}>
+            <div className={cn("grid call-tiles min-h-0 min-w-0 flex-1 auto-rows-fr gap-2 overflow-y-auto", columns)}
+              data-count={snapshot.tiles.length}
+              data-pair={snapshot.tiles.length === 2 && snapshot.tiles.some((tile) => tile.isLocal) ? "true" : undefined}>
               {snapshot.tiles.map((tile) => (
                 <CallTileView key={tile.key} tile={tile} screen={screen} />
               ))}
@@ -278,7 +305,10 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
         </div>
 
         {devicesOpen ? (
-          <div className="grid items-start gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-3">
+          <div className="call-devices grid items-start gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-3">
+            <button type="button" className="call-device-close" aria-label={texts.devices} onClick={() => setDevicesOpen(false)}>
+              <X aria-hidden="true" className="size-5" />
+            </button>
             <DeviceSelect
               label={texts.camera}
               devices={snapshot.devices.cameras}
@@ -293,44 +323,23 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
           </div>
         ) : null}
 
-        <div
-          className={cn(
-            "flex flex-wrap items-stretch justify-center gap-2",
-            chatOpen && "max-sm:gap-1 max-sm:[&>button]:size-11 max-sm:[&>button]:min-w-11 max-sm:[&>button]:p-2 max-sm:[&>button>span:last-child]:sr-only",
-          )}
-        >
+        <div className="call-actions flex flex-wrap items-stretch justify-center gap-2">
           <ControlButton
+            active={snapshot.micOn}
             label={snapshot.micOn ? texts.mic : texts.mic_off}
             icon={snapshot.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
             onClick={() => void actions.toggleMic()}
           />
           <ControlButton
+            active={snapshot.camOn}
             label={snapshot.camOn ? texts.camera : texts.camera_off}
             icon={snapshot.camOn ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}
             onClick={() => void actions.toggleCam()}
           />
-          {snapshot.canShareScreen ? (
-            <ControlButton
-              label={snapshot.sharing ? texts.stop_sharing : texts.screen}
-              icon={snapshot.sharing ? <MonitorOff aria-hidden="true" /> : <MonitorUp aria-hidden="true" />}
-              onClick={() => void actions.toggleScreenShare()}
-            />
-          ) : null}
-          <ControlButton
-            label={texts.devices}
-            icon={devicesOpen ? <X aria-hidden="true" /> : <Settings2 aria-hidden="true" />}
-            onClick={toggleDevices}
-          />
-          {snapshot.audioBlocked ? (
-            <ControlButton
-              label={texts.enable_audio}
-              icon={<Volume2 aria-hidden="true" />}
-              variant="secondary"
-              onClick={() => void actions.enableAudio()}
-            />
-          ) : null}
           {chatAvailable && screen.meId ? (
             <ControlButton
+              className="call-chat"
+              active={chatOpen}
               label={conferenceTexts(screen.lang).label}
               icon={(
                 <span className="relative">
@@ -342,56 +351,87 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
               onClick={() => setChatId(chatOpen ? null : call.id)}
             />
           ) : null}
-          {mayAdd && staffTexts ? (
+          {snapshot.audioBlocked ? (
             <ControlButton
-              label={staffTexts.add_participant}
-              icon={<UserPlus aria-hidden="true" />}
-              variant="default"
-              onClick={() => setAddOpen(true)}
+              className="call-enable-audio"
+              label={texts.enable_audio}
+              icon={<Volume2 aria-hidden="true" />}
+              variant="secondary"
+              onClick={() => void actions.enableAudio()}
             />
           ) : null}
-          {staffTexts ? (
-            <ControlButton
-              label={staffTexts.notes}
-              icon={<NotebookPen aria-hidden="true" />}
-              variant={!chatOpen && screen.notesOpen ? "default" : "secondary"}
-              onClick={() => {
-                setChatId(null);
-                if (!chatOpen || !screen.notesOpen) screen.toggleNotes();
-              }}
-            />
-          ) : null}
-          {canToggleRecording ? (
-            isRecordingActive || isRecordingWaiting ? (
+          <button type="button" className="call-more" aria-expanded={moreOpen} aria-label={texts.more_actions}
+            title={texts.more_actions} onClick={() => { setDevicesOpen(false); setMoreOpen(!moreOpen); }}>
+            {moreOpen ? <X aria-hidden="true" /> : <Ellipsis aria-hidden="true" />}
+          </button>
+          <div className="call-extras" role="group" aria-label={texts.more_actions} data-open={moreOpen} onClick={(event) => {
+            if ((event.target as HTMLElement).closest("button")) setMoreOpen(false);
+          }}>
+            {snapshot.canShareScreen ? (
               <ControlButton
-                label={texts.stop_recording}
-                icon={<Square aria-hidden="true" className="fill-current" />}
+                label={snapshot.sharing ? texts.stop_sharing : texts.screen}
+                icon={snapshot.sharing ? <MonitorOff aria-hidden="true" /> : <MonitorUp aria-hidden="true" />}
+                onClick={() => void actions.toggleScreenShare()}
+              />
+            ) : null}
+            <ControlButton
+              label={texts.devices}
+              icon={devicesOpen ? <X aria-hidden="true" /> : <Settings2 aria-hidden="true" />}
+              onClick={toggleDevices}
+            />
+            {mayAdd && staffTexts ? (
+              <ControlButton
+                label={staffTexts.add_participant}
+                icon={<UserPlus aria-hidden="true" />}
+                variant="default"
+                onClick={() => setAddOpen(true)}
+              />
+            ) : null}
+            {staffTexts ? (
+              <ControlButton
+                label={staffTexts.notes}
+                icon={<NotebookPen aria-hidden="true" />}
+                variant={!chatOpen && screen.notesOpen ? "default" : "secondary"}
+                onClick={() => {
+                  setChatId(null);
+                  if (!chatOpen || !screen.notesOpen) screen.toggleNotes();
+                }}
+              />
+            ) : null}
+            {canToggleRecording ? (
+              isRecordingActive || isRecordingWaiting ? (
+                <ControlButton
+                  label={texts.stop_recording}
+                  icon={<Square aria-hidden="true" className="fill-current" />}
+                  variant="destructive"
+                  onClick={() => void actions.stopRecording()}
+                />
+              ) : (
+                <ControlButton
+                  label={texts.record}
+                  icon={<Circle aria-hidden="true" className="fill-destructive text-destructive" />}
+                  onClick={() => void actions.requestRecording()}
+                />
+              )
+            ) : null}
+            {call.can_end ? (
+              <ControlButton
+                label={texts.end_for_all}
+                icon={<PhoneOff aria-hidden="true" />}
                 variant="destructive"
-                onClick={() => void actions.stopRecording()}
+                onClick={() => void actions.endForAll()}
               />
-            ) : (
-              <ControlButton
-                label={texts.record}
-                icon={<Circle aria-hidden="true" className="fill-destructive text-destructive" />}
-                onClick={() => void actions.requestRecording()}
-              />
-            )
-          ) : null}
-          {call.can_end ? (
-            <ControlButton
-              label={texts.end_for_all}
-              icon={<PhoneOff aria-hidden="true" />}
-              variant="destructive"
-              onClick={() => void actions.endForAll()}
-            />
-          ) : null}
+            ) : null}
+          </div>
           <ControlButton
+            className="call-leave"
             label={texts.leave}
             icon={<PhoneOff aria-hidden="true" />}
             variant="outline"
             onClick={() => void actions.leave()}
           />
           <ControlButton
+            className="call-collapse"
             label={texts.collapse}
             icon={<Minimize2 aria-hidden="true" />}
             variant="outline"
@@ -471,6 +511,7 @@ function CallTileView({ tile, screen, mode, onSelect }: {
     <figure
       data-tile-mode={mode}
       data-tile-kind={tile.kind}
+      data-local={tile.isLocal ? "true" : undefined}
       className={cn(
         "relative m-0 overflow-hidden rounded-lg border border-border bg-muted",
         large ? "min-h-0 min-w-0 flex-1 bg-black" : mode === "thumbnail"
@@ -511,16 +552,16 @@ function CallTileView({ tile, screen, mode, onSelect }: {
         mode ? "rounded-tr-md bg-black/65" : "right-0 flex-wrap bg-gradient-to-t from-black/60 to-transparent pt-4",
       )}>
         <span className="truncate font-medium">{tile.isLocal ? texts.you : tile.name}</span>
-        {role && mode !== "thumbnail" ? <span className="opacity-80">{role}</span> : null}
+        {role && mode !== "thumbnail" ? <span className="call-role opacity-80">{role}</span> : null}
         {!camera ? <span className="opacity-80">{texts.screen}</span> : null}
         {camera && !tile.micOn ? (
-          <span className="inline-flex items-center gap-1 rounded bg-black/40 px-1.5 py-0.5">
+          <span className="call-status inline-flex items-center gap-1 rounded bg-black/40 px-1.5 py-0.5">
             <MicOff aria-hidden="true" className="size-3" />
             {texts.mic_off}
           </span>
         ) : null}
         {camera && !tile.camOn ? (
-          <span className="inline-flex items-center gap-1 rounded bg-black/40 px-1.5 py-0.5">
+          <span className="call-status inline-flex items-center gap-1 rounded bg-black/40 px-1.5 py-0.5">
             <VideoOff aria-hidden="true" className="size-3" />
             {texts.camera_off}
           </span>
@@ -560,11 +601,15 @@ function DeviceSelect({
 }
 
 function ControlButton({
+  className,
+  active,
   label,
   icon,
   onClick,
   variant = "secondary",
 }: {
+  className?: string;
+  active?: boolean;
   label: string;
   icon: ReactNode;
   onClick: () => void;
@@ -577,7 +622,8 @@ function ControlButton({
       title={label}
       aria-label={label}
       onClick={onClick}
-      className="h-auto min-h-11 min-w-[5.5rem] flex-col gap-1 px-3 py-2 text-[12px] whitespace-normal"
+      aria-pressed={active}
+      className={cn("h-auto min-h-11 min-w-[5.5rem] flex-col gap-1 px-3 py-2 text-[12px] whitespace-normal", className)}
     >
       {icon}
       <span>{label}</span>

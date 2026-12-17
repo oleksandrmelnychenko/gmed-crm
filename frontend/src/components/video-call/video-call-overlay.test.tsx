@@ -37,6 +37,7 @@ vi.mock("lucide-react", () => {
       "MonitorOff",
       "MonitorUp",
       "NotebookPen",
+      "Ellipsis",
       "PhoneOff",
       "Settings2",
       "Square",
@@ -106,6 +107,24 @@ describe("VideoCallOverlayView", () => {
     expect(videoOnly).not.toContain("Conference chat");
     expect(videoOnly).toContain("Leave");
     expect(buttonNames(overlay({ call: makeCall() }, { lang: "ru" }))).not.toContain("Чат конференции");
+  });
+
+  it("shows extra controls without disconnecting and closes them on collapse", () => {
+    const local = makeTile({ key: "me:camera", userId: ME, isLocal: true });
+    const screen = makeScreen({ view: "expanded", tiles: [makeTile(), local] });
+    const root = mountElement(<VideoCallOverlayView screen={screen} now={61_000} />);
+    const more = () => root.find((el) => el.type === "button" && el.props["aria-label"] === "Ещё")!;
+    expect(root.find((el) => el.props["data-pair"] === "true")).toBeDefined();
+    expect(more().props["aria-expanded"]).toBe(false);
+    (more().props.onClick as () => void)();
+    expect(more().props["aria-expanded"]).toBe(true);
+    const panel = { ...screen, snapshot: { ...screen.snapshot, view: "panel" as const } };
+    root.rerender(<VideoCallOverlayView screen={panel} now={62_000} />);
+    root.rerender(<VideoCallOverlayView screen={screen} now={63_000} />);
+    expect(more().props["aria-expanded"]).toBe(false);
+    expect(screen.actions.leave).not.toHaveBeenCalled();
+    expect(screen.actions.endForAll).not.toHaveBeenCalled();
+    root.unmount();
   });
 
   it("starts with the remote screen, promotes its presenter and restores the grid when sharing stops", () => {

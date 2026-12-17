@@ -26,6 +26,7 @@ export interface VideoCallTexts {
   expand: string;
   focus_tile: string;
   show_tiles: string;
+  more_actions: string;
   collapse: string;
   leave: string;
   end_for_all: string;
@@ -102,6 +103,7 @@ const RU: VideoCallTexts = {
   expand: "Развернуть",
   focus_tile: "Увеличить",
   show_tiles: "Показать все видео",
+  more_actions: "Ещё",
   collapse: "Свернуть",
   leave: "Выйти",
   end_for_all: "Завершить для всех",
@@ -170,6 +172,7 @@ const DE: VideoCallTexts = {
   expand: "Vergrößern",
   focus_tile: "Groß anzeigen",
   show_tiles: "Alle Videos anzeigen",
+  more_actions: "Mehr",
   collapse: "Verkleinern",
   leave: "Verlassen",
   end_for_all: "Für alle beenden",
@@ -238,6 +241,7 @@ const EN: VideoCallTexts = {
   expand: "Enlarge",
   focus_tile: "Enlarge video",
   show_tiles: "Show all videos",
+  more_actions: "More",
   collapse: "Minimise",
   leave: "Leave",
   end_for_all: "End for everyone",
@@ -306,6 +310,7 @@ const ES: VideoCallTexts = {
   expand: "Ampliar",
   focus_tile: "Ampliar vídeo",
   show_tiles: "Mostrar todos los vídeos",
+  more_actions: "Más",
   collapse: "Reducir",
   leave: "Salir",
   end_for_all: "Finalizar para todos",

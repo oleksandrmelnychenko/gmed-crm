@@ -24,7 +24,7 @@ export function chatAttachmentMime(filename: string) {
 export function chatAttachmentProblem(file: Pick<File, "name" | "size">): "type" | "size" | "name" | null {
   if (new TextEncoder().encode(file.name).length > 255 || /[\\/]/.test(file.name) || [...file.name].some((char) => char.charCodeAt(0) < 32)) return "name";
   if (chatAttachmentMime(file.name) === "application/octet-stream") return "type";
-  return file.size > CHAT_ATTACHMENT_MAX_BYTES ? "size" : null;
+  return file.size <= 0 || file.size > CHAT_ATTACHMENT_MAX_BYTES ? "size" : null;
 }
 
 export function chatAttachmentPreviewKind(filename: string) {
@@ -45,4 +45,22 @@ export function downloadChatAttachment(blob: Blob, filename: string) {
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Both Ctrl+V and Cmd+V produce a paste event. Some browsers expose
+ * screenshots only through items. Never consume an ordinary text paste. */
+export function chatClipboardFiles(data: Pick<DataTransfer, "files" | "items">): File[] {
+  const files = Array.from(data.files ?? []);
+  if (!files.length) {
+    for (const item of Array.from(data.items ?? [])) {
+      const file = item.kind === "file" ? item.getAsFile() : null;
+      if (file) files.push(file);
+    }
+  }
+  return files.map((file) => {
+    if (file.name.includes(".")) return file;
+    const extension = Object.keys(attachmentMimeTypes).find((ext) => attachmentMimeTypes[ext] === file.type);
+    if (!extension) return file;
+    return new File([file], (file.name || "clipboard") + "." + extension, { type: file.type, lastModified: file.lastModified });
+  });
 }

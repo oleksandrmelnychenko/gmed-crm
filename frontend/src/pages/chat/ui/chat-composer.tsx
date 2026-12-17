@@ -5,7 +5,7 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import type { Lang, Translations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-import { CHAT_ATTACHMENT_ACCEPT, type PendingChatAttachment } from "../model/attachments";
+import { chatClipboardFiles, CHAT_ATTACHMENT_ACCEPT, type PendingChatAttachment } from "../model/attachments";
 import {
   CHAT_TIMER_OPTIONS,
   formatMessageTimerLabel,
@@ -156,7 +156,7 @@ export function ChatComposer({
       <form
         onSubmit={onSubmit}
         onPaste={(event) => {
-          const files = Array.from(event.clipboardData.files);
+          const files = chatClipboardFiles(event.clipboardData);
           if (files.length) {
             event.preventDefault();
             onAddPendingFiles(files);

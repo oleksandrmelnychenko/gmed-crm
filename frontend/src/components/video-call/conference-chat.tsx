@@ -1,12 +1,17 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, ChevronDown, Send, Users, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ArrowDown, ChevronDown, LoaderCircle, Paperclip, Send, Users, X } from "lucide-react";
+import { ChatAttachment, PendingAttachment } from "@/pages/chat/ui/chat-attachment";
+import {
+  CHAT_ATTACHMENT_ACCEPT, CHAT_ATTACHMENT_MAX_COUNT, chatAttachmentProblem, chatClipboardFiles,
+  type PendingChatAttachment,
+} from "@/pages/chat/model/attachments";
 import { ApiRequestError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { usePortalPatientId } from "@/lib/portal-patient-context";
 import type { VideoCallLang } from "@/lib/video-call/texts";
 import {
   conferenceTexts, listConferences, loadConference, mergeConferenceMessages, readConference,
-  sendConferenceMessage, type ConferenceMessage, type ConferenceThread,
+  loadConferenceFile, sendConferenceFile, sendConferenceMessage, type ConferenceMessage, type ConferenceThread,
 } from "@/lib/video-call/conference-chat";
 
 const CHANGED = "gmed:conference-chat-changed";
@@ -123,25 +128,38 @@ export function ConferenceList({ lang, myId, search, activeId, onOpen }: Identit
   );
 }
 
-export type ConferenceDrafts = Map<string, { text: string; clientId?: string }>;
+type Draft = { text: string; files: PendingChatAttachment[]; clientId?: string; busy?: boolean; failed?: boolean };
+export type ConferenceDrafts = Map<string, Draft>;
+const empty: Draft = { text: "", files: [] };
+const draftEvents = new EventTarget();
+function subscribeDrafts(listener: () => void) {
+  draftEvents.addEventListener("change", listener);
+  return () => draftEvents.removeEventListener("change", listener);
+}
 
 type Props = Identity & { id: string; drafts: ConferenceDrafts; onClose: () => void; inCall?: boolean };
 
 export function ConferenceChat(props: Props) {
   const patient = usePortalPatientId(props.myId);
-  return <Thread key={[props.myId, patient, props.id].join("/")} {...props} />;
+  const identity = [props.myId, patient, props.id].join("/");
+  return <Thread key={identity} draftKey={identity} {...props} />;
 }
 
-function Thread({ id, myId, lang, drafts, onClose, inCall }: Props) {
+function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & { draftKey: string }) {
   const t = conferenceTexts(lang);
-  const key = myId + "/" + id;
-  const [draft, setDraft] = useState(() => drafts.get(key)?.text ?? "");
+  const draft = useSyncExternalStore(subscribeDrafts, () => drafts.get(draftKey) ?? empty, () => empty);
+  const update = (next: Draft) => {
+    if (next.text || next.files.length || next.busy) drafts.set(draftKey, next);
+    else drafts.delete(draftKey);
+    draftEvents.dispatchEvent(new Event("change"));
+  };
+  const sending = Boolean(draft.busy);
+  const picker = useRef<HTMLInputElement>(null);
+  const [fileError, setFileError] = useState("");
   const [thread, setThread] = useState<ConferenceThread | null>(null);
   const [messages, setMessages] = useState<ConferenceMessage[]>([]);
   const [more, setMore] = useState(false);
   const [error, setError] = useState("");
-  const [unsent, setUnsent] = useState(false);
-  const [sending, setSending] = useState(false);
   const [newMessages, setNewMessages] = useState(false);
   const [revision, setRevision] = useState(0);
   const list = useRef<HTMLDivElement>(null);
@@ -150,7 +168,6 @@ function Thread({ id, myId, lang, drafts, onClose, inCall }: Props) {
   const top = useRef<{ height: number; scroll: number } | null>(null);
   const follow = useRef(true);
   const read = useRef(0);
-  const posting = useRef(false);
   const older = useRef<AbortController | null>(null);
   const refresh = () => setRevision((n) => n + 1);
 
@@ -260,35 +277,78 @@ function Thread({ id, myId, lang, drafts, onClose, inCall }: Props) {
     }
   }
 
-  async function send() {
-    const text = draft.trim();
-    if (!thread || !text || posting.current) return;
-    posting.current = true;
-    const clientId = drafts.get(key)?.clientId ?? crypto.randomUUID();
-    drafts.set(key, { text: draft, clientId });
-    setSending(true);
-    setUnsent(false);
-    try {
-      await sendConferenceMessage(id, text, clientId);
-      if (drafts.get(key)?.clientId === clientId) {
-        drafts.delete(key);
-        setDraft("");
+  function addFiles(files: File[]) {
+    if (!thread || sending || !files.length) return;
+    if (files.length + draft.files.length > CHAT_ATTACHMENT_MAX_COUNT) {
+      setFileError(t.limit);
+      return;
+    }
+    for (const file of files) {
+      const problem = chatAttachmentProblem(file);
+      if (problem) {
+        setFileError(problem === "size" ? t.limit : t.invalid);
+        return;
       }
+    }
+    setFileError("");
+    update({ text: draft.text, files: [...draft.files, ...files.map((file) => ({ file, id: crypto.randomUUID() }))] });
+    input.current?.focus();
+  }
+
+  async function send() {
+    const pending = drafts.get(draftKey);
+    if (!thread || !pending || pending.busy || (!pending.text.trim() && !pending.files.length)) return;
+    let current: Draft = { ...pending, clientId: pending.clientId ?? crypto.randomUUID(), busy: true, failed: false };
+    update(current);
+    setFileError("");
+    try {
+      if (!current.files.length) {
+        await sendConferenceMessage(id, current.text.trim(), current.clientId!);
+      }
+      while (current.files.length) {
+        const [first, ...rest] = current.files;
+        await sendConferenceFile(id, first.file, current.text.trim(), first.id);
+        // A newly mounted composer sees the same progress. Do not start a
+        // second upload after the user leaves this conversation.
+        if (drafts.get(draftKey) !== current) return;
+        current = { text: "", files: rest, busy: true };
+        update(current);
+        if (!input.current && rest.length) break;
+      }
+      if (drafts.get(draftKey) === current) update({ ...current, text: "", busy: false });
       follow.current = true;
       refresh();
       notify();
     } catch {
-      setUnsent(true);
+      if (drafts.get(draftKey) === current) update({ ...current, busy: false, failed: true });
     } finally {
-      posting.current = false;
-      setSending(false);
       input.current?.focus();
     }
   }
 
   const names = thread?.members.map((m) => m.id === myId ? t.you : m.name).join(", ");
   return (
-    <section aria-label={t.label} data-testid="conference-chat" onKeyDown={(event) => {
+    <section aria-label={t.label} data-testid="conference-chat"
+      onPaste={(event) => {
+        const files = chatClipboardFiles(event.clipboardData);
+        if (!files.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        addFiles(files);
+      }}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = sending || !thread ? "none" : "copy";
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        addFiles(Array.from(event.dataTransfer.files));
+      }}
+      onKeyDown={(event) => {
       if (event.key === "Escape" && !event.nativeEvent.isComposing) {
         event.preventDefault();
         event.stopPropagation();
@@ -320,7 +380,12 @@ function Thread({ id, myId, lang, drafts, onClose, inCall }: Props) {
             <article key={m.seq} className={cn("w-fit max-w-[88%] rounded-2xl px-3 py-2", mine
               ? "ml-auto rounded-br-sm bg-primary text-primary-foreground" : "rounded-bl-sm border bg-card")}>
               {!mine && <p className="text-xs font-semibold text-primary">{thread?.members.find((u) => u.id === m.sender_id)?.name}</p>}
-              <p className="select-text text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>
+              {m.attachment_filename && (
+                <ChatAttachment mine={mine}
+                  message={{ id: String(m.seq), attachment_filename: m.attachment_filename, attachment_size: m.attachment_size ?? null }}
+                  loadBlob={() => loadConferenceFile(id, m.seq)} />
+              )}
+              {m.text && <p className="select-text text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>}
               <time className="mt-0.5 block text-right text-[10px] opacity-80" dateTime={m.created_at}>{stamp(m.created_at, lang)}</time>
             </article>
           );
@@ -329,24 +394,38 @@ function Thread({ id, myId, lang, drafts, onClose, inCall }: Props) {
       {newMessages && <button type="button" className="flex items-center justify-center gap-1 py-1 text-xs text-primary"
         onClick={() => { if (list.current) list.current.scrollTop = list.current.scrollHeight; }}><ArrowDown className="size-3" />{t.newMessages}</button>}
       {error && <button type="button" className="py-2 text-xs text-destructive" onClick={refresh}>{error} · {t.retry}</button>}
-      {unsent && <p role="alert" className="px-3 py-1 text-xs text-destructive">{t.unsent}</p>}
+      {thread && fileError && <p role="alert" className="px-3 py-1 text-xs text-destructive">{fileError}</p>}
+      {thread && draft.failed && <p role="alert" className="px-3 py-1 text-xs text-destructive">{t.unsent}</p>}
       {thread && inCall && <p className="px-3 py-1 text-xs text-muted-foreground">{t.saved}</p>}
-      {thread && <form className="flex shrink-0 items-end gap-2 border-t p-2" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+      {thread && draft.files.length > 0 && (
+        <div data-testid="conference-attachment-queue" className="max-h-[34%] shrink-0 space-y-1 overflow-y-auto border-t p-2">
+          {draft.files.map(({ id, file }) => (
+            <PendingAttachment key={id} file={file} busy={sending} onRemove={() => {
+              setFileError("");
+              update({ text: draft.text, files: draft.files.filter((item) => item.id !== id) });
+            }} />
+          ))}
+        </div>
+      )}
+      {thread && <form className="flex shrink-0 items-end gap-1 border-t p-2" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+        <input type="file" ref={picker} className="hidden" accept={CHAT_ATTACHMENT_ACCEPT} multiple
+          onChange={(event) => {
+            addFiles(Array.from(event.target.files ?? []));
+            event.target.value = "";
+          }} />
+        <button type="button" aria-label={t.attach} title={t.attach + " · Ctrl+V / ⌘V"} disabled={sending}
+          onClick={() => picker.current?.click()} className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-muted disabled:opacity-45">
+          <Paperclip className="size-[18px]" />
+        </button>
         <textarea ref={input} rows={2} maxLength={4000} className="min-w-0 flex-1 resize-none rounded-lg border bg-background px-3 py-2 text-base sm:text-sm"
-          placeholder={t.hint} aria-label={t.hint} value={draft} readOnly={sending}
-          onChange={(e) => {
-            const text = e.currentTarget.value;
-            setDraft(text);
-            if (text) drafts.set(key, { text });
-            else drafts.delete(key);
-            setUnsent(false);
-          }}
+          placeholder={t.hint} aria-label={t.hint} value={draft.text} readOnly={sending}
+          onChange={(e) => update({ text: e.currentTarget.value, files: draft.files })}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
           }} />
-        <button type="submit" aria-label={t.send} disabled={!draft.trim() || sending}
+        <button type="submit" aria-label={t.send} disabled={(!draft.text.trim() && !draft.files.length) || sending}
           className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground disabled:opacity-45">
-          <Send className="size-4" />
+          {sending ? <LoaderCircle aria-label={t.uploading} className="size-4 animate-spin" /> : <Send className="size-4" />}
         </button>
       </form>}
     </section>

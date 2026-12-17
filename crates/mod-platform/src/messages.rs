@@ -128,10 +128,12 @@ mod read_status;
 mod tests;
 mod ws_realtime;
 
-use attachments::*;
+pub use attachments::{check_chat_attachment_quota, scan_chat_attachment};
+use attachments::{download_file, upload_file};
 use conversations::*;
 use e2e_conversion::*;
 use e2e_keys::*;
+pub use maintenance::MAX_FILE_SIZE as CHAT_ATTACHMENT_MAX_BYTES;
 use maintenance::*;
 use peer_access::*;
 use read_status::*;

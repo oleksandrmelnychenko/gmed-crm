@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) const MAX_FILE_SIZE: usize = 20 * 1024 * 1024;
+pub const MAX_FILE_SIZE: usize = 20 * 1024 * 1024;
 
 pub(super) const E2E_NONCE_SIZE: usize = 12;
 
@@ -537,8 +537,7 @@ pub async fn reconcile_orphan_chat_attachments_batch_with_deps<D: MessagesDeps>(
 
     match sqlx::query_scalar::<_, i64>(
         r#"SELECT COALESCE(sum(attachment_size), 0)::bigint
-           FROM direct_messages
-           WHERE attachment_key IS NOT NULL"#,
+           FROM chat_attachment_sizes"#,
     )
     .fetch_one(&state.db)
     .await

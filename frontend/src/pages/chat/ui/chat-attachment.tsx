@@ -74,7 +74,11 @@ export function PendingAttachment({ file, busy, onRemove }: { file: File; busy: 
   );
 }
 
-export function ChatAttachment({ message, mine, loadBlob }: { message: Message; mine: boolean; loadBlob: (message: Message) => Promise<Blob> }) {
+type AttachmentMessage = Pick<Message, "id" | "attachment_filename" | "attachment_size" | "attachment_is_e2e">;
+
+export function ChatAttachment<T extends AttachmentMessage>({ message, mine, loadBlob }: {
+  message: T; mine: boolean; loadBlob: (message: T) => Promise<Blob>;
+}) {
   const { t } = useLang();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

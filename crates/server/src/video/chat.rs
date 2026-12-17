@@ -28,8 +28,11 @@ use crate::{
     state::AppState,
 };
 
+mod attachments;
+
 pub(super) fn router() -> Router<AppState> {
     Router::new()
+        .merge(attachments::router())
         .route("/video-calls/chats", get(list))
         .route("/video-calls/{call_id}/chat", get(history).post(send))
         .route("/video-calls/{call_id}/chat/read", post(read))
@@ -202,7 +205,7 @@ async fn history(
 ) -> Result<Json<Value>, Response> {
     let group = thread(&state, &auth, id).await?;
     let mut rows = sqlx::query(
-        r#"SELECT seq,sender_id,client_id,created_at,ciphertext,nonce,key_id
+        r#"SELECT seq,sender_id,client_id,created_at,ciphertext,nonce,key_id,attachment_size
            FROM video_call_chat_messages WHERE call_id=$1 AND created_at >= $2
              AND ($3::bigint IS NULL OR seq<$3) AND ($4::bigint IS NULL OR seq>$4)
            ORDER BY CASE WHEN $4::bigint IS NOT NULL THEN seq END ASC,seq DESC LIMIT 51"#,
@@ -237,8 +240,16 @@ async fn history(
                 row.get("nonce"),
             )
             .map_err(failed)?;
+        let size: Option<i64> = row.get("attachment_size");
+        let (text, filename) = if size.is_some() {
+            let metadata: attachments::Caption = serde_json::from_str(&text).map_err(failed)?;
+            (metadata.text, Some(metadata.filename))
+        } else {
+            (text, None)
+        };
         messages.push(
             json!({"seq":row.get::<i64,_>("seq"),"sender_id":sender,"text":text,
+            "attachment_filename":filename,"attachment_size":size,
             "created_at":row.get::<DateTime<Utc>,_>("created_at")}),
         );
     }
@@ -259,22 +270,37 @@ async fn send(
     Path(id): Path<Uuid>,
     Json(input): Json<Send>,
 ) -> Result<Json<Value>, Response> {
+    save(&state, &auth, id, input, None).await
+}
+
+async fn save(
+    state: &AppState,
+    auth: &AuthUser,
+    id: Uuid,
+    input: Send,
+    file: Option<attachments::Encrypted>,
+) -> Result<Json<Value>, Response> {
     let text = input.text.trim();
-    if text.is_empty() || text.contains('\0') || text.chars().count() > 4000 {
+    if (text.is_empty() && file.is_none()) || text.contains('\0') || text.chars().count() > 4000 {
         return Err(coded(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_chat_text",
             "Expected 1–4000 characters",
         ));
     }
-    let group = thread(&state, &auth, id).await?;
+    let group = thread(state, auth, id).await?;
     let sender = auth.user_id;
+    let metadata = file
+        .as_ref()
+        .map(|f| serde_json::to_string(&f.caption))
+        .transpose()
+        .map_err(failed)?;
     let (ct, nonce, key) = state
         .message_keys
         .encrypt_str_aad(
             Domain::DirectMessages,
             aad(id, sender, input.client_id).as_bytes(),
-            text,
+            metadata.as_deref().unwrap_or(text),
         )
         .map_err(failed)?;
     let mut tx = state.db.begin().await.map_err(failed)?;
@@ -287,12 +313,35 @@ async fn send(
     if locked.patient_id != group.patient_id || locked.lead_id != group.lead_id {
         return Err(missing());
     }
-    let seq:Option<i64>=sqlx::query_scalar(
-        "INSERT INTO video_call_chat_messages(call_id,sender_id,client_id,ciphertext,nonce,key_id)
-         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(call_id,sender_id,client_id) DO NOTHING RETURNING seq")
-        .bind(id).bind(sender).bind(input.client_id).bind(ct).bind(nonce).bind(key)
-        .fetch_optional(&mut *tx).await.map_err(failed)?;
+    let size = file.as_ref().map(|f| f.size);
+    let seq: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO video_call_chat_messages(call_id,sender_id,client_id,ciphertext,nonce,key_id,
+            attachment_size,attachment_ciphertext,attachment_nonce,attachment_key_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         ON CONFLICT(call_id,sender_id,client_id) DO NOTHING RETURNING seq",
+    )
+    .bind(id)
+    .bind(sender)
+    .bind(input.client_id)
+    .bind(ct)
+    .bind(nonce)
+    .bind(key)
+    .bind(size)
+    .bind(file.as_ref().map(|f| f.ciphertext.as_slice()))
+    .bind(file.as_ref().map(|f| f.nonce.as_slice()))
+    .bind(file.as_ref().map(|f| f.key.as_str()))
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(failed)?;
+    let mut usage = None;
     if let Some(seq) = seq {
+        if size.is_some() {
+            // The insert is visible to this transaction. A duplicate takes no capacity.
+            usage = Some(
+                gmed_mod_platform::messages::check_chat_attachment_quota(&mut tx, sender, 0)
+                    .await?,
+            );
+        }
         audit::write_in_transaction(
             &mut tx,
             &audit::domain_event(
@@ -307,6 +356,9 @@ async fn send(
         .map_err(failed)?;
     }
     tx.commit().await.map_err(failed)?;
+    if let Some(bytes) = usage {
+        metrics::gauge!(crate::business_metrics::CHAT_ATTACHMENT_STORAGE_BYTES).set(bytes as f64);
+    }
     Ok(Json(json!({"ok":true})))
 }
 

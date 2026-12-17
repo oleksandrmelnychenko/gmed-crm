@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { apiFetch } from "@/lib/api";
-import { conferenceTexts, loadConference, mergeConferenceMessages, readConference, sendConferenceMessage } from "./conference-chat";
+import { apiFetch, apiFetchFile } from "@/lib/api";
+import { loadConferenceFile, sendConferenceFile, conferenceTexts, loadConference, mergeConferenceMessages, readConference, sendConferenceMessage } from "./conference-chat";
 
-vi.mock("@/lib/api", () => ({ apiFetch: vi.fn(async () => ({})) }));
+vi.mock("@/lib/api", () => ({ apiFetch: vi.fn(async () => ({})), apiFetchFile: vi.fn(async () => ({ blob: new Blob(["photo"]) })) }));
 
 describe("conference chat", () => {
   it("deduplicates overlapping pages while keeping server order", () => {
@@ -23,6 +23,17 @@ describe("conference chat", () => {
     });
     await readConference("call", 17);
     expect(apiFetch).toHaveBeenLastCalledWith("/video-calls/call/chat/read", { method: "POST", body: '{"seq":17}' });
+  });
+
+  it("sends binary files with stable request ids and downloads only the selected group's message", async () => {
+    await sendConferenceFile("a/b", new File(["picture"], "photo.png"), "caption", "retry");
+    const [path, options] = vi.mocked(apiFetch).mock.calls.at(-1)!;
+    expect(path).toBe("/video-calls/a%2Fb/chat/attachments");
+    const data = options?.body as FormData;
+    expect(JSON.parse(String(data.get("message")))).toEqual({ text: "caption", client_id: "retry" });
+    expect((data.get("file") as File).name).toBe("photo.png");
+    expect(await (await loadConferenceFile("a/b", 7)).text()).toBe("photo");
+    expect(apiFetchFile).toHaveBeenCalledWith("/video-calls/a%2Fb/chat/attachments/7", expect.objectContaining({ cache: "no-store" }));
   });
 
   it("labels the shared audience in every call language", () => {
