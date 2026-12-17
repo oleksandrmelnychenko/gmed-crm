@@ -1213,7 +1213,6 @@ export function StepOrderDocsDocuments({
                 aria-invalid={Boolean(costThresholdError)}
                 aria-describedby={costThresholdError ? `${COST_THRESHOLD_ID}-error` : undefined}
                 className={cn(inputClass, "pr-12 font-mono tabular-nums")}
-                placeholder="500,00"
                 value={draft.costThreshold}
                 onChange={(event) => onPatch("costThreshold", event.target.value)}
               />
