@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/auth";
 import { markUserActivity } from "@/lib/idle-logout";
 import { isNativeRuntime } from "@/lib/mobile/runtime";
 import { useRealtimeSubscription } from "@/lib/realtime";
+import { blockStaleChunkReloadWhile } from "@/lib/stale-chunk";
 import * as videoCallApi from "@/lib/video-call/api";
 import { callSoundFor, type CallSound } from "@/lib/video-call/call-sound-decision";
 import type { CallSounds } from "@/lib/video-call/call-sounds";
@@ -198,6 +199,13 @@ export function VideoCallProvider({ children }: { children: ReactNode }) {
     store ? store.getSnapshot : () => IDLE_SNAPSHOT,
     () => IDLE_SNAPSHOT,
   );
+
+  // A deploy may retire a lazy chunk while the room is still live. An automatic
+  // reload would disconnect the media, even with the call collapsed in the header.
+  useEffect(() => {
+    if (!store || !enabled) return;
+    return blockStaleChunkReloadWhile(() => store.getSnapshot().phase !== "idle");
+  }, [enabled, store]);
 
   // Sign-in, account change and sign-out. Never while the session is still
   // being restored: `reset()` forgets the call a reload may return to.

@@ -24,6 +24,8 @@ export interface VideoCallTexts {
   noise_unavailable: string;
   enable_audio: string;
   expand: string;
+  focus_tile: string;
+  show_tiles: string;
   collapse: string;
   leave: string;
   end_for_all: string;
@@ -98,6 +100,8 @@ const RU: VideoCallTexts = {
   noise_unavailable: "Не работает на этом устройстве",
   enable_audio: "Включить звук",
   expand: "Развернуть",
+  focus_tile: "Увеличить",
+  show_tiles: "Показать все видео",
   collapse: "Свернуть",
   leave: "Выйти",
   end_for_all: "Завершить для всех",
@@ -164,6 +168,8 @@ const DE: VideoCallTexts = {
   noise_unavailable: "Funktioniert auf diesem Gerät nicht",
   enable_audio: "Ton einschalten",
   expand: "Vergrößern",
+  focus_tile: "Groß anzeigen",
+  show_tiles: "Alle Videos anzeigen",
   collapse: "Verkleinern",
   leave: "Verlassen",
   end_for_all: "Für alle beenden",
@@ -230,6 +236,8 @@ const EN: VideoCallTexts = {
   noise_unavailable: "Not working on this device",
   enable_audio: "Turn on sound",
   expand: "Enlarge",
+  focus_tile: "Enlarge video",
+  show_tiles: "Show all videos",
   collapse: "Minimise",
   leave: "Leave",
   end_for_all: "End for everyone",
@@ -296,6 +304,8 @@ const ES: VideoCallTexts = {
   noise_unavailable: "No funciona en este dispositivo",
   enable_audio: "Activar sonido",
   expand: "Ampliar",
+  focus_tile: "Ampliar vídeo",
+  show_tiles: "Mostrar todos los vídeos",
   collapse: "Reducir",
   leave: "Salir",
   end_for_all: "Finalizar para todos",

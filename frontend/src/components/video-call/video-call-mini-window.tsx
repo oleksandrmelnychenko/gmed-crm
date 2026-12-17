@@ -17,11 +17,15 @@ import { useWindowDrag } from "./use-window-drag";
 export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
   const { snapshot, actions, texts } = screen;
   const call = snapshot.call;
-  const { style, handlers } = useWindowDrag(MINI_WINDOW_SIZE);
-  if (!call || !isInCall(snapshot) || snapshot.view === "expanded") return null;
-
-  // A remote screen first, then a remote camera (the store sorts them); never the own picture.
   const tile = snapshot.tiles.find((candidate) => !candidate.isLocal);
+  const { style, handlers } = useWindowDrag(
+    MINI_WINDOW_SIZE, undefined, tile?.kind === "screen" ? () => actions.setView("expanded") : undefined,
+  );
+  if (!call || !isInCall(snapshot)) return null;
+  // Keep the remote track bound across a layout change. In particular, collapsing
+  // must not leave LiveKit's adaptive stream without an attached video element.
+  const expanded = snapshot.view === "expanded";
+
   const name = tile?.name || otherPartyLabel(call, screen.meId);
   const meParticipant = screen.meId ? call.participants.find((p) => p.user_id === screen.meId) : undefined;
   const needsRecordingConsent =
@@ -42,7 +46,9 @@ export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
   return (
     <section
       aria-label={texts.call}
-      data-testid="video-call-mini-window"
+      hidden={expanded}
+      inert={expanded}
+      data-testid={expanded ? undefined : "video-call-mini-window"}
       style={style}
       {...handlers}
       className="fixed bottom-[calc(5rem+var(--safe-area-bottom))] right-[max(0.75rem,var(--safe-area-right))] z-[60] h-[135px] w-[240px] cursor-grab touch-none overflow-hidden rounded-xl border border-border bg-card shadow-lg select-none active:cursor-grabbing lg:bottom-[max(1rem,var(--safe-area-bottom))]"

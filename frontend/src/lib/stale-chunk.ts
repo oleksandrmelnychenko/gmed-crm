@@ -15,9 +15,21 @@ export function isStaleChunkLoadError(error: unknown): boolean {
   return STALE_CHUNK_ERROR_PATTERNS.some((pattern) => pattern.test(message));
 }
 
+const reloadBlockers = new Set<() => boolean>();
+
+/** Consult the current state at the moment a failed import would reload the tab. */
+export function blockStaleChunkReloadWhile(blocked: () => boolean) {
+  reloadBlockers.add(blocked);
+  return () => { reloadBlockers.delete(blocked); };
+}
+
 export function reloadOnceForStaleChunk(error: unknown): boolean {
   if (!isStaleChunkLoadError(error) || typeof window === "undefined") {
     return false;
+  }
+
+  for (const blocked of reloadBlockers) {
+    if (blocked()) return false;
   }
 
   const routeKey = `${window.location.pathname}${window.location.search}`;

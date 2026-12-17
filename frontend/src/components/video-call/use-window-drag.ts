@@ -20,7 +20,7 @@ function viewportSize() {
  * viewport and kept for the session. A press that starts on a button or a
  * field never drags, and a drag never ends in a button's click.
  */
-export function useWindowDrag(initialSize: Size, storageKey?: string) {
+export function useWindowDrag(initialSize: Size, storageKey?: string, onTap?: () => void) {
   const [position, setPosition] = useState<MiniWindowPosition | null>(() => readMiniWindowPosition(storageKey));
   const [viewport, setViewport] = useState(() => (typeof window === "undefined" ? null : viewportSize()));
   const [size, setSize] = useState<Size>(initialSize);
@@ -62,7 +62,12 @@ export function useWindowDrag(initialSize: Size, storageKey?: string) {
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId) return;
     drag.current = null;
-    if (current.moved && latest.current) storeMiniWindowPosition(latest.current, storageKey);
+    if (current.moved) {
+      if (latest.current) storeMiniWindowPosition(latest.current, storageKey);
+    } else if (event.type === "pointerup" &&
+      Math.hypot(event.clientX - current.startX, event.clientY - current.startY) < MINI_WINDOW_DRAG_THRESHOLD) {
+      onTap?.();
+    }
   };
 
   const placed = position && viewport ? clampMiniWindowPosition(position, viewport, size) : null;

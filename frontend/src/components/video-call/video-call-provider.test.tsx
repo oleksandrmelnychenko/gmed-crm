@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { reloadOnceForStaleChunk } from "@/lib/stale-chunk";
 import type { VideoCallSnapshot, VideoCallStore } from "@/lib/video-call/call-store";
 
 import { mountElement } from "./test-react-mount";
@@ -140,6 +141,33 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("automatic updates during a call", () => {
+  it("keeps the same call when a module fails after collapse, but still recovers when idle", () => {
+    const reload = vi.fn();
+    const setItem = vi.fn();
+    Object.assign(window, {
+      location: { pathname: "/patients", search: "", reload },
+      sessionStorage: { getItem: () => null, setItem },
+    });
+    const root = mountElement(<VideoCallProvider><div /></VideoCallProvider>);
+    const stale = new Error("Failed to fetch dynamically imported module: /assets/notification-panel-old.js");
+    try {
+      for (const phase of ["connecting", "connected", "reconnecting"] as const) {
+        storeHarness.setSnapshot(makeSnapshot({ phase, view: "expanded" }));
+        storeHarness.setSnapshot(makeSnapshot({ phase, view: "panel" }));
+        expect(reloadOnceForStaleChunk(stale)).toBe(false);
+      }
+      expect(reload).not.toHaveBeenCalled();
+      expect(setItem).not.toHaveBeenCalled();
+      storeHarness.setSnapshot(makeSnapshot({ phase: "idle", call: null, tiles: [] }));
+      expect(reloadOnceForStaleChunk(stale)).toBe(true);
+      expect(reload).toHaveBeenCalledOnce();
+    } finally {
+      root.unmount();
+    }
+  });
 });
 
 describe("VideoCallProvider call sounds lifecycle", () => {

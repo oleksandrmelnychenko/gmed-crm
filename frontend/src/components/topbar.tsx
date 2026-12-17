@@ -60,6 +60,8 @@ import type { VideoCallLang } from "@/lib/video-call/texts";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
 
 import { AnnouncementBanner } from "./topbar/announcement-banner";
+// Opening the bell must not fetch an old JS chunk after a deployment during a call.
+import { NotificationPanel } from "./topbar/notification-panel";
 import {
   OnlineAvatars,
   RealtimeConnectionIndicator,
@@ -82,11 +84,6 @@ const AppearanceMenu = lazy(() =>
 const LeadQueuePopover = lazy(() =>
   import("./topbar/lead-queue-popover").then((module) => ({
     default: module.LeadQueuePopover,
-  })),
-);
-const NotificationPanel = lazy(() =>
-  import("./topbar/notification-panel").then((module) => ({
-    default: module.NotificationPanel,
   })),
 );
 const UsersPanel = lazy(() =>
@@ -734,6 +731,8 @@ export function Topbar() {
               closeTopbarPanels();
               setNotifOpen(next);
             }}
+            testId="topbar-notifications"
+            ariaExpanded={notifOpen && !navDrawerOpen}
             title={notificationsLabel}
           >
             <Bell aria-hidden="true" className="size-[18px] lg:size-[17px]" />
@@ -915,18 +914,16 @@ export function Topbar() {
 
       {notifOpen && !navDrawerOpen && (
         <div data-overlay-escape-panel="" className="contents">
-          <Suspense fallback={null}>
-            <NotificationPanel
-              onClose={() => setNotifOpen(false)}
-              onUnreadChange={setUnread}
-              onOpenHref={(href) => navigate(href)}
-              staffRole={user?.role ?? ""}
-              staffCapabilities={user?.capabilities ?? null}
-              skipAnnouncements={announcementsLocked}
-              leadCabinet={leadCabinet}
-              videoCallLang={notificationVideoLang}
-            />
-          </Suspense>
+          <NotificationPanel
+            onClose={() => setNotifOpen(false)}
+            onUnreadChange={setUnread}
+            onOpenHref={(href) => navigate(href)}
+            staffRole={user?.role ?? ""}
+            staffCapabilities={user?.capabilities ?? null}
+            skipAnnouncements={announcementsLocked}
+            leadCabinet={leadCabinet}
+            videoCallLang={notificationVideoLang}
+          />
         </div>
       )}
 

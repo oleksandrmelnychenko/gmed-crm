@@ -3,6 +3,7 @@ import {
   Circle,
   LoaderCircle,
   Lock,
+  Maximize2,
   Mic,
   MicOff,
   Minimize2,
@@ -102,6 +103,8 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
 
   const ringingOut = snapshot.phase === "connected" && call.state === "ringing";
   const absent = absentParticipants(call, screen.meId);
+  const share = snapshot.tiles.find((tile) => tile.kind === "screen" && !tile.isLocal)
+    ?? snapshot.tiles.find((tile) => tile.kind === "screen");
   const columns =
     snapshot.tiles.length <= 1 ? "grid-cols-1" : snapshot.tiles.length <= 4 ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-2 lg:grid-cols-3";
   const meParticipant = screen.meId ? participantOf(call, screen.meId) : undefined;
@@ -250,11 +253,15 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
         ) : null}
 
         <div className="flex min-h-0 flex-1 flex-col gap-2 lg:flex-row">
-          <div className={cn("grid min-h-0 flex-1 auto-rows-fr gap-2 overflow-y-auto", columns)}>
-            {snapshot.tiles.map((tile) => (
-              <CallTileView key={tile.key} tile={tile} screen={screen} />
-            ))}
-          </div>
+          {share ? (
+            <SharedScreenLayout key={call.id + share.key} screen={screen} share={share} />
+          ) : (
+            <div className={cn("grid min-h-0 min-w-0 flex-1 auto-rows-fr gap-2 overflow-y-auto", columns)}>
+              {snapshot.tiles.map((tile) => (
+                <CallTileView key={tile.key} tile={tile} screen={screen} />
+              ))}
+            </div>
+          )}
           {staffTexts && screen.notesOpen ? (
             <VideoCallNotesColumn texts={texts} staffTexts={staffTexts} onOpenRecord={() => actions.setView("panel")} />
           ) : null}
@@ -379,13 +386,67 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
   );
 }
 
-function CallTileView({ tile, screen }: { tile: CallTile; screen: CallScreen }) {
+/** The share gets the main area. Keep the presenter's camera within one tap. */
+function SharedScreenLayout({ screen, share }: { screen: CallScreen; share: CallTile }) {
+  const [selection, setSelection] = useState({ key: share.key, solo: false });
+  const tiles = screen.snapshot.tiles;
+  const main = tiles.find((tile) => tile.key === selection.key) ?? share;
+  const solo = selection.solo && selection.key === main.key;
+  const rank = (tile: CallTile) => tile === share ? 0 : tile.userId === share.userId ? 1 : 2;
+  const others = tiles.filter((tile) => tile !== main).sort((a, b) => rank(a) - rank(b));
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 md:flex-row" data-testid="video-call-presentation">
+      <CallTileView
+        tile={main}
+        screen={screen}
+        mode={solo ? "solo" : "main"}
+        onSelect={others.length ? () => setSelection({ key: main.key, solo: !solo }) : undefined}
+      />
+      {others.length > 0 && (
+        <div className={cn(
+          "min-h-0 shrink-0 gap-2 overflow-auto overscroll-contain",
+          solo ? "hidden" : "flex h-[clamp(4.5rem,22%,9rem)] md:h-auto md:w-[clamp(10rem,23%,21rem)] md:flex-col",
+        )}>
+          {others.map((tile) => (
+            <CallTileView
+              key={tile.key}
+              tile={tile}
+              screen={screen}
+              mode="thumbnail"
+              onSelect={() => setSelection({ key: tile.key, solo: false })}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CallTileView({ tile, screen, mode, onSelect }: {
+  tile: CallTile;
+  screen: CallScreen;
+  mode?: "main" | "thumbnail" | "solo";
+  onSelect?: () => void;
+}) {
   const { texts, snapshot } = screen;
   const person = participantOf(snapshot.call, tile.userId);
   const role = tile.isLocal ? "" : participantRoleLabel(person ?? { role: tile.role, is_staff: false }, screen);
   const camera = tile.kind === "camera";
+  const large = mode === "main" || mode === "solo";
+  const label = [mode === "solo" ? texts.show_tiles : texts.focus_tile, tile.isLocal ? texts.you : tile.name,
+    camera ? texts.camera : texts.screen].join(" · ");
   return (
-    <figure className="relative m-0 min-h-[8rem] overflow-hidden rounded-lg border border-border bg-muted">
+    <figure
+      data-tile-mode={mode}
+      data-tile-kind={tile.kind}
+      className={cn(
+        "relative m-0 overflow-hidden rounded-lg border border-border bg-muted",
+        large ? "min-h-0 min-w-0 flex-1 bg-black" : mode === "thumbnail"
+          ? "aspect-video h-full shrink-0 md:h-auto md:w-full"
+          : "min-h-[8rem]",
+      )}
+    >
       <TrackView
         trackKey={tile.key}
         bindKey={`${tile.key}:${snapshot.connectedAt ?? 0}`}
@@ -393,12 +454,33 @@ function CallTileView({ tile, screen }: { tile: CallTile; screen: CallScreen }) 
         name={tile.name}
         attach={screen.attach}
         mirrored={tile.isLocal && camera}
-        fit={camera ? "cover" : "contain"}
+        fit={camera && !large ? "cover" : "contain"}
         className="absolute inset-0"
       />
-      <figcaption className="absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-x-2 gap-y-1 bg-gradient-to-t from-black/60 to-transparent px-2.5 pt-4 pb-2 text-[12px] text-white">
-        <span className="font-medium">{tile.isLocal ? texts.you : tile.name}</span>
-        {role ? <span className="opacity-80">{role}</span> : null}
+      {onSelect && (
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          onClick={onSelect}
+          className={cn(
+            "group absolute inset-0 z-10 rounded-lg focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
+            mode === "solo" ? "cursor-zoom-out" : "cursor-zoom-in",
+          )}
+        >
+          <span className="absolute right-2 top-2 rounded-md bg-black/65 p-1.5 text-white group-hover:bg-black/90">
+            {mode === "solo"
+              ? <Minimize2 className="size-4" aria-hidden="true" />
+              : <Maximize2 className="size-4" aria-hidden="true" />}
+          </span>
+        </button>
+      )}
+      <figcaption className={cn(
+        "pointer-events-none absolute bottom-0 left-0 flex max-w-full items-center gap-x-2 gap-y-1 px-2.5 py-1.5 text-[12px] text-white",
+        mode ? "rounded-tr-md bg-black/65" : "right-0 flex-wrap bg-gradient-to-t from-black/60 to-transparent pt-4",
+      )}>
+        <span className="truncate font-medium">{tile.isLocal ? texts.you : tile.name}</span>
+        {role && mode !== "thumbnail" ? <span className="opacity-80">{role}</span> : null}
         {!camera ? <span className="opacity-80">{texts.screen}</span> : null}
         {camera && !tile.micOn ? (
           <span className="inline-flex items-center gap-1 rounded bg-black/40 px-1.5 py-0.5">

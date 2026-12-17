@@ -31,7 +31,11 @@ describe("VideoCallMiniWindowView", () => {
   });
 
   it("is hidden while expanded and outside a connected call", () => {
-    expect(mini({ view: "expanded" })).toBe("");
+    const expanded = mini({ view: "expanded" });
+    expect(expanded).toContain("<video");
+    expect(expanded).toContain('hidden=""');
+    expect(expanded).toContain('inert=""');
+    expect(expanded).not.toContain('data-testid="video-call-mini-window"');
     expect(mini({ phase: "connecting" })).toBe("");
     expect(mini({ phase: "prejoin" })).toBe("");
     expect(mini({ phase: "idle", call: null })).toBe("");

@@ -29,6 +29,7 @@ vi.mock("lucide-react", () => {
       "Circle",
       "LoaderCircle",
       "Lock",
+      "Maximize2",
       "Mic",
       "MicOff",
       "Minimize2",
@@ -96,6 +97,33 @@ afterEach(() => {
 });
 
 describe("VideoCallOverlayView", () => {
+  it("starts with the remote screen, promotes its presenter and restores the grid when sharing stops", () => {
+    const share = makeTile({ key: "presenter:screen", kind: "screen" });
+    const camera = makeTile();
+    const local = makeTile({ key: "me:camera", userId: ME, isLocal: true });
+    const screen = makeScreen({ view: "expanded", tiles: [local, share, camera] });
+    const root = mountElement(<VideoCallOverlayView screen={screen} now={61_000} />);
+    const main = () => root.find((el) => el.props["data-tile-mode"] === "main");
+    const pick = (index: number) => {
+      const controls = root.findAll((el) => el.type === "button" && String(el.props["aria-label"]).includes(" · "));
+      (controls[index]!.props.onClick as () => void)();
+    };
+    expect(main()?.props["data-tile-kind"]).toBe("screen");
+    expect(textOf(root.find((el) => el.props["data-tile-mode"] === "thumbnail")!)).toContain(camera.name);
+    pick(1);
+    expect(main()?.props["data-tile-kind"]).toBe("camera");
+    pick(0);
+    expect(root.find((el) => el.props["data-tile-mode"] === "solo")).toBeDefined();
+    pick(0);
+    pick(1);
+    expect(main()?.props["data-tile-kind"]).toBe("screen");
+    root.rerender(<VideoCallOverlayView screen={makeScreen({ view: "expanded", tiles: [local, camera] })} now={62_000} />);
+    expect(root.findAll((el) => el.type === "figure")).toHaveLength(2);
+    expect(main()).toBeUndefined();
+    expect(screen.actions.leave).not.toHaveBeenCalled();
+    root.unmount();
+  });
+
   it("the_overlay_shows_end_for_all_only_with_can_end", () => {
     const allowed = buttonNames(overlay({ call: makeCall({ can_end: true }) }));
     expect(allowed).toContain("Завершить для всех");

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 
 import {
   DESKTOP,
@@ -244,6 +244,34 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
     await expect(overlay).toHaveCount(0);
     await expect(panel(pm)).toBeVisible();
 
+    // A drop followed by an immediate rejoin can look like an uninterrupted call.
+    const transitions: string[] = [];
+    const observeCall = (request: Request) => {
+      if (request.isNavigationRequest() || /\/video-calls\/[^/]+\/(join|leave|end)(\?|$)/.test(request.url())) {
+        transitions.push(new URL(request.url()).pathname);
+      }
+    };
+    pm.on("request", observeCall);
+    try {
+      const bell = pm.getByTestId("topbar-notifications");
+      const video = await miniWindow(pm).locator("video").elementHandle();
+      for (let i = 0; i < 3; i++) {
+        await miniWindow(pm).getByRole("button", { name: RU.expand }).click();
+        await overlay.getByRole("button", { name: RU.collapse }).click();
+        await expect(miniWindow(pm)).toBeVisible();
+        expect(await video.evaluate((node) => node.isConnected)).toBe(true);
+        await bell.click();
+        await expect(pm.getByRole("dialog", { name: "Уведомления" })).toBeVisible();
+        await expectPlaying(miniWindow(pm).locator("video"), "patient visible with notifications open");
+        await pm.keyboard.press("Escape");
+        await expect(bell).toHaveAttribute("aria-expanded", "false");
+        await expectPlaying(miniWindow(pt).locator("video"), "manager remains in the call");
+      }
+      expect(transitions).toEqual([]);
+    } finally {
+      pm.off("request", observeCall);
+    }
+
     // 5. «Экран»: the patient gets a screen tile.
     await panel(pm).getByRole("button", { name: RU.screen }).click();
     await expect(panel(pm).getByRole("button", { name: RU.stop_sharing })).toBeVisible({ timeout: 20_000 });
@@ -259,6 +287,18 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
     const screenTile = patientOverlay.locator("figure").filter({ hasText: RU.screen });
     await expect(screenTile).toHaveCount(1, { timeout: 20_000 });
     await expectPlaying(screenTile.locator("video"), "patient sees the shared screen", { moving: false });
+    await expect(screenTile).toHaveAttribute("data-tile-mode", "main");
+    const presenter = patientOverlay.locator('figure[data-tile-mode="thumbnail"]').first();
+    await presenter.getByRole("button").click();
+    const main = patientOverlay.locator('figure[data-tile-mode="main"]');
+    await expect(main).toHaveAttribute("data-tile-kind", "camera");
+    await expectPlaying(main.locator("video"), "presenter's camera can be enlarged");
+    await screenTile.getByRole("button").click();
+    await expect(screenTile).toHaveAttribute("data-tile-mode", "main");
+    await screenTile.getByRole("button").click();
+    await expect(screenTile).toHaveAttribute("data-tile-mode", "solo");
+    await screenTile.getByRole("button").click();
+    await expect(screenTile).toHaveAttribute("data-tile-mode", "main");
     await patientOverlay.getByRole("button", { name: RU.collapse }).click();
     await expect(patientOverlay).toHaveCount(0);
     // The mini window shows the shared screen first.
