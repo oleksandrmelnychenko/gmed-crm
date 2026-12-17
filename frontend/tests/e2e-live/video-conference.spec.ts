@@ -177,6 +177,7 @@ async function expectNewestRecent(
 async function endForAll(page: Page) {
   await expand(page);
   await overlay(page).getByRole("button", { name: RU.end_for_all }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: RU.end_for_all, exact: true }).click();
 }
 
 async function leave(page: Page) {
