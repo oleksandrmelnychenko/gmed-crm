@@ -46,7 +46,10 @@ export type AppointmentItem = {
   order_number?: string | null;
   interpreter_id?: string | null;
   interpreter_response?: string | null;
+  location?: string | null;
+  is_online?: boolean;
   is_blocked?: boolean;
+  visibility_mode?: "full" | "logistics";
 };
 
 export type RelationItem = {

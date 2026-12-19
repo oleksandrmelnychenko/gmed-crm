@@ -233,6 +233,7 @@ pub(super) async fn list_patient_appointments(
     let scope = crate::access::AppointmentScope::for_role(auth.role);
     let rows = sqlx::query(
         r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.status,
+                  a.location, a.is_online,
                   a.interpreter_id, a.interpreter_response,
                   a.order_id, o.order_number,
                   p.name AS provider_name,
@@ -296,23 +297,28 @@ pub(super) async fn list_patient_appointments(
             let blocked = crate::routes::appointments::is_blocked_slot(&auth, &appointment_type);
             serde_json::json!({
                 "id": row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
-                "title": if blocked { "Blocked medical slot".to_string() } else { row.try_get::<String, _>("title").unwrap_or_default() },
+                "title": row.try_get::<String, _>("title").unwrap_or_default(),
                 "date": row.try_get::<chrono::NaiveDate, _>("date").map(|value| value.to_string()).unwrap_or_default(),
                 "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
                 "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
                 "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|value| value.to_string()),
                 "apt_type": appointment_type,
-                "care_path_kind": if blocked { None } else { Some(row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string())) },
+                "care_path_kind": row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string()),
                 "status": row.try_get::<String, _>("status").unwrap_or_default(),
-                "provider_name": if blocked { None } else { row.try_get::<Option<String>, _>("provider_name").unwrap_or_default() },
-                "primary_doctor_name": if blocked { None } else { row.try_get::<Option<String>, _>("primary_doctor_name").unwrap_or_default() },
-                "doctor_name": if blocked { None } else { row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default() },
-                "additional_doctors": if blocked { serde_json::json!([]) } else { row.try_get::<serde_json::Value, _>("additional_doctors").unwrap_or_else(|_| serde_json::json!([])) },
-                "order_id": if blocked { None } else { row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default() },
-                "order_number": if blocked { None } else { row.try_get::<Option<String>, _>("order_number").unwrap_or_default() },
-                "interpreter_id": if blocked { None } else { row.try_get::<Option<Uuid>, _>("interpreter_id").unwrap_or_default() },
-                "interpreter_response": if blocked { None } else { row.try_get::<Option<String>, _>("interpreter_response").unwrap_or_default() },
+                "location": row.try_get::<Option<String>, _>("location").unwrap_or_default(),
+                "is_online": row.try_get::<bool, _>("is_online").unwrap_or(false),
+                "provider_name": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default(),
+                "primary_doctor_name": row.try_get::<Option<String>, _>("primary_doctor_name").unwrap_or_default(),
+                "doctor_name": row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default(),
+                "additional_doctors": row.try_get::<serde_json::Value, _>("additional_doctors").unwrap_or_else(|_| serde_json::json!([])),
+                "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
+                "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
+                "interpreter_id": row.try_get::<Option<Uuid>, _>("interpreter_id").unwrap_or_default(),
+                "interpreter_response": row.try_get::<Option<String>, _>("interpreter_response").unwrap_or_default(),
+                // Concierge on a medical visit: restricted record with real
+                // logistics fields (same contract as the appointment list).
                 "is_blocked": blocked,
+                "visibility_mode": if blocked { "logistics" } else { "full" },
             })
         })
         .collect::<Vec<_>>();

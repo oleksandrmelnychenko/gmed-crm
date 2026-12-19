@@ -31,11 +31,16 @@ function AppointmentSnapshotSection({
   const summaryTitle = appointmentText("appointments_status_and_responsibilities");
   const orderLabel = appointmentText("appointments_order");
   const snapshotCards: { label: string; value: string; meta: string; note?: string | null }[] = [
-    {
-      label: t.orders_phase,
-      value: checklistPhaseLabel(detail.checklist_phase),
-      meta: appointmentTypeLabel(detail.type, tr),
-    },
+    // The checklist of a restricted record stays closed, its phase with it.
+    ...(detail.is_blocked
+      ? []
+      : [
+          {
+            label: t.orders_phase,
+            value: checklistPhaseLabel(detail.checklist_phase),
+            meta: appointmentTypeLabel(detail.type, tr),
+          },
+        ]),
     {
       label: t.patients_assign_owner,
       value: detail.owner_name || tr.common_not_set,
@@ -60,7 +65,8 @@ function AppointmentSnapshotSection({
       label: appointmentText("appointments_interpreter"),
       value: detail.interpreter_name || tr.common_not_set,
       meta: interpreterResponse ? responseLabel(interpreterResponse) : tr.common_not_set,
-      note: interpreterResponse ? detail.interpreter_response_comment : null,
+      note:
+        interpreterResponse && !detail.is_blocked ? detail.interpreter_response_comment : null,
     });
   } else if (detail.interpreter_needed) {
     snapshotCards.push({

@@ -35,6 +35,7 @@ import {
 import { visibleInterpreterResponse } from "@/pages/appointments/model/completion-rules";
 import { useRecurrenceLabels } from "@/pages/appointments/model/recurrence";
 import { useAppointmentFormatters } from "@/pages/appointments/model/runtime-formatters";
+import { isMaskedAppointment } from "@/pages/appointments/model/selectors";
 import type {
   AppointmentListItem,
   OperationalScope,
@@ -186,6 +187,7 @@ function MobileAgendaCard({
     item.status,
     item.interpreter_response,
   );
+  const masked = isMaskedAppointment(item);
 
   return (
     <article
@@ -232,7 +234,7 @@ function MobileAgendaCard({
 
       <p className="mt-2.5 text-xs font-medium text-muted-foreground">{summary}</p>
 
-      {item.is_online || interpreterResponse || item.recurrence_frequency || item.is_blocked ? (
+      {item.is_online || interpreterResponse || item.recurrence_frequency || masked ? (
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           {item.is_online ? (
             <span className={cn(appointmentMobileAgendaInfoBadgeClassName, "inline-flex items-center gap-1")}>
@@ -250,7 +252,7 @@ function MobileAgendaCard({
               {recurrenceCadenceLabel(item)}
             </span>
           ) : null}
-          {item.is_blocked ? (
+          {masked ? (
             <span className={appointmentMobileAgendaWarningBadgeClassName}>
               {appointmentText("appointments_blocked_visibility")}
             </span>

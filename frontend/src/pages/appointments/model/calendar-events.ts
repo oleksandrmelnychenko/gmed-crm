@@ -5,14 +5,17 @@ import {
   appointmentLastDay,
   isMultiDayAppointment,
 } from "@/pages/appointments/model/appointment-span";
-import { canRescheduleAppointmentItem } from "@/pages/appointments/model/selectors";
+import {
+  canRescheduleAppointmentItem,
+  isMaskedAppointment,
+} from "@/pages/appointments/model/selectors";
 import type {
   AppointmentListItem,
   CalendarEventExtendedProps,
 } from "@/pages/appointments/model/types";
 
 function appointmentEventClass(item: AppointmentListItem) {
-  if (item.is_blocked) return "fc-apt-event-blocked";
+  if (isMaskedAppointment(item)) return "fc-apt-event-blocked";
   switch (item.status) {
     case "completed":
       return "fc-apt-event-status-completed";
@@ -62,7 +65,7 @@ export function toCalendarEvent(
       appointmentType: item.type,
       appointmentStatus: item.status,
       recurrenceFrequency: item.recurrence_frequency,
-      isBlocked: item.is_blocked,
+      isBlocked: isMaskedAppointment(item),
       isOnline: Boolean(item.is_online),
     } satisfies CalendarEventExtendedProps,
   };

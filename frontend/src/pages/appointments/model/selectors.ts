@@ -110,6 +110,15 @@ export function blockedSlotPermissions(
   };
 }
 
+// A restricted record whose own fields are hidden too. "logistics" rows keep
+// is_blocked (controls stay closed) but carry the real title, clinic and place;
+// a row without visibility_mode counts as masked.
+export function isMaskedAppointment(
+  record: { is_blocked?: boolean | null; visibility_mode?: string | null } | null | undefined,
+): boolean {
+  return Boolean(record?.is_blocked) && record?.visibility_mode !== "logistics";
+}
+
 export function appointmentRecordPermissions(
   permissions: AppointmentPermissions,
   record:

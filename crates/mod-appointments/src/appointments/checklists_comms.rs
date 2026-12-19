@@ -972,22 +972,12 @@ pub(super) async fn deliver_appointment_reminder(
                          'reminder_title', r.title,
                          'description', r.description,
                          'remind_at', r.remind_at,
-                         'appointment_title',
-                             CASE
-                                 WHEN recipient.role = 'concierge' AND a.appointment_type = 'medical'
-                                 THEN 'Blocked medical slot'
-                                 ELSE a.title
-                             END,
+                         'appointment_title', a.title,
                          'appointment_date', a.date,
                          'time_start', left(a.time_start::text, 5),
                          'time_end', left(a.time_end::text, 5),
                          'end_date', a.end_date,
-                         'location',
-                             CASE
-                                 WHEN recipient.role = 'concierge' AND a.appointment_type = 'medical'
-                                 THEN NULL
-                                 ELSE a.location
-                             END
+                         'location', a.location
                      )::text AS body"#,
     )
     .bind(reminder_id)

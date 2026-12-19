@@ -231,28 +231,30 @@ pub(super) async fn list_appointments<D: AppointmentsDeps>(
            LEFT JOIN users owner ON owner.id = a.owner_user_id
            WHERE ($1::text = '%%'
                   OR de_normalize(concat_ws(' ',
-                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN a.title END,
-                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN a.location END,
+                       a.title,
+                       a.location,
+                       -- The category of a medical visit stays closed to the
+                       -- concierge, so it must not answer his search either.
                        CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN a.category END,
                        p.first_name, p.last_name, p.patient_id,
                        p.email, p.phone_primary, p.phone_secondary,
                        p.insurance_number, p.insurance_provider,
-                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN pr.name END,
-                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN d.name END,
-                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN extra_doctors.additional_doctor_names END,
-                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN u.name END,
-                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN owner.name END
+                       pr.name,
+                       d.name,
+                       extra_doctors.additional_doctor_names,
+                       u.name,
+                       owner.name
                      )) LIKE de_normalize($1)
                   OR (length(regexp_replace($1, '\D', '', 'g')) >= 3
                       AND phone_digits(concat_ws(' ', p.phone_primary, p.phone_secondary)) LIKE '%' || regexp_replace($1, '\D', '', 'g') || '%')
            )
              AND ($2::text IS NULL OR a.appointment_type = $2)
-             AND ($3::text IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.care_path_kind = $3))
+             AND ($3::text IS NULL OR a.care_path_kind = $3)
              AND ($4::text IS NULL OR a.status = $4)
              AND ($5::uuid IS NULL OR a.patient_id = $5)
-             AND ($25::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.order_id = $25))
-             AND ($6::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.provider_id = $6))
-             AND ($7::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND (
+             AND ($25::uuid IS NULL OR a.order_id = $25)
+             AND ($6::uuid IS NULL OR a.provider_id = $6)
+             AND ($7::uuid IS NULL OR (
                  a.doctor_id = $7
                  OR EXISTS (
                      SELECT 1
@@ -260,16 +262,15 @@ pub(super) async fn list_appointments<D: AppointmentsDeps>(
                      WHERE adp_filter.appointment_id = a.id
                        AND adp_filter.doctor_id = $7
                  )
-             )))
-             AND ($8::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.owner_user_id = $8))
-             AND ($9::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.interpreter_id = $9))
+             ))
+             AND ($8::uuid IS NULL OR a.owner_user_id = $8)
+             AND ($9::uuid IS NULL OR a.interpreter_id = $9)
              AND ($10::date IS NULL OR COALESCE(a.end_date, a.date) >= $10)
              AND ($11::date IS NULL OR a.date <= $11)
              AND (
                 $12::uuid IS NULL
                 OR (
-                    NOT ($24::boolean AND a.appointment_type = 'medical')
-                    AND EXISTS (
+                    EXISTS (
                         WITH RECURSIVE selected_taxonomy AS (
                             SELECT n.id
                             FROM provider_taxonomy_nodes n
@@ -1389,49 +1390,47 @@ pub(super) fn build_appointment_list_json(
 
     serde_json::json!({
         "id": appointment_id,
-        "title": if blocked {
-            "Blocked medical slot".to_string()
-        } else {
-            row.try_get::<String, _>("title").unwrap_or_default()
-        },
+        "title": row.try_get::<String, _>("title").unwrap_or_default(),
         "date": row.try_get::<chrono::NaiveDate, _>("date").map(|v| v.to_string()).unwrap_or_default(),
         "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
         "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|v| v.to_string()),
         "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
-        "is_online": if blocked { false } else { row.try_get::<bool, _>("is_online").unwrap_or(false) },
+        "is_online": row.try_get::<bool, _>("is_online").unwrap_or(false),
         "video_call": if blocked { None } else { video_call },
         "type": appointment_type,
-        "care_path_kind": if blocked { None::<String> } else { Some(row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string())) },
+        "care_path_kind": row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string()),
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
-        "location": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("location").unwrap_or_default() },
-        "interpreter_response": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("interpreter_response").unwrap_or_default() },
+        "location": row.try_get::<Option<String>, _>("location").unwrap_or_default(),
+        "interpreter_response": row.try_get::<Option<String>, _>("interpreter_response").unwrap_or_default(),
         "checklist_phase": if blocked { String::new() } else { row.try_get::<String, _>("checklist_phase").unwrap_or_default() },
         "patient_id": patient_id,
         "patient_name": patient_name,
         "patient_pid": row.try_get::<String, _>("patient_code").unwrap_or_default(),
-        "provider_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("provider_id").unwrap_or_default() },
-        "provider_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("provider_name").unwrap_or_default() },
-        "doctor_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("doctor_id").unwrap_or_default() },
-        "primary_doctor_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("primary_doctor_name").unwrap_or_default() },
-        "doctor_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default() },
-        "additional_doctors": if blocked { serde_json::json!([]) } else { row.try_get::<serde_json::Value, _>("additional_doctors").unwrap_or_else(|_| serde_json::json!([])) },
-        "owner_user_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("owner_user_id").unwrap_or_default() },
-        "owner_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("owner_name").unwrap_or_default() },
-        "owner_role": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("owner_role").unwrap_or_default() },
-        "interpreter_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("interpreter_id").unwrap_or_default() },
-        "interpreter_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("interpreter_name").unwrap_or_default() },
-        "interpreter_needed": if blocked { false } else { row.try_get::<bool, _>("interpreter_needed").unwrap_or(false) },
-        "recurrence_series_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("recurrence_series_id").unwrap_or_default() },
-        "recurrence_frequency": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("recurrence_frequency").unwrap_or_default() },
-        "recurrence_interval": if blocked { None::<i32> } else { row.try_get::<Option<i32>, _>("recurrence_interval").unwrap_or_default() },
-        "recurrence_count": if blocked { None::<i32> } else { row.try_get::<Option<i32>, _>("recurrence_count").unwrap_or_default() },
-        "recurrence_until": if blocked { None::<String> } else { row.try_get::<Option<chrono::NaiveDate>, _>("recurrence_until").unwrap_or_default().map(|v| v.to_string()) },
-        "recurrence_end_mode": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("recurrence_end_mode").unwrap_or_default() },
-        "recurrence_index": if blocked { 0 } else { row.try_get::<i32, _>("recurrence_index").unwrap_or(0) },
-        "recurrence_series_size": if blocked { 1 } else { row.try_get::<i64, _>("recurrence_series_size").map(|value| value as i32).unwrap_or(1) },
+        "provider_id": row.try_get::<Option<Uuid>, _>("provider_id").unwrap_or_default(),
+        "provider_name": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default(),
+        "doctor_id": row.try_get::<Option<Uuid>, _>("doctor_id").unwrap_or_default(),
+        "primary_doctor_name": row.try_get::<Option<String>, _>("primary_doctor_name").unwrap_or_default(),
+        "doctor_name": row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default(),
+        "additional_doctors": row.try_get::<serde_json::Value, _>("additional_doctors").unwrap_or_else(|_| serde_json::json!([])),
+        "owner_user_id": row.try_get::<Option<Uuid>, _>("owner_user_id").unwrap_or_default(),
+        "owner_name": row.try_get::<Option<String>, _>("owner_name").unwrap_or_default(),
+        "owner_role": row.try_get::<Option<String>, _>("owner_role").unwrap_or_default(),
+        "interpreter_id": row.try_get::<Option<Uuid>, _>("interpreter_id").unwrap_or_default(),
+        "interpreter_name": row.try_get::<Option<String>, _>("interpreter_name").unwrap_or_default(),
+        "interpreter_needed": row.try_get::<bool, _>("interpreter_needed").unwrap_or(false),
+        "recurrence_series_id": row.try_get::<Option<Uuid>, _>("recurrence_series_id").unwrap_or_default(),
+        "recurrence_frequency": row.try_get::<Option<String>, _>("recurrence_frequency").unwrap_or_default(),
+        "recurrence_interval": row.try_get::<Option<i32>, _>("recurrence_interval").unwrap_or_default(),
+        "recurrence_count": row.try_get::<Option<i32>, _>("recurrence_count").unwrap_or_default(),
+        "recurrence_until": row.try_get::<Option<chrono::NaiveDate>, _>("recurrence_until").unwrap_or_default().map(|v| v.to_string()),
+        "recurrence_end_mode": row.try_get::<Option<String>, _>("recurrence_end_mode").unwrap_or_default(),
+        "recurrence_index": row.try_get::<i32, _>("recurrence_index").unwrap_or(0),
+        "recurrence_series_size": row.try_get::<i64, _>("recurrence_series_size").map(|value| value as i32).unwrap_or(1),
+        // Concierge on a medical visit: the record stays restricted
+        // (`is_blocked`), only its logistics fields are real.
         "is_blocked": blocked,
-        "visibility_mode": if blocked { "blocked" } else { "full" },
+        "visibility_mode": if blocked { "logistics" } else { "full" },
         "can_edit": can_edit,
         "can_assign_interpreter": can_assign_interpreter,
     })
@@ -1465,23 +1464,23 @@ pub(super) fn build_appointment_detail_json(
 
     serde_json::json!({
         "id": appointment_id,
-        "title": if blocked { "Blocked medical slot".to_string() } else { row.try_get::<String, _>("title").unwrap_or_default() },
+        "title": row.try_get::<String, _>("title").unwrap_or_default(),
         "date": row.try_get::<chrono::NaiveDate, _>("date").map(|v| v.to_string()).unwrap_or_default(),
         "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
         "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|v| v.to_string()),
         "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
-        "is_online": if blocked { false } else { row.try_get::<bool, _>("is_online").unwrap_or(false) },
+        "is_online": row.try_get::<bool, _>("is_online").unwrap_or(false),
         "video_call": if blocked { None } else { video_call },
         "type": appointment_type,
-        "care_path_kind": if blocked { None::<String> } else { Some(row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string())) },
+        "care_path_kind": row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string()),
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
-        "location": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("location").unwrap_or_default() },
+        "location": row.try_get::<Option<String>, _>("location").unwrap_or_default(),
         "category": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("category").unwrap_or_default() },
-        "interpreter_id": if blocked { None::<Uuid> } else { interpreter_id },
-        "interpreter_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("interpreter_name").unwrap_or_default() },
-        "interpreter_needed": if blocked { false } else { row.try_get::<bool, _>("interpreter_needed").unwrap_or(false) },
-        "interpreter_response": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("interpreter_response").unwrap_or_default() },
+        "interpreter_id": interpreter_id,
+        "interpreter_name": row.try_get::<Option<String>, _>("interpreter_name").unwrap_or_default(),
+        "interpreter_needed": row.try_get::<bool, _>("interpreter_needed").unwrap_or(false),
+        "interpreter_response": row.try_get::<Option<String>, _>("interpreter_response").unwrap_or_default(),
         "interpreter_response_comment": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("interpreter_response_comment").unwrap_or_default() },
         "interpreter_state_at": if blocked { None::<String> } else { row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("interpreter_state_at").unwrap_or_default().map(|v| v.to_rfc3339()) },
         "checklist_phase": if blocked { String::new() } else { row.try_get::<String, _>("checklist_phase").unwrap_or_default() },
@@ -1493,25 +1492,26 @@ pub(super) fn build_appointment_detail_json(
         "patient_id": patient_id,
         "patient_name": patient_name,
         "patient_pid": row.try_get::<String, _>("patient_code").unwrap_or_default(),
-        "provider_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("provider_id").unwrap_or_default() },
-        "provider_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("provider_name").unwrap_or_default() },
-        "doctor_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("doctor_id").unwrap_or_default() },
-        "primary_doctor_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("primary_doctor_name").unwrap_or_default() },
-        "doctor_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default() },
-        "additional_doctors": if blocked { serde_json::json!([]) } else { row.try_get::<serde_json::Value, _>("additional_doctors").unwrap_or_else(|_| serde_json::json!([])) },
-        "owner_user_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("owner_user_id").unwrap_or_default() },
-        "owner_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("owner_name").unwrap_or_default() },
-        "owner_role": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("owner_role").unwrap_or_default() },
-        "order_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default() },
-        "order_number": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("order_number").unwrap_or_default() },
-        "recurrence_series_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("recurrence_series_id").unwrap_or_default() },
-        "recurrence_frequency": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("recurrence_frequency").unwrap_or_default() },
-        "recurrence_interval": if blocked { None::<i32> } else { row.try_get::<Option<i32>, _>("recurrence_interval").unwrap_or_default() },
-        "recurrence_count": if blocked { None::<i32> } else { row.try_get::<Option<i32>, _>("recurrence_count").unwrap_or_default() },
-        "recurrence_until": if blocked { None::<String> } else { row.try_get::<Option<chrono::NaiveDate>, _>("recurrence_until").unwrap_or_default().map(|v| v.to_string()) },
-        "recurrence_end_mode": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("recurrence_end_mode").unwrap_or_default() },
-        "recurrence_index": if blocked { 0 } else { row.try_get::<i32, _>("recurrence_index").unwrap_or(0) },
-        "recurrence_series_size": if blocked { 1 } else { row.try_get::<i64, _>("recurrence_series_size").map(|value| value as i32).unwrap_or(1) },
+        "provider_id": row.try_get::<Option<Uuid>, _>("provider_id").unwrap_or_default(),
+        "provider_name": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default(),
+        "doctor_id": row.try_get::<Option<Uuid>, _>("doctor_id").unwrap_or_default(),
+        "primary_doctor_name": row.try_get::<Option<String>, _>("primary_doctor_name").unwrap_or_default(),
+        "doctor_name": row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default(),
+        "additional_doctors": row.try_get::<serde_json::Value, _>("additional_doctors").unwrap_or_else(|_| serde_json::json!([])),
+        "owner_user_id": row.try_get::<Option<Uuid>, _>("owner_user_id").unwrap_or_default(),
+        "owner_name": row.try_get::<Option<String>, _>("owner_name").unwrap_or_default(),
+        "owner_role": row.try_get::<Option<String>, _>("owner_role").unwrap_or_default(),
+        "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
+        "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
+        "recurrence_series_id": row.try_get::<Option<Uuid>, _>("recurrence_series_id").unwrap_or_default(),
+        "recurrence_frequency": row.try_get::<Option<String>, _>("recurrence_frequency").unwrap_or_default(),
+        "recurrence_interval": row.try_get::<Option<i32>, _>("recurrence_interval").unwrap_or_default(),
+        "recurrence_count": row.try_get::<Option<i32>, _>("recurrence_count").unwrap_or_default(),
+        "recurrence_until": row.try_get::<Option<chrono::NaiveDate>, _>("recurrence_until").unwrap_or_default().map(|v| v.to_string()),
+        "recurrence_end_mode": row.try_get::<Option<String>, _>("recurrence_end_mode").unwrap_or_default(),
+        "recurrence_index": row.try_get::<i32, _>("recurrence_index").unwrap_or(0),
+        "recurrence_series_size": row.try_get::<i64, _>("recurrence_series_size").map(|value| value as i32).unwrap_or(1),
+        // Lineage pointers belong to the series siblings, which stay closed.
         "recurrence_parent_series_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("recurrence_parent_series_id").unwrap_or_default() },
         "recurrence_split_from_appointment_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("recurrence_split_from_appointment_id").unwrap_or_default() },
         "recurrence_split_from_index": if blocked { None::<i32> } else { row.try_get::<Option<i32>, _>("recurrence_split_from_index").unwrap_or_default() },
@@ -1519,7 +1519,7 @@ pub(super) fn build_appointment_detail_json(
         "recurring_lineage_history": if hide_series_siblings { Vec::<serde_json::Value>::new() } else { recurring_lineage_history },
         "created_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").map(|v| v.to_rfc3339()).unwrap_or_default(),
         "is_blocked": blocked,
-        "visibility_mode": if blocked { "blocked" } else { "full" },
+        "visibility_mode": if blocked { "logistics" } else { "full" },
         "can_edit": can_edit,
         "can_assign_interpreter": can_assign_interpreter,
     })

@@ -1,6 +1,7 @@
 import { formatAppDate } from "@/lib/app-time-zone";
 
 import { isMultiDayAppointment, multiDayAppointmentLabel } from "./appointment-span";
+import { isMaskedAppointment } from "./selectors";
 import type { ConflictSummary } from "./types";
 
 export function namedConflictLines(conflicts: ConflictSummary | null | undefined, lang: string): string[] {
@@ -14,7 +15,7 @@ export function namedConflictLines(conflicts: ConflictSummary | null | undefined
         ? `${item.time_start.slice(0, 5)}${item.time_end ? `–${item.time_end.slice(0, 5)}` : ""}`
         : "";
     const who = item.doctor_name || item.provider_name;
-    return [time, item.is_blocked ? "" : item.title, who ? `(${who})` : ""].filter(Boolean).join(" ");
+    return [time, isMaskedAppointment(item) ? "" : item.title, who ? `(${who})` : ""].filter(Boolean).join(" ");
   };
   return [
     ...(conflicts.patient_conflicts ?? []).map((item) =>

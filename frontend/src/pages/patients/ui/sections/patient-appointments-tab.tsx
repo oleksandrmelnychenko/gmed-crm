@@ -21,9 +21,11 @@ import { StatusChip } from "@/components/ui/status-chip";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { videoCallTexts } from "@/lib/video-call/texts";
 import { appointmentStatusBadgeClassName } from "@/pages/appointments/appearance/status-appearance";
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
 import { ownBookingLabel, ownBookingTone, type OwnBookingResponse } from "@/pages/appointments/model/own-bookings";
+import { isMaskedAppointment } from "@/pages/appointments/model/selectors";
 import type { AppointmentStatus } from "@/pages/appointments/model/types";
 
 import type { AppointmentItem } from "../../model/detail-tab-types";
@@ -80,7 +82,7 @@ export function PatientAppointmentsTab({
   const orderOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const item of appointments) {
-      if (item.order_id && item.order_number && !item.is_blocked) {
+      if (item.order_id && item.order_number && !isMaskedAppointment(item)) {
         map.set(item.order_id, item.order_number);
       }
     }
@@ -118,7 +120,9 @@ export function PatientAppointmentsTab({
 
   const columns = useMemo<ColumnDef<AppointmentItem>[]>(() => {
     const appointmentTitle = (item: AppointmentItem) =>
-      item.is_blocked ? (dict.uiText.appointments_blocked_slot ?? item.title) : item.title;
+      isMaskedAppointment(item)
+        ? (dict.uiText.appointments_blocked_slot ?? item.title)
+        : item.title;
     return [
       {
         id: "title",
@@ -132,7 +136,7 @@ export function PatientAppointmentsTab({
           <span
             className={cn(
               "block truncate text-xs font-medium",
-              item.is_blocked ? "text-muted-foreground" : "text-foreground",
+              isMaskedAppointment(item) ? "text-muted-foreground" : "text-foreground",
             )}
           >
             {appointmentTitle(item)}
@@ -175,6 +179,11 @@ export function PatientAppointmentsTab({
                 className="rounded-full border-violet-200 bg-violet-50 font-mono text-[10px] text-violet-700"
               >
                 {appointmentCarePathKindLabel(item.care_path_kind)}
+              </Badge>
+            ) : null}
+            {item.is_online ? (
+              <Badge variant="outline" className="rounded-full font-mono text-[10px]">
+                {videoCallTexts(lang).online}
               </Badge>
             ) : null}
           </div>
@@ -228,7 +237,7 @@ export function PatientAppointmentsTab({
               sortable: true,
               width: 150,
               render: (item: AppointmentItem) =>
-                item.order_id && item.order_number && !item.is_blocked ? (
+                item.order_id && item.order_number && !isMaskedAppointment(item) ? (
                   <StaffLink
                     to={`/orders/${item.order_id}${patientId ? `?patient=${encodeURIComponent(patientId)}` : ""}`}
                     onClick={(event) => event.stopPropagation()}
@@ -256,8 +265,21 @@ export function PatientAppointmentsTab({
           </span>
         ),
       },
+      {
+        id: "location",
+        label: dict.appointments_location,
+        accessor: (item) => item.location ?? "",
+        searchable: true,
+        sortable: true,
+        width: 200,
+        render: (item) => (
+          <span className="block truncate text-xs text-foreground">
+            {item.location || dict.common_not_set}
+          </span>
+        ),
+      },
     ];
-  }, [appointmentCarePathKindLabel, appointmentStatusLabel, appointmentTypeLabel, de, dict, formatDate, orderOptions.length, patientId, userId]);
+  }, [appointmentCarePathKindLabel, appointmentStatusLabel, appointmentTypeLabel, de, dict, formatDate, lang, orderOptions.length, patientId, userId]);
 
   return (
     <TabsContent value="appointments" className="space-y-4 mt-4 min-h-[400px]">

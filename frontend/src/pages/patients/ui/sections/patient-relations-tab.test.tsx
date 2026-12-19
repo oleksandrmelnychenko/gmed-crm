@@ -1,9 +1,20 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Tabs } from "@/components/ui/tabs";
 
 import { PatientRelationsTab, localizeRelationNotes, relationDeleteConfirmText } from "./patient-relations-tab";
+
+const authState = vi.hoisted(() => ({ role: null as string | null }));
+
+vi.mock("@/lib/auth", () => ({
+  useAuth: () => ({ user: authState.role ? { id: "u-1", role: authState.role } : null }),
+  useOptionalAuthUser: () => (authState.role ? { id: "u-1", role: authState.role } : null),
+}));
+
+afterEach(() => {
+  authState.role = null;
+});
 
 const noop = () => undefined;
 
@@ -61,6 +72,11 @@ function renderRows(
   );
 }
 
+function renderRowsAs(role: string, relations: ReturnType<typeof relation>[]) {
+  authState.role = role;
+  return renderRows(relations);
+}
+
 describe("new request for a relation", () => {
   it("offers the new request for a relation without an own record, and the patient for a linked one", () => {
     const html = renderRows([relation(), relation({ id: "relation-2", related_name: "Ben Muster", related_patient_id: "patient-2" })], noop);
@@ -86,6 +102,33 @@ describe("link suggestion (owner decision 2026-10-28)", () => {
 
   it("offers nothing without the right to manage relations", () => {
     expect(renderRows([suggested])).not.toContain("relation-link-suggestion");
+  });
+});
+
+describe("contact-only readers (owner decision 2026-12-19)", () => {
+  const full = relation({
+    related_patient_pid: "P-20261219-0007",
+    phone: "+49 30 5550100",
+    birth_date: "1980-05-02",
+    citizenships: ["DE"],
+    notes: "Zahlt bar",
+  });
+  const hidden = ["P-20261219-0007", "02.05.1980", "Zahlt bar"];
+
+  it.each(["concierge", "interpreter", "teamlead_interpreter"])(
+    "shows %s no PID, birth date, citizenship or notes column",
+    (role) => {
+      authState.role = role;
+      const html = renderRows([full]);
+      expect(html).toContain("Anna Muster");
+      expect(html).toContain("+49 30 5550100");
+      for (const text of hidden) expect(html).not.toContain(text);
+    },
+  );
+
+  it("keeps every column for the other staff", () => {
+    const html = renderRowsAs("patient_manager", [full]);
+    for (const text of hidden) expect(html).toContain(text);
   });
 });
 

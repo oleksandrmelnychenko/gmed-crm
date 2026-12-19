@@ -8,6 +8,7 @@ import {
   blockedSlotPermissions,
   canCompleteAppointmentReminder,
   canRescheduleAppointmentItem,
+  isMaskedAppointment,
   linkedPatientPermissions,
 } from "./selectors";
 import { getRequiredAppointmentDetailResourceGroups } from "./detail-resource-needs";
@@ -465,6 +466,28 @@ describe("concierge view of a blocked medical slot", () => {
     expect(blocked).not.toContain("checklist");
     expect(blocked).not.toContain("communications");
     expect(blocked).toContain("reminders");
+  });
+
+  it("shows a medical appointment to the concierge but keeps its controls closed", () => {
+    const concierge = appointmentPermissions("concierge");
+    const logistics = {
+      is_blocked: true,
+      visibility_mode: "logistics",
+      can_edit: false,
+      type: "medical",
+    };
+    expect(isMaskedAppointment(logistics)).toBe(false);
+    expect(appointmentRecordPermissions(concierge, logistics)).toEqual(
+      blockedSlotPermissions(concierge),
+    );
+    expect(canRescheduleAppointmentItem(true, logistics)).toBe(false);
+
+    expect(isMaskedAppointment({ is_blocked: true })).toBe(true);
+    expect(isMaskedAppointment({ is_blocked: true, visibility_mode: "resource_unavailable" })).toBe(
+      true,
+    );
+    expect(isMaskedAppointment({ is_blocked: false, visibility_mode: "full" })).toBe(false);
+    expect(isMaskedAppointment(null)).toBe(false);
   });
 });
 

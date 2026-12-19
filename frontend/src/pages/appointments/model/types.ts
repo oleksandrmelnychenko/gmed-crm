@@ -102,6 +102,10 @@ export type AppointmentAdditionalDoctor = {
   doctor_name: string;
 };
 
+// "logistics": restricted record (is_blocked stays true) with its real
+// title, clinic, place, people and time.
+export type AppointmentVisibilityMode = "full" | "logistics" | "resource_unavailable";
+
 export type AppointmentListItem = {
   id: string;
   title: string;
@@ -142,6 +146,7 @@ export type AppointmentListItem = {
   recurrence_index: number;
   recurrence_series_size: number;
   is_blocked: boolean;
+  visibility_mode?: AppointmentVisibilityMode;
   can_edit?: boolean;
   can_assign_interpreter?: boolean;
   can_open_patient?: boolean;
@@ -255,6 +260,7 @@ type ConflictItem = {
   doctor_name: string | null;
   interpreter_name: string | null;
   is_blocked: boolean;
+  visibility_mode?: AppointmentVisibilityMode;
 };
 
 export type ConflictSummary = {

@@ -203,7 +203,10 @@ pub(super) async fn list_relations(
 }
 
 pub(super) fn relation_reader_gets_contact_only(role: Role) -> bool {
-    matches!(role, Role::Interpreter | Role::TeamleadInterpreter)
+    matches!(
+        role,
+        Role::Interpreter | Role::TeamleadInterpreter | Role::Concierge
+    )
 }
 
 pub(super) const RELATION_CONTACT_ONLY_FIELDS: [&str; 8] = [

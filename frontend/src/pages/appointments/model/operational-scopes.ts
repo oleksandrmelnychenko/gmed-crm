@@ -4,6 +4,7 @@ import {
   responseLabel,
   roleLabel,
 } from "@/pages/appointments/model/labels";
+import { isMaskedAppointment } from "@/pages/appointments/model/selectors";
 import type {
   AppointmentAttentionItem,
   AppointmentListItem,
@@ -82,8 +83,8 @@ export function operationalScopeReason(
         appointmentText("appointments_non_medical_service_flow")
       );
     case "blocked_medical":
-      return userRole === "concierge"
-        ? appointmentText("appointments_medical_slot_shown_as_blocked")
+      return userRole === "concierge" && !isMaskedAppointment(item)
+        ? item.provider_name || item.doctor_name || ""
         : appointmentText("appointments_blocked_slot");
     case "all":
       return item.owner_name || item.provider_name || "";
@@ -139,7 +140,7 @@ export function operationalScopeOptions(
   if (role === "concierge") {
     options.push({
       id: "blocked_medical",
-      label: appointmentText("appointments_blocked_medical"),
+      label: appointmentText("appointments_medical_2"),
     });
   }
 

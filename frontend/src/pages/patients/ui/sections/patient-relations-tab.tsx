@@ -16,11 +16,17 @@ import {
   EmptyCell,
   TabLoader,
 } from "@/components/ui-shell";
+import { useOptionalAuthUser } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
+import { actorRole } from "@/lib/permissions";
 
 import type { RelationItem } from "../../model/detail-tab-types";
 
 type Localize = (key: string) => string;
+
+// The server sends these roles only name, relation type and phone.
+const CONTACT_ONLY_READER_ROLES = ["concierge", "interpreter", "teamlead_interpreter"];
+const CONTACT_ONLY_HIDDEN_COLUMNS = ["pid", "birth_date", "citizenships", "notes"];
 
 type PatientRelationsTabProps = {
   canManageRelations: boolean;
@@ -98,6 +104,7 @@ export function PatientRelationsTab({
   tabLoading,
 }: PatientRelationsTabProps) {
   const { lang, t } = useLang();
+  const contactOnly = CONTACT_ONLY_READER_ROLES.includes(actorRole(useOptionalAuthUser()) ?? "");
   const [pendingDelete, setPendingDelete] = useState<RelationItem | null>(null);
   const newRequestLabel = lang === "de" ? "Neue Anfrage für diese Person" : "Новая заявка для этого человека";
   const linkLabel = lang === "de" ? "Verknüpfen" : "Привязать";
@@ -105,7 +112,7 @@ export function PatientRelationsTab({
     relations,
     relations.map((item) => item.id).join(":"),
   );
-  const columns = useMemo<ColumnDef<RelationItem>[]>(
+  const allColumns = useMemo<ColumnDef<RelationItem>[]>(
     () => [
       {
         id: "name",
@@ -269,6 +276,13 @@ export function PatientRelationsTab({
       },
     ],
     [formatDateTime, l, lang, linkLabel, onLinkRelation, relationTypeLabel, t],
+  );
+  const columns = useMemo(
+    () =>
+      contactOnly
+        ? allColumns.filter((column) => !CONTACT_ONLY_HIDDEN_COLUMNS.includes(column.id))
+        : allColumns,
+    [allColumns, contactOnly],
   );
 
   const newRelationButton = canManageRelations ? (

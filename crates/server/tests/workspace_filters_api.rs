@@ -6901,6 +6901,8 @@ async fn patient_label_pdf_prints_the_word_sheet_and_single_labels() {
 }
 
 #[tokio::test]
+// The name is kept for docs/testing/source-workspace-regression-matrix.md;
+// since 2026-12-19 the "blocked slot" carries the visit's logistics fields.
 async fn concierge_sees_medical_appointments_as_blocked_slots() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
         return;
@@ -6956,10 +6958,14 @@ async fn concierge_sees_medical_appointments_as_blocked_slots() {
         .iter()
         .find(|item| item["id"] == medical_id.to_string())
         .unwrap();
-    assert_eq!(medical["title"], "Blocked medical slot");
+    assert_eq!(medical["title"], "Cardiology consultation");
     assert_eq!(medical["is_blocked"], true);
-    assert!(medical["provider_name"].is_null());
-    assert!(medical["location"].is_null());
+    assert_eq!(medical["visibility_mode"], "logistics");
+    assert_eq!(medical["can_edit"], false);
+    assert!(medical["provider_name"].is_string());
+    assert_eq!(medical["location"], "Clinic room A");
+    assert_eq!(medical["checklist_phase"], "");
+    assert!(medical["video_call"].is_null());
 
     let non_medical = items
         .iter()
@@ -6967,7 +6973,28 @@ async fn concierge_sees_medical_appointments_as_blocked_slots() {
         .unwrap();
     assert_eq!(non_medical["title"], "Airport transfer");
     assert_eq!(non_medical["is_blocked"], false);
+    assert_eq!(non_medical["visibility_mode"], "full");
     assert_eq!(non_medical["location"], "Airport");
+
+    // The clinic filter no longer drops the medical visit for him.
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!(
+            "/api/v1/appointments?date_from=2026-04-01&date_to=2026-04-30&provider_id={provider_id}&search=Cardiology"
+        ),
+        &concierge_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == medical_id.to_string()),
+        "{body}"
+    );
 
     let (status, body) = json_request(
         &app,
@@ -6978,10 +7005,148 @@ async fn concierge_sees_medical_appointments_as_blocked_slots() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["title"], "Blocked medical slot");
+    assert_eq!(body["title"], "Cardiology consultation");
     assert_eq!(body["is_blocked"], true);
-    assert!(body["provider_name"].is_null());
+    assert_eq!(body["visibility_mode"], "logistics");
+    assert_eq!(body["can_edit"], false);
+    assert!(body["provider_name"].is_string());
     assert!(body["notes"].is_null());
+}
+
+#[tokio::test]
+async fn concierge_reads_medical_appointment_logistics_but_not_its_internals() {
+    let Some((app, pool, admin_id, _)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("concierge-logistics");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let provider_id = seed_provider(&pool, &tag).await;
+    let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
+    let concierge_id = seed_user(&pool, &tag, "concierge").await;
+    let concierge_bearer = auth_header_for(concierge_id, "concierge");
+    seed_patient_assignment(&pool, patient_id, concierge_id, admin_id).await;
+
+    let order_number = format!("ORD-LOG-{tag}");
+    let order_id = seed_order(
+        &pool,
+        patient_id,
+        admin_id,
+        &order_number,
+        "execution",
+        "active",
+        "Medical visit",
+    )
+    .await;
+    let medical_id = seed_appointment_with_type(
+        &pool,
+        patient_id,
+        provider_id,
+        doctor_id,
+        admin_id,
+        "Cardiology consultation",
+        "confirmed",
+        "2026-04-22",
+        "medical",
+        Some("Clinic room A"),
+    )
+    .await;
+    sqlx::query(
+        r#"UPDATE appointments
+           SET order_id = $2,
+               category = 'Kardiologie',
+               notes = 'Synthetic general note',
+               preparation_notes = 'Synthetic preparation note',
+               followup_notes = 'Synthetic follow-up note'
+           WHERE id = $1"#,
+    )
+    .bind(medical_id)
+    .bind(order_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/appointments/{medical_id}"),
+        &concierge_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["title"], "Cardiology consultation");
+    assert_eq!(body["provider_id"], provider_id.to_string());
+    assert!(
+        body["provider_name"]
+            .as_str()
+            .is_some_and(|name| !name.is_empty()),
+        "{body}"
+    );
+    assert_eq!(body["location"], "Clinic room A");
+    assert_eq!(body["doctor_id"], doctor_id.to_string());
+    assert_eq!(body["doctor_name"], format!("Doctor {tag}"));
+    assert_eq!(body["order_id"], order_id.to_string());
+    assert_eq!(body["order_number"], order_number);
+    assert_eq!(body["is_blocked"], true);
+    assert_eq!(body["visibility_mode"], "logistics");
+    assert_eq!(body["can_edit"], false);
+    assert_eq!(body["can_assign_interpreter"], false);
+    for closed in [
+        "notes",
+        "preparation_notes",
+        "followup_notes",
+        "patient_plan_text",
+        "patient_preparation_note",
+        "category",
+        "interpreter_response_comment",
+        "video_call",
+    ] {
+        assert!(body[closed].is_null(), "{closed} must stay closed: {body}");
+    }
+    assert_eq!(body["checklist_phase"], "");
+    assert!(!body.to_string().contains("Synthetic"), "{body}");
+    assert!(!body.to_string().contains("Kardiologie"), "{body}");
+
+    // The order filter keeps the medical visit, the category does not answer the search.
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/appointments?order_id={order_id}"),
+        &concierge_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == medical_id.to_string()),
+        "{body}"
+    );
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/appointments?order_id={order_id}&search=Kardiologie"),
+        &concierge_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.as_array().unwrap().is_empty(), "{body}");
+
+    for sub_resource in ["communications", "checklist"] {
+        let (status, body) = json_request(
+            &app,
+            "GET",
+            &format!("/api/v1/appointments/{medical_id}/{sub_resource}"),
+            &concierge_bearer,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{sub_resource}: {body}");
+    }
 }
 
 #[tokio::test]

@@ -289,6 +289,8 @@ export type AppointmentOption = {
   title: string;
   date: string;
   time_start: string | null;
+  type?: string | null;
+  is_blocked?: boolean;
 };
 export type FrameworkContractOption = {
   id: string;

@@ -185,9 +185,13 @@ export function useDocumentsUploadAndIntake({
     activeUploadPatientId && uploadContext?.patientId === activeUploadPatientId
       ? uploadContext.orders
       : EMPTY_ORDERS;
+  // The server refuses a document on a restricted medical appointment.
   const uploadAppointments =
     activeUploadPatientId && uploadContext?.patientId === activeUploadPatientId
-      ? uploadContext.appointments
+      ? uploadContext.appointments.filter(
+          (appointment) =>
+            !(appointment.type === "medical" && appointment.is_blocked),
+        )
       : EMPTY_APPOINTMENTS;
 
   const uploadMedicalLocked = isMedicalDocumentClassification(

@@ -71,6 +71,7 @@ pub(super) async fn list_document_translation_request_queue(
                   d.lead_id, d.visibility, d.is_medical, d.access_category, d.art, d.category,
                   d.generated_template_id, d.compliance_kind,
                   d.ursprung, d.uploaded_by, d.appointment_id,
+                  a.appointment_type AS linked_appointment_type,
                   a.interpreter_id AS appointment_interpreter_id,
                   a.owner_user_id AS appointment_owner_id,
                   EXISTS(
@@ -112,6 +113,7 @@ pub(super) async fn list_document_translation_request_queue(
                            OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
                   ) AS bundles_consent_document,
                   document_translates_consent(d.id) AS translates_consent_document,
+                  document_derives_from_medical_visit_paper(d.id) AS derives_from_medical_visit_paper,
                   document_translates_closed_paper(d.id) AS translates_closed_paper,
                   p.patient_id AS patient_pid,
                   trim(concat_ws(' ', p.first_name, p.last_name)) AS patient_name

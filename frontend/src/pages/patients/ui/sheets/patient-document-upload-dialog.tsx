@@ -719,11 +719,17 @@ function DocumentContextSection({
             <option value="">
               {l("patients_no_appointment_link")}
             </option>
-            {appointments.map((appointment) => (
-              <option key={appointment.id} value={appointment.id}>
-                {appointment.title} · {formatDate(appointment.date)}
-              </option>
-            ))}
+            {appointments
+              // The server refuses a document on a restricted medical appointment.
+              .filter(
+                (appointment) =>
+                  !(appointment.apt_type === "medical" && appointment.is_blocked),
+              )
+              .map((appointment) => (
+                <option key={appointment.id} value={appointment.id}>
+                  {appointment.title} · {formatDate(appointment.date)}
+                </option>
+              ))}
           </NativeComboboxSelect>
         </FormField>
         <DocumentSourceInstitutionField

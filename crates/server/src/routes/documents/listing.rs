@@ -394,6 +394,7 @@ pub(super) const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.
                   trim(concat_ws(' ', l.first_name, l.last_name)) AS lead_name,
                   o.order_number,
                   a.title AS appointment_title,
+                  a.appointment_type AS linked_appointment_type,
                   a.interpreter_id AS appointment_interpreter_id,
                   a.owner_user_id AS appointment_owner_id,
                   u.name AS uploaded_by_name,
@@ -461,6 +462,7 @@ pub(super) const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.
                            OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
                   ) AS bundles_consent_document,
                   document_translates_consent(d.id) AS translates_consent_document,
+                  document_derives_from_medical_visit_paper(d.id) AS derives_from_medical_visit_paper,
                   document_translates_closed_paper(d.id) AS translates_closed_paper,
                   EXISTS(
                     SELECT 1
@@ -1047,6 +1049,7 @@ pub(super) async fn list_document_intake_queue(
                   NULLIF(trim(concat_ws(' ', l.first_name, l.last_name)), '') AS lead_name,
                   o.order_number,
                   a.title AS appointment_title,
+                  a.appointment_type AS linked_appointment_type,
                   a.interpreter_id AS appointment_interpreter_id,
                   a.owner_user_id AS appointment_owner_id,
                   u.name AS uploaded_by_name,
@@ -1109,6 +1112,7 @@ pub(super) async fn list_document_intake_queue(
                            OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
                   ) AS bundles_consent_document,
                   document_translates_consent(d.id) AS translates_consent_document,
+                  document_derives_from_medical_visit_paper(d.id) AS derives_from_medical_visit_paper,
                   document_translates_closed_paper(d.id) AS translates_closed_paper,
                   EXISTS(
                     SELECT 1
@@ -1309,6 +1313,7 @@ pub(super) async fn list_document_versions(
                   trim(concat_ws(' ', p.first_name, p.last_name)) AS patient_name,
                   o.order_number,
                   a.title AS appointment_title,
+                  a.appointment_type AS linked_appointment_type,
                   a.interpreter_id AS appointment_interpreter_id,
                   a.owner_user_id AS appointment_owner_id,
                   u.name AS uploaded_by_name,
@@ -1370,6 +1375,7 @@ pub(super) async fn list_document_versions(
                            OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
                   ) AS bundles_consent_document,
                   document_translates_consent(d.id) AS translates_consent_document,
+                  document_derives_from_medical_visit_paper(d.id) AS derives_from_medical_visit_paper,
                   document_translates_closed_paper(d.id) AS translates_closed_paper,
                   EXISTS(
                     SELECT 1

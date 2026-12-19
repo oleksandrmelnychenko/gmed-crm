@@ -57,4 +57,18 @@ describe("toCalendarEvent", () => {
     expect(event).toMatchObject({ start: "2026-12-01", allDay: true });
     expect(event.end).toBeUndefined();
   });
+
+  it("draws a restricted record with open logistics as a normal visit that cannot be moved", () => {
+    const logistics = toCalendarEvent(
+      item({ is_blocked: true, visibility_mode: "logistics", can_edit: false }),
+      true,
+    );
+    expect(logistics.className).toBe("fc-apt-event-status-planned");
+    expect(logistics.extendedProps).toMatchObject({ isBlocked: false });
+    expect(logistics.editable).toBe(false);
+
+    const masked = toCalendarEvent(item({ is_blocked: true }), true);
+    expect(masked.className).toBe("fc-apt-event-blocked");
+    expect(masked.extendedProps).toMatchObject({ isBlocked: true });
+  });
 });

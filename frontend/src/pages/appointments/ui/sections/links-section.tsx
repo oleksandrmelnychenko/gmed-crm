@@ -49,7 +49,8 @@ function AppointmentLinksSection({
             onClick={() => onOpenPreview("order", orderLabel)}
           />
         ) : null}
-        {detail.provider_id ? (
+        {/* Restricted record: the clinic card and the visit documents stay closed. */}
+        {detail.provider_id && !detail.is_blocked ? (
           <LinkedRecordChip
             icon={Hospital}
             title={clinicLabel}
@@ -57,11 +58,13 @@ function AppointmentLinksSection({
             onClick={() => onOpenPreview("provider", clinicLabel)}
           />
         ) : null}
-        <LinkedRecordChip
-          icon={FolderOpen}
-          title={documentsLabel}
-          onClick={() => onOpenPreview("documents", documentsLabel)}
-        />
+        {!detail.is_blocked ? (
+          <LinkedRecordChip
+            icon={FolderOpen}
+            title={documentsLabel}
+            onClick={() => onOpenPreview("documents", documentsLabel)}
+          />
+        ) : null}
       </div>
     </Section>
   );

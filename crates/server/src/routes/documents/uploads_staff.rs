@@ -485,6 +485,10 @@ pub(super) async fn upload_document_with_mode(
         Ok(value) => value,
         Err(resp) => return resp,
     };
+    if let Err(resp) = ensure_document_appointment_open_to_role(&state, &auth, appointment_id).await
+    {
+        return resp;
+    }
 
     if let Some(document_patient_id) = patient_id
         && let Err(resp) = crate::routes::patients::ensure_patient_processing_not_restricted(
@@ -1099,6 +1103,10 @@ pub(super) async fn update_document(
         Ok(value) => value,
         Err(resp) => return resp,
     };
+    if let Err(resp) = ensure_document_appointment_open_to_role(&state, &auth, appointment_id).await
+    {
+        return resp;
+    }
 
     for locked_patient in [current_patient_id, patient_id].into_iter().flatten() {
         if let Err(resp) = crate::routes::patients::ensure_patient_processing_not_restricted(

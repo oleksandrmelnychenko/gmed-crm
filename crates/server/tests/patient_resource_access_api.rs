@@ -743,15 +743,18 @@ async fn concierge_reads_patient_appointments_but_not_orders_or_timeline() {
     assert_eq!(service["apt_type"], "non_medical");
     assert_eq!(service["provider_name"], format!("Clinic {tag}"));
     assert_eq!(service["is_blocked"], false);
+    assert_eq!(service["visibility_mode"], "full");
+    // A medical visit stays a restricted record, with its logistics shown.
     let medical = find_resource(&body, medical_appointment_id);
-    assert_eq!(medical["title"], "Blocked medical slot");
+    assert_eq!(medical["title"], medical_title);
     assert_eq!(medical["apt_type"], "medical");
     assert_eq!(medical["date"], "2026-04-15");
-    assert_eq!(medical["care_path_kind"], Value::Null);
-    assert_eq!(medical["provider_name"], Value::Null);
-    assert_eq!(medical["doctor_name"], Value::Null);
+    assert_eq!(medical["care_path_kind"], "regular");
+    assert_eq!(medical["provider_name"], format!("Clinic {tag}"));
+    assert_eq!(medical["is_online"], false);
+    assert_eq!(medical["location"], Value::Null);
     assert_eq!(medical["is_blocked"], true);
-    assert!(!body.to_string().contains(&medical_title), "{body}");
+    assert_eq!(medical["visibility_mode"], "logistics");
 
     let manager_id = seed_staff_user(&pool, &tag, "patient_manager").await;
     seed_patient_assignment(&pool, patient_id, manager_id, admin_id).await;
@@ -768,6 +771,7 @@ async fn concierge_reads_patient_appointments_but_not_orders_or_timeline() {
     assert_eq!(medical["title"], medical_title);
     assert_eq!(medical["provider_name"], format!("Clinic {tag}"));
     assert_eq!(medical["is_blocked"], false);
+    assert_eq!(medical["visibility_mode"], "full");
 
     let (status, body) = json_request(
         &app,
@@ -2205,11 +2209,48 @@ async fn interpreter_reads_only_name_type_and_phone_of_a_relation() {
     let tag = unique_tag("t6-08-relations");
     let interpreter_id = seed_staff_user(&pool, &format!("{tag}-i"), "interpreter").await;
     let teamlead_id = seed_staff_user(&pool, &format!("{tag}-t"), "teamlead_interpreter").await;
+    let concierge_id = seed_staff_user(&pool, &format!("{tag}-c"), "concierge").await;
     let manager_id = seed_staff_user(&pool, &format!("{tag}-m"), "patient_manager").await;
+    let guardian_id = seed_staff_user(&pool, &format!("{tag}-g"), "patient").await;
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
-    for user_id in [interpreter_id, teamlead_id, manager_id] {
-        seed_patient_assignment(&pool, patient_id, user_id, admin_id).await;
+    // Both relatives are patients every reader may open, so only the
+    // projection keeps their link and the link suggestion back.
+    let linked_tag = format!("{tag}-linked");
+    let namesake_tag = format!("{tag}-namesake");
+    let linked_patient_id = seed_patient(&pool, admin_id, &linked_tag).await;
+    let namesake_patient_id = seed_patient(&pool, admin_id, &namesake_tag).await;
+    for user_id in [interpreter_id, teamlead_id, concierge_id, manager_id] {
+        for assigned_patient in [patient_id, linked_patient_id, namesake_patient_id] {
+            seed_patient_assignment(&pool, assigned_patient, user_id, admin_id).await;
+        }
     }
+    seed_patient_assignment(&pool, patient_id, guardian_id, admin_id).await;
+    let guardian_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .bind(guardian_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let linked_relation_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO patient_relations (
+               patient_id, related_patient_id, related_name, relation_type, is_organisation
+           ) VALUES ($1, $2, 'Linked relative', 'sibling', false)
+           RETURNING id"#,
+    )
+    .bind(patient_id)
+    .bind(linked_patient_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let namesake_relation_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO patient_relations (patient_id, related_name, relation_type, birth_date)
+           VALUES ($1, $2, 'parent', DATE '1990-01-01')
+           RETURNING id"#,
+    )
+    .bind(patient_id)
+    .bind(format!("First {namesake_tag} Last {namesake_tag}"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let relation_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patient_relations (
                patient_id, related_name, relation_type, is_emergency_contact, phone, notes,
@@ -2225,37 +2266,41 @@ async fn interpreter_reads_only_name_type_and_phone_of_a_relation() {
     .await
     .unwrap();
     let path = format!("/api/v1/patients/{patient_id}/relations");
+    let assignments_path = format!("/api/v1/patients/{patient_id}/assignments");
 
     for (user_id, role) in [
         (interpreter_id, "interpreter"),
         (teamlead_id, "teamlead_interpreter"),
+        (concierge_id, "concierge"),
     ] {
         let (status, body) =
             json_request(&app, "GET", &path, &auth_header_for(user_id, role), None).await;
         assert_eq!(status, StatusCode::OK, "{role}: {body}");
         let rows = body.as_array().unwrap();
-        assert_eq!(rows.len(), 1, "{role}: {body}");
-        let mut keys: Vec<&str> = rows[0]
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        keys.sort_unstable();
-        assert_eq!(
-            keys,
-            [
-                "created_at",
-                "id",
-                "is_emergency_contact",
-                "patient_id",
-                "phone",
-                "related_display_name",
-                "related_name",
-                "relation_type",
-            ],
-            "{role}: {body}"
-        );
+        assert_eq!(rows.len(), 3, "{role}: {body}");
+        for row in rows {
+            let mut keys: Vec<&str> = row
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            keys.sort_unstable();
+            assert_eq!(
+                keys,
+                [
+                    "created_at",
+                    "id",
+                    "is_emergency_contact",
+                    "patient_id",
+                    "phone",
+                    "related_display_name",
+                    "related_name",
+                    "relation_type",
+                ],
+                "{role}: {body}"
+            );
+        }
         assert_eq!(rows[0]["id"], relation_id.to_string());
         assert_eq!(rows[0]["related_name"], "Hans Zahler");
         assert_eq!(rows[0]["relation_type"], "spouse");
@@ -2270,9 +2315,39 @@ async fn interpreter_reads_only_name_type_and_phone_of_a_relation() {
             "1975-02-03",
             "is_default_payer",
             "citizenships",
+            "1990-01-01",
+            "related_patient_id",
+            "related_patient_pid",
+            "is_organisation",
+            "link_suggestion",
         ] {
             assert!(!text.contains(closed), "{role}: {closed} in {body}");
         }
+        for other_patient in [linked_patient_id, namesake_patient_id] {
+            assert!(!text.contains(&other_patient.to_string()), "{role}: {body}");
+        }
+
+        let (status, assignments) = json_request(
+            &app,
+            "GET",
+            &assignments_path,
+            &auth_header_for(user_id, role),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{role}: {assignments}");
+        let assignments = assignments.to_string();
+        assert!(
+            assignments.contains(&guardian_id.to_string()),
+            "{role}: {assignments}"
+        );
+        // The contact-only projection covers the relations list alone; here
+        // the patient e-mail field policy of the role decides, as before.
+        assert_eq!(
+            assignments.contains(&guardian_email),
+            role != "interpreter",
+            "{role}: {assignments}"
+        );
     }
 
     let (status, body) = json_request(
@@ -2291,6 +2366,44 @@ async fn interpreter_reads_only_name_type_and_phone_of_a_relation() {
     assert_eq!(body[0]["is_default_payer"], true, "{body}");
     assert_eq!(body[0]["birth_date"], "1975-02-03", "{body}");
     assert_eq!(body[0]["citizenships"], json!(["DE", "AT"]), "{body}");
+    let row_of = |relation: Uuid| {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == relation.to_string())
+            .unwrap_or_else(|| panic!("{relation} in {body}"))
+    };
+    let linked = row_of(linked_relation_id);
+    assert_eq!(
+        linked["related_patient_id"],
+        linked_patient_id.to_string(),
+        "{body}"
+    );
+    assert_eq!(
+        linked["related_patient_pid"],
+        format!("PT-{linked_tag}"),
+        "{body}"
+    );
+    assert_eq!(linked["is_organisation"], false, "{body}");
+    assert_eq!(
+        row_of(namesake_relation_id)["link_suggestion"]["patient_id"],
+        namesake_patient_id.to_string(),
+        "{body}"
+    );
+
+    let (status, assignments) = json_request(
+        &app,
+        "GET",
+        &assignments_path,
+        &auth_header_for(admin_id, "ceo"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{assignments}");
+    assert!(
+        assignments.to_string().contains(&guardian_email),
+        "{assignments}"
+    );
 }
 
 #[tokio::test]

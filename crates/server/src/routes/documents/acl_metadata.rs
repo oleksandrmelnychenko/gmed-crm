@@ -788,6 +788,7 @@ pub(super) async fn fetch_document_row(
                   trim(concat_ws(' ', l.first_name, l.last_name)) AS lead_name,
                   o.order_number,
                   a.title AS appointment_title,
+                  a.appointment_type AS linked_appointment_type,
                   a.interpreter_id AS appointment_interpreter_id,
                   a.owner_user_id AS appointment_owner_id,
                   u.name AS uploaded_by_name,
@@ -852,6 +853,7 @@ pub(super) async fn fetch_document_row(
                            OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
                   ) AS bundles_consent_document,
                   document_translates_consent(d.id) AS translates_consent_document,
+                  document_derives_from_medical_visit_paper(d.id) AS derives_from_medical_visit_paper,
                   document_translates_closed_paper(d.id) AS translates_closed_paper,
                   (d.patient_id IS NULL AND d.lead_id IS NULL AND d.order_id IS NULL
                    AND d.appointment_id IS NULL AND NOT d.is_medical AND d.art = 'provider_document'

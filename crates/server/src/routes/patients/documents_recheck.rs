@@ -95,6 +95,9 @@ pub(super) async fn list_patient_documents(
                   (SELECT linked_appointment.owner_user_id
                      FROM appointments linked_appointment
                     WHERE linked_appointment.id = d.appointment_id) AS appointment_owner_id,
+                  (SELECT linked_appointment.appointment_type
+                     FROM appointments linked_appointment
+                    WHERE linked_appointment.id = d.appointment_id) AS linked_appointment_type,
                   d.version_root_document_id,
                   d.replaces_document_id,
                   d.version_number,
@@ -181,6 +184,7 @@ pub(super) async fn list_patient_documents(
                            OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
                   ) AS bundles_consent_document,
                   document_translates_consent(d.id) AS translates_consent_document,
+                  document_derives_from_medical_visit_paper(d.id) AS derives_from_medical_visit_paper,
                   document_translates_closed_paper(d.id) AS translates_closed_paper,
                   NOT EXISTS (
                     SELECT 1 FROM documents newer WHERE newer.replaces_document_id = d.id
@@ -751,6 +755,9 @@ pub(super) async fn load_staff_visible_patient_document_ids(
                   (SELECT linked_appointment.owner_user_id
                      FROM appointments linked_appointment
                     WHERE linked_appointment.id = d.appointment_id) AS appointment_owner_id,
+                  (SELECT linked_appointment.appointment_type
+                     FROM appointments linked_appointment
+                    WHERE linked_appointment.id = d.appointment_id) AS linked_appointment_type,
                   d.is_medical,
                   d.access_category,
                   d.art,
@@ -800,6 +807,7 @@ pub(super) async fn load_staff_visible_patient_document_ids(
                            OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
                   ) AS bundles_consent_document,
                   document_translates_consent(d.id) AS translates_consent_document,
+                  document_derives_from_medical_visit_paper(d.id) AS derives_from_medical_visit_paper,
                   document_translates_closed_paper(d.id) AS translates_closed_paper
            FROM documents d
            WHERE d.patient_id = $1

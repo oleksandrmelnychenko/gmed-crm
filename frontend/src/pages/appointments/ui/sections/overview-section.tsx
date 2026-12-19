@@ -17,7 +17,6 @@ import {
 
 import { StaffLink } from "@/components/staff-link";
 import { useVideoCall } from "@/components/video-call/video-call-provider";
-import { Banner } from "@/components/ui-shell";
 import { Button } from "@/components/ui/button";
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { OverflowMenu, type OverflowMenuItem } from "@/components/ui/overflow-menu";
@@ -159,7 +158,7 @@ function AppointmentOverviewSection({
   const deleteTitle = deletionLocked
     ? appointmentText("appointments_delete_locked")
     : appointmentText("appointments_delete_action");
-  const detailLineageBadge = recurrenceLineageBadge(detail, t);
+  const detailLineageBadge = detail.is_blocked ? null : recurrenceLineageBadge(detail, t);
   const interpreterResponse = visibleInterpreterResponse(
     detail.status,
     detail.interpreter_response,
@@ -367,9 +366,6 @@ function AppointmentOverviewSection({
             <Video aria-hidden="true" className="size-3.5 shrink-0" />
             <span>{formatAppointmentVideoCallSummary(detail.video_call, lang)}</span>
           </div>
-        ) : null}
-        {detail.is_blocked ? (
-          <Banner tone="warning">{t.appointments_overview_concierge_limited_warning}</Banner>
         ) : null}
         {!detail.is_blocked && detail.recurrence_frequency ? (
           <RecurringSeriesDetails detail={detail} onOpenDetail={onOpenDetail} />

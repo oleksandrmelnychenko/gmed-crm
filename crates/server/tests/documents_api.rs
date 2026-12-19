@@ -373,6 +373,15 @@ async fn seed_appointment_on(
     .unwrap()
 }
 
+async fn set_appointment_type(pool: &PgPool, appointment_id: Uuid, appointment_type: &str) {
+    sqlx::query("UPDATE appointments SET appointment_type = $2 WHERE id = $1")
+        .bind(appointment_id)
+        .bind(appointment_type)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn seed_patient_medication(
     pool: &PgPool,
@@ -3470,6 +3479,8 @@ async fn explicit_profile_view_selects_nonmedical_document_but_never_medical_con
     let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
     let appointment_id =
         seed_appointment(&pool, patient_id, provider_id, doctor_id, admin_id, &tag).await;
+    // Papers of a medical visit are closed to the concierge whatever their class.
+    set_appointment_type(&pool, appointment_id, "non_medical").await;
     let concierge_id = seed_user(&pool, &tag, "concierge").await;
     let concierge_bearer = auth_header_for(concierge_id, "concierge");
 
@@ -3568,6 +3579,347 @@ async fn explicit_profile_view_selects_nonmedical_document_but_never_medical_con
 }
 
 #[tokio::test]
+async fn concierge_is_refused_the_papers_of_a_medical_visit() {
+    let Some((app, pool, admin_id, _)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("doc-acl-medical-visit");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let provider_id = seed_provider(&pool, &tag).await;
+    let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
+    let medical_appointment_id =
+        seed_appointment(&pool, patient_id, provider_id, doctor_id, admin_id, &tag).await;
+    let transfer_tag = format!("{tag}-transfer");
+    // A second all-day visit of the same patient needs its own day.
+    let transfer_appointment_id = seed_appointment_on(
+        &pool,
+        patient_id,
+        provider_id,
+        doctor_id,
+        admin_id,
+        &transfer_tag,
+        "2026-04-16",
+    )
+    .await;
+    set_appointment_type(&pool, transfer_appointment_id, "non_medical").await;
+    let concierge_id = seed_user(&pool, &tag, "concierge").await;
+    let concierge_bearer = auth_header_for(concierge_id, "concierge");
+    seed_patient_assignment(&pool, patient_id, concierge_id, admin_id).await;
+    let manager_id = seed_user(&pool, &format!("{tag}-pm"), "patient_manager").await;
+    let manager_bearer = auth_header_for(manager_id, "patient_manager");
+    seed_patient_assignment(&pool, patient_id, manager_id, admin_id).await;
+
+    // The order-level confirmation is bound to no appointment.
+    let confirmation_id = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO documents (
+                id, patient_id, auto_name, original_filename, art, category,
+                generated_template_id, status, visibility, is_medical, mime_type, file_size,
+                version_root_document_id, version_number, uploaded_by
+           ) VALUES (
+                $1, $2, $3, $4, 'appointment_confirmation',
+                'administrative_appointment_confirmation', 'appointment_confirmation',
+                'active', 'patient_visible', false, 'application/pdf', 1234, $1, 1, $5
+           )"#,
+    )
+    .bind(confirmation_id)
+    .bind(patient_id)
+    .bind(format!("Terminbestaetigung {tag}"))
+    .bind(format!("{tag}-confirmation.pdf"))
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let visit_paper_id = seed_document(
+        &pool,
+        admin_id,
+        patient_id,
+        medical_appointment_id,
+        "internal",
+        false,
+        "general",
+        &format!("{tag}-visit"),
+    )
+    .await;
+    let transfer_paper_id = seed_document(
+        &pool,
+        admin_id,
+        patient_id,
+        transfer_appointment_id,
+        "internal",
+        false,
+        "general",
+        &format!("{tag}-transfer"),
+    )
+    .await;
+    // Explicit rules do not lift the closure.
+    seed_document_access_profile(
+        &pool,
+        concierge_id,
+        "concierge",
+        &[
+            (confirmation_id, "view", "allow"),
+            (confirmation_id, "download", "allow"),
+            (visit_paper_id, "view", "allow"),
+            (visit_paper_id, "download", "allow"),
+            (transfer_paper_id, "view", "allow"),
+        ],
+        admin_id,
+        &tag,
+    )
+    .await;
+    // Copies carry none of the marks of their source: no appointment, no
+    // template, an art of their own.
+    let mut copies = Vec::new();
+    for (art, suffix) in [
+        ("translated_document", "confirmation-ru"),
+        ("signature_evidence", "confirmation-signed"),
+        ("signed_document_package", "visit-package"),
+        ("translated_document", "transfer-ru"),
+    ] {
+        let copy_id = Uuid::new_v4();
+        sqlx::query(
+            r#"INSERT INTO documents (
+                    id, patient_id, auto_name, original_filename, art, category,
+                    status, visibility, is_medical, mime_type, file_size,
+                    version_root_document_id, version_number, uploaded_by
+               ) VALUES (
+                    $1, $2, $3, $4, $5, 'general',
+                    'active', 'internal', false, 'application/pdf', 1234, $1, 1, $6
+               )"#,
+        )
+        .bind(copy_id)
+        .bind(patient_id)
+        .bind(format!("Copy {tag}-{suffix}"))
+        .bind(format!("{tag}-{suffix}.pdf"))
+        .bind(art)
+        .bind(admin_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        copies.push(copy_id);
+    }
+    let (confirmation_translation_id, signed_confirmation_id, signed_package_id, open_copy_id) =
+        (copies[0], copies[1], copies[2], copies[3]);
+    for copy_id in copies {
+        seed_direct_document_rule(
+            &pool,
+            concierge_id,
+            "concierge",
+            copy_id,
+            "view",
+            "allow",
+            admin_id,
+        )
+        .await;
+    }
+    for (source_id, translation_id) in [
+        (confirmation_id, confirmation_translation_id),
+        (transfer_paper_id, open_copy_id),
+    ] {
+        sqlx::query(
+            r#"INSERT INTO document_translations (
+                    document_id, target_language, provider, translated_text,
+                    translated_document_id, created_by
+               ) VALUES ($1, 'ru', 'manual', 'Перевод', $2, $3)"#,
+        )
+        .bind(source_id)
+        .bind(translation_id)
+        .bind(admin_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    // The package is requested for the transfer paper; the paper of the
+    // medical visit is its second member.
+    let package_request_id = Uuid::new_v4();
+    for (request_id, source_id, result_id, is_package) in [
+        (
+            Uuid::new_v4(),
+            confirmation_id,
+            signed_confirmation_id,
+            false,
+        ),
+        (
+            package_request_id,
+            transfer_paper_id,
+            signed_package_id,
+            true,
+        ),
+    ] {
+        sqlx::query(
+            r#"INSERT INTO document_signature_requests(
+                   id, source_document_id, requested_by, source_sha256, source_context, signers,
+                   provider_account, test_mode, status, result_document_id, report_storage_key,
+                   report_sha256, signed_sha256, is_package)
+               VALUES ($1, $2, $3, 'h', '{}', '[]', 'demo', true, 'completed', $4, 'r', 'r', 's', $5)"#,
+        )
+        .bind(request_id)
+        .bind(source_id)
+        .bind(admin_id)
+        .bind(result_id)
+        .bind(is_package)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        r#"INSERT INTO document_signature_members(
+               request_id, document_id, position, sha256, source_context, result_document_id)
+           VALUES ($1, $2, 1, $3, '{}', $4)"#,
+    )
+    .bind(package_request_id)
+    .bind(visit_paper_id)
+    .bind("0".repeat(64))
+    .bind(signed_package_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let closed = [
+        confirmation_id,
+        visit_paper_id,
+        confirmation_translation_id,
+        signed_confirmation_id,
+        signed_package_id,
+    ];
+
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents?patient_id={patient_id}"),
+        &concierge_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ids = listed_ids(&body);
+    assert!(ids.contains(&transfer_paper_id.to_string()), "{body}");
+    assert!(ids.contains(&open_copy_id.to_string()), "{body}");
+    for document_id in closed {
+        assert!(!ids.contains(&document_id.to_string()), "{body}");
+    }
+
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient_id}/documents"),
+        &concierge_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let card_ids = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["id"].as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        card_ids.contains(&transfer_paper_id.to_string().as_str()),
+        "{body}"
+    );
+    for document_id in closed {
+        assert!(
+            !card_ids.contains(&document_id.to_string().as_str()),
+            "{body}"
+        );
+    }
+
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents/{transfer_paper_id}"),
+        &concierge_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["appointment_title"], format!("Visit {transfer_tag}"));
+
+    for document_id in closed {
+        for path in ["", "/versions", "/text-extraction"] {
+            let (status, body) = json_request(
+                &app,
+                "GET",
+                &format!("/api/v1/documents/{document_id}{path}"),
+                &concierge_bearer,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+        }
+        let (status, _) = bytes_request(
+            &app,
+            "GET",
+            &format!("/api/v1/documents/{document_id}/download"),
+            &concierge_bearer,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents?patient_id={patient_id}"),
+        &manager_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let manager_ids = listed_ids(&body);
+    for document_id in [confirmation_id, visit_paper_id, transfer_paper_id] {
+        assert!(manager_ids.contains(&document_id.to_string()), "{body}");
+    }
+    for document_id in closed {
+        let (status, body) = json_request(
+            &app,
+            "GET",
+            &format!("/api/v1/documents/{document_id}"),
+            &manager_bearer,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    seed_direct_all_document_upload_rule(&pool, concierge_id, "concierge", "allow", admin_id).await;
+    let upload_fields = |appointment_id: Uuid| {
+        [
+            ("patient_id", patient_id.to_string()),
+            ("appointment_id", appointment_id.to_string()),
+            ("auto_name", format!("Concierge upload {tag}")),
+            ("art", "uploaded_document".to_string()),
+            ("category", "general".to_string()),
+            ("is_medical", "false".to_string()),
+            ("visibility", "internal".to_string()),
+        ]
+    };
+    let (status, body) = multipart_upload(
+        &app,
+        "/api/v1/documents/upload",
+        &concierge_bearer,
+        &upload_fields(medical_appointment_id),
+        &format!("concierge-visit-{tag}.pdf"),
+        "application/pdf",
+        b"%PDF-concierge-visit%",
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = multipart_upload(
+        &app,
+        "/api/v1/documents/upload",
+        &concierge_bearer,
+        &upload_fields(transfer_appointment_id),
+        &format!("concierge-transfer-{tag}.pdf"),
+        "application/pdf",
+        b"%PDF-concierge-transfer%",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
 async fn explicit_direct_and_profile_view_denies_override_document_shares() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
         return;
@@ -3578,6 +3930,8 @@ async fn explicit_direct_and_profile_view_denies_override_document_shares() {
     let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
     let appointment_id =
         seed_appointment(&pool, patient_id, provider_id, doctor_id, admin_id, &tag).await;
+    // Otherwise the medical visit alone would refuse the concierge.
+    set_appointment_type(&pool, appointment_id, "non_medical").await;
     let concierge_id = seed_user(&pool, &tag, "concierge").await;
     let concierge_bearer = auth_header_for(concierge_id, "concierge");
 
@@ -3699,6 +4053,8 @@ async fn explicit_document_view_does_not_imply_download_edit_or_use() {
     let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
     let appointment_id =
         seed_appointment(&pool, patient_id, provider_id, doctor_id, admin_id, &tag).await;
+    // Papers of a medical visit are closed to the concierge whatever their class.
+    set_appointment_type(&pool, appointment_id, "non_medical").await;
     let concierge_id = seed_user(&pool, &tag, "concierge").await;
     let concierge_bearer = auth_header_for(concierge_id, "concierge");
     let document_id = seed_document(

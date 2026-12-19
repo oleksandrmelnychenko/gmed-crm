@@ -543,13 +543,97 @@ pub(crate) fn gwg_identity_copy_closed_to_role(role: Role, art: Option<&str>) ->
         )
 }
 
+// Owner 2026-12-19: the concierge sees a medical visit, never its papers. The
+// generated confirmation lists only medical visits and may carry no appointment.
+pub(crate) fn appointment_confirmation_closed_to_role(
+    role: Role,
+    art: Option<&str>,
+    generated_template_id: Option<&str>,
+) -> bool {
+    role == Role::Concierge
+        && [art, generated_template_id]
+            .into_iter()
+            .any(|value| value.map(str::trim) == Some("appointment_confirmation"))
+}
+
+// `appointment_type` is None when the row did not read the type: a bound
+// document then stays closed, a document without an appointment stays open.
+pub(crate) fn medical_appointment_document_closed_to_role(
+    role: Role,
+    has_appointment: bool,
+    appointment_type: Option<&str>,
+) -> bool {
+    role == Role::Concierge
+        && has_appointment
+        && appointment_type.is_none_or(|value| value.trim() == "medical")
+}
+
+pub(super) fn medical_visit_document_closed_to_role(
+    role: Role,
+    row: &sqlx::postgres::PgRow,
+) -> bool {
+    if role != Role::Concierge {
+        return false;
+    }
+    let text = |column: &str| row.try_get::<Option<String>, _>(column).unwrap_or_default();
+    let has_appointment = row
+        .try_get::<Option<Uuid>, _>("appointment_id")
+        .unwrap_or_default()
+        .is_some();
+    appointment_confirmation_closed_to_role(
+        role,
+        text("art").as_deref(),
+        text("generated_template_id").as_deref(),
+    ) || medical_appointment_document_closed_to_role(
+        role,
+        has_appointment,
+        text("linked_appointment_type").as_deref(),
+    )
+        // A translation or signed copy repeats its source and carries none
+        // of the marks above (document_derives_from_medical_visit_paper).
+        || row
+            .try_get::<bool, _>("derives_from_medical_visit_paper")
+            .unwrap_or(false)
+}
+
+pub(super) async fn ensure_document_appointment_open_to_role(
+    state: &AppState,
+    auth: &AuthUser,
+    appointment_id: Option<Uuid>,
+) -> Result<(), axum::response::Response> {
+    let Some(appointment_id) = appointment_id.filter(|_| auth.role == Role::Concierge) else {
+        return Ok(());
+    };
+    let appointment_type =
+        sqlx::query_scalar::<_, String>("SELECT appointment_type FROM appointments WHERE id = $1")
+            .bind(appointment_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, appointment_id = %appointment_id, "validate document appointment type");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to validate appointment context",
+                )
+            })?;
+    if medical_appointment_document_closed_to_role(auth.role, true, appointment_type.as_deref()) {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "Documents cannot be linked to a medical appointment",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn document_access_allowed(
     auth: &AuthUser,
     row: &sqlx::postgres::PgRow,
     baseline_allowed: bool,
     explicit: ResourceAccessDecision,
 ) -> bool {
-    if consent_document_closed_to_role(auth.role, row) {
+    if consent_document_closed_to_role(auth.role, row)
+        || medical_visit_document_closed_to_role(auth.role, row)
+    {
         return false;
     }
     if is_concierge_expense_receipt_row(row) && !baseline_allowed {
@@ -595,7 +679,9 @@ pub(crate) fn can_view_document_row(
     row: &sqlx::postgres::PgRow,
     assignment_set: &DocumentPatientScope,
 ) -> bool {
-    if consent_document_closed_to_role(auth.role, row) {
+    if consent_document_closed_to_role(auth.role, row)
+        || medical_visit_document_closed_to_role(auth.role, row)
+    {
         return false;
     }
     if row

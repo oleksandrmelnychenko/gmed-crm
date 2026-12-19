@@ -313,27 +313,18 @@ pub(super) async fn upcoming_appointments<D: StatsDeps>(
             let mut data: Vec<serde_json::Value> = Vec::with_capacity(rows.len());
             for r in rows {
                 let appointment_type: String = r.try_get("appointment_type").unwrap_or_default();
-                let blocked = deps.is_blocked_slot(&auth, &appointment_type);
                 let first_name: String = r.try_get("first_name").unwrap_or_default();
                 let last_name: String = r.try_get("last_name").unwrap_or_default();
                 data.push(serde_json::json!({
                     "id": r.try_get::<uuid::Uuid, _>("id").ok(),
-                    "title": if blocked {
-                        "Blocked medical slot".to_string()
-                    } else {
-                        r.try_get::<String, _>("title").unwrap_or_default()
-                    },
+                    "title": r.try_get::<String, _>("title").unwrap_or_default(),
                     "date": r.try_get::<chrono::NaiveDate, _>("date").ok(),
                     "time_start": r
                         .try_get::<Option<chrono::NaiveTime>, _>("time_start")
                         .unwrap_or_default(),
                     "type": appointment_type,
                     "status": r.try_get::<String, _>("status").unwrap_or_default(),
-                    "location": if blocked {
-                        None
-                    } else {
-                        r.try_get::<Option<String>, _>("location").unwrap_or_default()
-                    },
+                    "location": r.try_get::<Option<String>, _>("location").unwrap_or_default(),
                     "patient_name": format!("{} {}", first_name, last_name),
                 }));
             }

@@ -1018,6 +1018,57 @@ mod gwg_identity_copy_tests {
     }
 
     #[test]
+    fn the_concierge_does_not_open_the_papers_of_a_medical_visit() {
+        use super::{
+            appointment_confirmation_closed_to_role as confirmation_closed,
+            medical_appointment_document_closed_to_role as visit_paper_closed,
+        };
+        let confirmation = Some("appointment_confirmation");
+        assert!(confirmation_closed(Role::Concierge, confirmation, None));
+        assert!(confirmation_closed(Role::Concierge, None, confirmation));
+        assert!(confirmation_closed(
+            Role::Concierge,
+            Some(" appointment_confirmation "),
+            None
+        ));
+        for open in [
+            "administrative_appointment_confirmation",
+            "visa_invitation",
+            "general",
+        ] {
+            assert!(
+                !confirmation_closed(Role::Concierge, Some(open), Some(open)),
+                "{open}"
+            );
+        }
+        assert!(!confirmation_closed(Role::Concierge, None, None));
+
+        assert!(visit_paper_closed(Role::Concierge, true, Some("medical")));
+        // The type was not read: a bound document stays closed.
+        assert!(visit_paper_closed(Role::Concierge, true, None));
+        assert!(!visit_paper_closed(
+            Role::Concierge,
+            true,
+            Some("non_medical")
+        ));
+        assert!(!visit_paper_closed(Role::Concierge, true, Some("internal")));
+        assert!(!visit_paper_closed(Role::Concierge, false, None));
+        assert!(!visit_paper_closed(Role::Concierge, false, Some("medical")));
+
+        for role in [
+            Role::Ceo,
+            Role::PatientManager,
+            Role::Billing,
+            Role::Interpreter,
+            Role::CeoAssistant,
+        ] {
+            assert!(!confirmation_closed(role, confirmation, confirmation));
+            assert!(!visit_paper_closed(role, true, Some("medical")));
+            assert!(!visit_paper_closed(role, true, None));
+        }
+    }
+
+    #[test]
     fn billing_does_not_open_the_proofs_of_the_source_of_funds() {
         use super::funds_evidence_closed_to_role;
         for art in [
