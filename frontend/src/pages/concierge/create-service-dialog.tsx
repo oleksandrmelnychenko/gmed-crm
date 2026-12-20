@@ -419,7 +419,7 @@ export function CreateConciergeServiceDialog({
                           ))}
                         </NativeComboboxSelect>
                         <OrderBudgetIndicator
-                          orderId={form.orderId || null}
+                          orderId={user?.role === "concierge" ? null : form.orderId || null}
                           lang={lang}
                           deltaGross={(budget) =>
                             conciergeSaleGross(

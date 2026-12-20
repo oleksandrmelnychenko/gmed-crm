@@ -589,7 +589,7 @@ async fn assign(pool: &PgPool, patient_id: Uuid, user_id: Uuid, admin_id: Uuid) 
 }
 
 #[tokio::test]
-async fn concierge_reads_budget_totals_only() {
+async fn concierge_does_not_read_the_order_budget() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
         return;
     };
@@ -617,55 +617,19 @@ async fn concierge_reads_budget_totals_only() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     assign(&pool, patient_id, concierge, admin_id).await;
-    let (status, totals) = get_budget(&app, order_id, &concierge_bearer).await;
-    assert_eq!(status, StatusCode::OK, "{totals:?}");
-    let mut keys = totals
-        .as_object()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect::<Vec<_>>();
-    keys.sort();
-    let mut expected = vec![
-        "concierge_vat_rate",
-        "contract_own_services_gross",
-        "contract_own_services_net",
-        "currency",
-        "order_id",
-        "over_by_gross",
-        "over_by_net",
-        "planned_own_services_gross",
-        "planned_own_services_net",
-        "remaining_gross",
-        "remaining_net",
-    ];
-    expected.sort();
-    assert_eq!(keys, expected, "{totals:?}");
-    for absent in [
-        "contract",
-        "invoiced_own_services_gross",
-        "planned_parts",
-        "visit_fee_gross",
-        "free_visit_units",
-    ] {
-        assert!(totals.get(absent).is_none(), "{absent}: {totals:?}");
-    }
+    let (status, body) = get_budget(&app, order_id, &concierge_bearer).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body:?}");
+    assert!(
+        body.get("contract_own_services_gross").is_none(),
+        "{body:?}"
+    );
+
+    let (status, full) = get_budget(&app, order_id, &auth_header(admin_id, "ceo")).await;
+    assert_eq!(status, StatusCode::OK, "{full:?}");
     assert_eq!(
-        money(&totals["contract_own_services_gross"]),
+        money(&full["contract_own_services_gross"]),
         Decimal::from(1190)
     );
-    assert_eq!(
-        money(&totals["planned_own_services_gross"]),
-        Decimal::from(1309)
-    );
-    assert_eq!(money(&totals["remaining_gross"]), Decimal::from(-119));
-    assert_eq!(money(&totals["over_by_gross"]), Decimal::from(119));
-
-    let (_, full) = get_budget(&app, order_id, &auth_header(admin_id, "ceo")).await;
-    for key in expected {
-        assert_eq!(totals[key], full[key], "{key}");
-    }
-    assert!(full.get("invoiced_own_services_gross").is_some());
 
     for role in ["teamlead_interpreter", "interpreter"] {
         let user = seed_user(&pool, &tag, role).await;

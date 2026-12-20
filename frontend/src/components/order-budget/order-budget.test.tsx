@@ -157,7 +157,7 @@ describe("order budget indicator", () => {
     expect(conciergeSaleGross(budget(), Number.NaN)).toBe(0);
   });
 
-  it("works on the totals the concierge receives (owner 2026-11-17)", () => {
+  it("works on a payload that carries only the totals", () => {
     const totals: OrderBudget = {
       order_id: "order-1",
       currency: "EUR",

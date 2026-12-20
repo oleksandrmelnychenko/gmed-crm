@@ -9,7 +9,6 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use gmed_domain::access::capabilities::Capability;
-use gmed_domain::role::Role;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -384,8 +383,7 @@ async fn get_order_budget<D: super::OrdersDeps>(
     if let Err(response) = auth.require_capability(Capability::OrdersView) {
         return response;
     }
-    let totals_only = auth.role == Role::Concierge;
-    if !totals_only && let Err(response) = super::require_full_order_read(&auth) {
+    if let Err(response) = super::require_full_order_read(&auth) {
         return response;
     }
     if let Err(response) =
@@ -964,16 +962,6 @@ async fn get_order_budget<D: super::OrdersDeps>(
     }
     let (invoiced, open_advance) =
         invoiced_with_advances(settled_total, amounts_of(&advance), covered_gross);
-    if totals_only {
-        return Json(totals_payload(
-            order_id,
-            &currency,
-            contract.as_ref(),
-            planned,
-            concierge_vat_rate,
-        ))
-        .into_response();
-    }
     let mut payload = budget_payload(
         order_id,
         &currency,
@@ -1085,50 +1073,6 @@ pub(crate) fn budget_payload(
         "concierge_vat_rate": money_value(parts.concierge_vat_rate),
     })
 }
-
-pub(crate) fn totals_payload(
-    order_id: Uuid,
-    currency: &str,
-    contract: Option<&Contract>,
-    planned: Amounts,
-    concierge_vat_rate: Decimal,
-) -> Value {
-    let full = budget_payload(
-        order_id,
-        currency,
-        contract,
-        planned,
-        Amounts::default(),
-        BudgetParts {
-            services: Amounts::default(),
-            concierge: Amounts::default(),
-            visits: Amounts::default(),
-            uncovered_visits: 0,
-            free_visit_units: 0,
-            visit_fee: None,
-            concierge_vat_rate,
-        },
-    );
-    let mut totals = serde_json::Map::new();
-    for key in TOTALS_FIELDS {
-        totals.insert(key.to_string(), full[key].clone());
-    }
-    Value::Object(totals)
-}
-
-pub(crate) const TOTALS_FIELDS: [&str; 11] = [
-    "order_id",
-    "currency",
-    "contract_own_services_net",
-    "contract_own_services_gross",
-    "planned_own_services_net",
-    "planned_own_services_gross",
-    "remaining_net",
-    "remaining_gross",
-    "over_by_net",
-    "over_by_gross",
-    "concierge_vat_rate",
-];
 
 #[cfg(test)]
 mod tests {
