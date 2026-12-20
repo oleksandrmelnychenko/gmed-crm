@@ -608,7 +608,19 @@ pub(super) async fn list_document_shares(
     .await
     {
         Ok(rows) => {
-            let items: Vec<_> = rows.iter().map(document_share_json).collect();
+            // The concierge reads who received the document and whether it was
+            // confirmed, not the covering text written for the recipient.
+            let hides_message = auth.role == Role::Concierge;
+            let items: Vec<_> = rows
+                .iter()
+                .map(document_share_json)
+                .map(|mut item| {
+                    if hides_message {
+                        item["message"] = serde_json::Value::Null;
+                    }
+                    item
+                })
+                .collect();
             Json(items).into_response()
         }
         Err(e) => {

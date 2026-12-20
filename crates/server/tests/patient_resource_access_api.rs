@@ -695,7 +695,7 @@ fn find_resource(body: &Value, resource_id: Uuid) -> Value {
 }
 
 #[tokio::test]
-async fn concierge_reads_patient_appointments_but_not_orders_or_timeline() {
+async fn concierge_reads_patient_appointments_orders_and_timeline_without_money_or_medicine() {
     let Some((app, pool, admin_id)) = test_context().await else {
         return;
     };
@@ -783,9 +783,78 @@ async fn concierge_reads_patient_appointments_but_not_orders_or_timeline() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
+    // Owner decision 2026-12-20: he reads the patient's orders and timeline
+    // like a manager, without money and without medical content.
+    let (order_id, _invoice_id) =
+        seed_order_with_invoice(&pool, patient_id, admin_id, &tag, &[]).await;
+    let needs = format!("Needs oncology {tag}");
+    sqlx::query("UPDATE orders SET needs_description = $2, total_estimated = 4321 WHERE id = $1")
+        .bind(order_id)
+        .bind(&needs)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let medical_line = format!("MRT Abklaerung {tag}");
+    sqlx::query(
+        r#"INSERT INTO order_leistungen (order_id, description, quantity, unit_price, provider_id)
+           VALUES ($1, $2, 1, 900, $3)"#,
+    )
+    .bind(order_id)
+    .bind(&medical_line)
+    .bind(provider_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let case_reason = format!("Case reason {tag}");
+    seed_case(&pool, patient_id, admin_id, &tag, &case_reason).await;
+
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient_id}/orders"),
+        &bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let order = find_resource(&body, order_id);
+    assert_eq!(order["read_scope"], "concierge_services");
+    assert_eq!(order["phase"], "execution");
+    assert_eq!(order["needs_description"], Value::Null);
+    assert_eq!(order["total_estimated"], Value::Null);
+    assert_eq!(order["total_actual"], Value::Null);
+
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient_id}/timeline?limit=200"),
+        &bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let text = body.to_string();
+    assert!(
+        text.contains(&medical_title),
+        "the visit itself is shown: {text}"
+    );
+    assert!(text.contains(&service_title), "{text}");
+    for closed in [&needs, &medical_line, &case_reason, &format!("INV-{tag}")] {
+        assert!(!text.contains(closed.as_str()), "{closed} leaked: {text}");
+    }
+    let types = timeline_entity_types(&body);
+    for closed in [
+        "invoice", "case", "task", "relation", "contract", "quote", "clinical",
+    ] {
+        assert!(
+            !types.iter().any(|kind| kind == closed),
+            "{closed}: {types:?}"
+        );
+    }
+
     for path in [
-        format!("/api/v1/patients/{patient_id}/orders"),
-        format!("/api/v1/patients/{patient_id}/timeline"),
+        format!("/api/v1/patients/{unassigned_patient_id}/orders"),
+        format!("/api/v1/patients/{unassigned_patient_id}/timeline"),
     ] {
         let (status, body) = json_request(&app, "GET", &path, &bearer, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");

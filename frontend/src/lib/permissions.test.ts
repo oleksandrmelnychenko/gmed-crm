@@ -75,10 +75,10 @@ describe("capability mirror", () => {
     expect(actorRole(null)).toBeUndefined();
   });
 
-  it("limits document share trails to CEO, patient manager and interpreter team lead", () => {
+  it("limits document share trails to CEO, patient manager, interpreter team lead and concierge", () => {
     for (const role of Object.keys(ROLE_CAPABILITIES)) {
       expect(hasCapability({ role }, "documents.shares.view"), role).toBe(
-        ["ceo", "patient_manager", "teamlead_interpreter"].includes(role),
+        ["ceo", "patient_manager", "teamlead_interpreter", "concierge"].includes(role),
       );
     }
   });

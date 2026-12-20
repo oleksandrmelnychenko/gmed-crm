@@ -96,12 +96,12 @@ describe("patient navigation", () => {
     ).toBe(allowed ? "billing" : "profile");
   });
 
-  it("lists appointments for the concierge but not orders", () => {
+  it("lists appointments and orders for the concierge, no invoices", () => {
     const keys = patientWorkspaceNavigation("concierge", "ru", t("ru")).map(
       (item) => item.key,
     );
     expect(keys).toContain("appointments");
-    expect(keys).not.toContain("orders");
+    expect(keys).toContain("orders");
     expect(keys).not.toContain("invoices");
   });
 });

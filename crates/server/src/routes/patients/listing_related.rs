@@ -154,9 +154,13 @@ pub(super) async fn list_patient_orders(
         Role::PatientManager,
         Role::Billing,
         Role::TeamleadInterpreter,
+        Role::Concierge,
     ])?;
     ensure_patient_visible(&state, &auth, patient_uuid).await?;
-    let scoped = crate::routes::orders::OrderReadScope::for_role(auth.role).is_scoped();
+    let read_scope = crate::routes::orders::OrderReadScope::for_role(auth.role);
+    let scoped = read_scope.is_scoped();
+    // The concierge reads no order before it is released, like in the order list.
+    let hides_drafts = auth.role == Role::Concierge;
 
     let rows = sqlx::query(
         r#"SELECT id, order_number, phase, status, intake_state,
@@ -167,9 +171,11 @@ pub(super) async fn list_patient_orders(
            FROM orders
            WHERE patient_id = $1
              AND NOT (intake_state = 'draft' AND status = 'cancelled')
+             AND NOT ($2::boolean AND intake_state = 'draft')
            ORDER BY created_at DESC"#,
     )
     .bind(patient_uuid)
+    .bind(hides_drafts)
     .fetch_all(&state.db)
     .await
     .map_err(|e| {
@@ -202,7 +208,7 @@ pub(super) async fn list_patient_orders(
                 "signed_at": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("signed_at").unwrap_or_default().map(|value| value.to_rfc3339()),
             });
             if scoped {
-                item["read_scope"] = json!("interpreter_team");
+                item["read_scope"] = json!(read_scope.wire_name());
                 for field in [
                     "repeat_lead_id",
                     "needs_description",

@@ -3144,7 +3144,21 @@ async fn assigned_concierge_task_grants_non_clinical_patient_access_only() {
     assert_eq!(status, StatusCode::OK, "{appointments}");
     assert!(appointments.is_array(), "{appointments}");
 
-    for restricted_path in ["cases", "orders", "document-alerts", "timeline"] {
+    // Owner decision 2026-12-20: the patient's orders and timeline are read
+    // by the concierge in their narrow form.
+    for open_path in ["orders", "timeline"] {
+        let (status, response) = json_request(
+            &ctx.app,
+            "GET",
+            &format!("/api/v1/patients/{patient_id}/{open_path}"),
+            &concierge_bearer,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{open_path}: {response}");
+    }
+
+    for restricted_path in ["cases", "document-alerts"] {
         let (status, response) = json_request(
             &ctx.app,
             "GET",

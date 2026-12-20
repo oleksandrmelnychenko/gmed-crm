@@ -208,6 +208,7 @@ const CONCIERGE: readonly KnownCapability[] = [
   "orders.view",
   "documents.view",
   "documents.upload",
+  "documents.shares.view",
   "appointments.view",
   "appointments.edit",
   "providers.view",

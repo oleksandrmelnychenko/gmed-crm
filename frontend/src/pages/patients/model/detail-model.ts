@@ -213,6 +213,7 @@ const PATIENT_CARE_HISTORY_SERVER_ROLES: ReadonlySet<string> = new Set([
   "patient_manager",
   "billing",
   "teamlead_interpreter",
+  "concierge",
 ]);
 
 const PATIENT_APPOINTMENTS_SERVER_ROLES: ReadonlySet<string> = new Set([

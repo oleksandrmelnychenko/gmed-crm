@@ -105,7 +105,7 @@ impl OrderReadScope {
         }
     }
 
-    pub(super) fn wire_name(self) -> &'static str {
+    pub fn wire_name(self) -> &'static str {
         match self {
             Self::Full => "full",
             Self::ConciergeServices => "concierge_services",
@@ -186,7 +186,7 @@ pub(super) async fn can_access_scoped_order(
     })
 }
 
-pub(super) const CONCIERGE_SERVICE_LINE_SQL: &str = r#"COALESCE(
+pub const CONCIERGE_SERVICE_LINE_SQL: &str = r#"COALESCE(
     ol.source_medical_appointment_id IS NULL
     AND ol.source_interpreter_report_id IS NULL
     AND (

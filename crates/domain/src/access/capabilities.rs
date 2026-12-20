@@ -307,6 +307,7 @@ const CONCIERGE: &[Capability] = &[
     C::OrdersView,
     C::DocumentsView,
     C::DocumentsUpload,
+    C::DocumentsSharesView,
     C::AppointmentsView,
     C::AppointmentsEdit,
     C::ProvidersView,
@@ -623,13 +624,13 @@ mod tests {
     }
 
     #[test]
-    fn only_ceo_patient_manager_and_teamlead_see_document_share_trails() {
+    fn only_ceo_patient_manager_teamlead_and_concierge_see_document_share_trails() {
         for role in STAFF_ROLES {
             assert_eq!(
                 role.can(C::DocumentsSharesView),
                 matches!(
                     role,
-                    Role::Ceo | Role::PatientManager | Role::TeamleadInterpreter
+                    Role::Ceo | Role::PatientManager | Role::TeamleadInterpreter | Role::Concierge
                 ),
                 "{role:?}"
             );
@@ -753,6 +754,7 @@ mod tests {
                     "orders.view",
                     "documents.view",
                     "documents.upload",
+                    "documents.shares.view",
                     "appointments.view",
                     "appointments.edit",
                     "providers.view",

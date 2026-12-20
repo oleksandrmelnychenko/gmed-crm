@@ -810,6 +810,18 @@ pub(crate) fn can_view_document_row(
         }
     }
 
+    // The concierge keeps sight of what he uploaded himself: a paper without a
+    // telling type lands as an internal document, which his role does not read
+    // (owner decision 2026-12-20: he enters and sees his own). Medical,
+    // financial and closed papers never reach this line for him.
+    if auth.role == Role::Concierge
+        && is_assigned
+        && sensitivity == DataSensitivity::Internal
+        && is_own_upload(auth.user_id, row)
+    {
+        return true;
+    }
+
     policy::check_access(&AccessContext {
         role: auth.role,
         user_id: auth.user_id,

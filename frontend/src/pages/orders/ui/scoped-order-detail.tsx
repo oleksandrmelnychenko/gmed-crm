@@ -37,6 +37,7 @@ const copy = {
     services: "Leistungen",
     provider: "Anbieter",
     quantity: "Menge",
+    date: "Datum",
     status: "Status",
     delivered: "Erbracht",
     markDelivered: "Als erbracht markieren",
@@ -50,6 +51,7 @@ const copy = {
     services: "Услуги",
     provider: "Провайдер",
     quantity: "Кол-во",
+    date: "Дата",
     status: "Статус",
     delivered: "Оказано",
     markDelivered: "Отметить как оказанную",
@@ -128,6 +130,7 @@ export function ScopedOrderDetail({
                   <th className="px-4 py-2 font-medium">{labels.services}</th>
                   <th className="px-4 py-2 font-medium">{labels.provider}</th>
                   <th className="px-4 py-2 font-medium">{labels.quantity}</th>
+                  <th className="px-4 py-2 font-medium">{labels.date}</th>
                   <th className="px-4 py-2 font-medium">{labels.status}</th>
                   <th className="px-4 py-2 font-medium">{labels.delivered}</th>
                 </tr>
@@ -143,6 +146,9 @@ export function ScopedOrderDetail({
                       <td className="px-4 py-2 text-muted-foreground">{line.provider_name ?? "—"}</td>
                       <td className="px-4 py-2 font-mono text-xs tabular-nums">
                         {scopedLineQuantity(line, translations, lang)}
+                      </td>
+                      <td className="px-4 py-2 font-mono text-xs tabular-nums text-muted-foreground">
+                        {formatDate(line.appointment_day || line.service_date || null)}
                       </td>
                       <td className="px-4 py-2">{lineStatusLabel(line.status)}</td>
                       <td className="px-4 py-2 text-xs text-muted-foreground">

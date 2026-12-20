@@ -23,6 +23,7 @@ pub(super) async fn get_patient_timeline(
         Role::PatientManager,
         Role::Billing,
         Role::TeamleadInterpreter,
+        Role::Concierge,
     ])?;
     ensure_patient_visible(&state, &auth, patient_uuid).await?;
     let can_view_appointments = auth.can(Capability::AppointmentsView);
@@ -32,7 +33,12 @@ pub(super) async fn get_patient_timeline(
         Role::Ceo | Role::CeoAssistant | Role::PatientManager
     );
     let can_view_compliance = reads_every_patient_document;
-    let interpreter_team_scope = auth.role == Role::TeamleadInterpreter;
+    // The concierge reads the narrow timeline of the interpreter team (no
+    // tasks, relations, checklists or order text), with his own service lines
+    // instead of the interpreter ones and with the logistics of a medical
+    // visit (owner decision 2026-12-20).
+    let concierge_scope = auth.role == Role::Concierge;
+    let interpreter_team_scope = auth.role == Role::TeamleadInterpreter || concierge_scope;
     let linked_patient_requires_assignment = access::requires_patient_assignment(auth.role);
     let visible_docs_fut =
         load_staff_visible_patient_document_ids(&state, &auth, patient_uuid, true);
@@ -115,7 +121,8 @@ pub(super) async fn get_patient_timeline(
             SELECT 'appointment'::text AS entity_type,
                    a.id AS entity_id,
                    CASE
-                       WHEN NOT $11::boolean AND COALESCE(a.appointment_type, 'medical') = 'medical'
+                       WHEN NOT $11::boolean AND NOT $22::boolean
+                            AND COALESCE(a.appointment_type, 'medical') = 'medical'
                        THEN 'Blocked medical slot'
                        ELSE a.title
                    END AS title,
@@ -123,7 +130,8 @@ pub(super) async fn get_patient_timeline(
                    a.status AS status,
                    ((a.date::timestamp + COALESCE(a.time_start, time '00:00')) AT TIME ZONE 'Europe/Berlin') AS happened_at,
                    CASE
-                       WHEN NOT $11::boolean AND COALESCE(a.appointment_type, 'medical') = 'medical'
+                       WHEN NOT $11::boolean AND NOT $22::boolean
+                            AND COALESCE(a.appointment_type, 'medical') = 'medical'
                        THEN NULL::text
                        ELSE concat_ws(' · ', p.name, d.name)
                    END AS source_label
@@ -325,15 +333,22 @@ pub(super) async fn get_patient_timeline(
             JOIN orders o ON o.id = ol.order_id
             LEFT JOIN leads source_lead ON source_lead.id = o.source_lead_id
             LEFT JOIN providers p ON p.id = ol.provider_id
+            LEFT JOIN providers pr ON pr.id = ol.provider_id
             LEFT JOIN provider_doctors d ON d.id = ol.doctor_id
             LEFT JOIN agency_service_catalog catalog ON catalog.id = ol.agency_service_id
             WHERE COALESCE(o.patient_id, source_lead.converted_patient_id) = $1
               AND (
                     NOT $12::boolean
-                    OR ol.source_interpreter_report_id IS NOT NULL
-                    OR COALESCE(ol.agency_service_key_snapshot, catalog.service_key)
-                       = 'interpreter_hours'
-                    OR catalog.service_key = 'interpreter_hours'
+                    OR ($22::boolean AND __CONCIERGE_SERVICE_LINE__)
+                    OR (
+                        NOT $22::boolean
+                        AND (
+                            ol.source_interpreter_report_id IS NOT NULL
+                            OR COALESCE(ol.agency_service_key_snapshot, catalog.service_key)
+                               = 'interpreter_hours'
+                            OR catalog.service_key = 'interpreter_hours'
+                        )
+                    )
               )
 
             UNION ALL
@@ -857,6 +872,10 @@ pub(super) async fn get_patient_timeline(
     .replace(
         "__SERVICE_RENDERED_AT__",
         &gmed_ops_core::service_day::rendered_at_sql("ol"),
+    )
+    .replace(
+        "__CONCIERGE_SERVICE_LINE__",
+        crate::routes::orders::CONCIERGE_SERVICE_LINE_SQL,
     );
 
     let filter_clause = r#"
@@ -1259,6 +1278,7 @@ pub(super) async fn get_patient_timeline(
         .bind(&linked_allowed_record_ids)
         .bind(&linked_record_rule_ids)
         .bind(linked_all_view_decision)
+        .bind(concierge_scope)
         .fetch_one(&state.db)
         .await
         .map_err(|e| {

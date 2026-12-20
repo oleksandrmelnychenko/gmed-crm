@@ -80,8 +80,9 @@ use workflow_readiness::*;
 
 #[allow(unused_imports)]
 pub use access_helpers::{
-    OrderReadScope, can_access_order_preparation_with_deps, order_closed_for_new_services,
-    order_paused_for_new_work, owns_lead_order, reads_full_orders, require_full_order_read,
+    CONCIERGE_SERVICE_LINE_SQL, OrderReadScope, can_access_order_preparation_with_deps,
+    order_closed_for_new_services, order_paused_for_new_work, owns_lead_order, reads_full_orders,
+    require_full_order_read,
 };
 #[allow(unused_imports)]
 pub use amendments_groups::sync_order_total_estimated;
