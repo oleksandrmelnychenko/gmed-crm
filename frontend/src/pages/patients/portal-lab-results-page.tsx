@@ -1,6 +1,5 @@
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
-  Activity,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -64,9 +63,6 @@ export function portalLabResultsText(lang: PortalLang) {
       abnormalOnly: "Отклонения",
       expandAll: "Развернуть все",
       collapseAll: "Свернуть все",
-      chartHeading: "Динамика и референсы",
-      chartHide: "Скрыть график",
-      chartShow: "Показать график",
       openChart: "Показать график",
       closeChart: "Скрыть график",
       colParameter: "Показатель",
@@ -96,9 +92,6 @@ export function portalLabResultsText(lang: PortalLang) {
       abnormalOnly: "Auffällig",
       expandAll: "Alle aufklappen",
       collapseAll: "Alle zuklappen",
-      chartHeading: "Verlauf & Referenzbereiche",
-      chartHide: "Diagramm ausblenden",
-      chartShow: "Diagramm anzeigen",
       openChart: "Diagramm anzeigen",
       closeChart: "Diagramm schließen",
       colParameter: "Parameter",
@@ -128,9 +121,6 @@ export function portalLabResultsText(lang: PortalLang) {
       abnormalOnly: "Out of range",
       expandAll: "Expand all",
       collapseAll: "Collapse all",
-      chartHeading: "Trends & reference ranges",
-      chartHide: "Hide chart",
-      chartShow: "Show chart",
       openChart: "Show chart",
       closeChart: "Hide chart",
       colParameter: "Parameter",
@@ -160,9 +150,6 @@ export function portalLabResultsText(lang: PortalLang) {
       abnormalOnly: "Fuera de rango",
       expandAll: "Expandir todo",
       collapseAll: "Contraer todo",
-      chartHeading: "Evolución y rangos de referencia",
-      chartHide: "Ocultar gráfico",
-      chartShow: "Mostrar gráfico",
       openChart: "Mostrar gráfico",
       closeChart: "Ocultar gráfico",
       colParameter: "Parámetro",
@@ -379,8 +366,6 @@ export function PatientLabResultsPage() {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [abnormalOnly, setAbnormalOnly] = useState(false);
 
-  const [chartsVisible, setChartsVisible] = useState(true);
-  const [selectedSeriesKey, setSelectedSeriesKey] = useState<string | null>(null);
   const [inlineChartRowId, setInlineChartRowId] = useState<string | null>(null);
 
   // Explicit user expand/collapse overrides per category key; null means use smart defaults.
@@ -462,8 +447,7 @@ export function PatientLabResultsPage() {
     [filteredLabs, sortMode],
   );
 
-  // Build X/Y chart series from ALL rows for any analyte present in the current filter,
-  // so clicking an analyte shows its full chronological history over time on X.
+  // The chart under a row shows the analyte's whole history, whatever the filter.
   const allSeries = useMemo(
     () => buildLabAnalyteSeries(allLabs, portalLang),
     [allLabs, portalLang],
@@ -472,28 +456,6 @@ export function PatientLabResultsPage() {
     () => new Map(allSeries.map((s) => [s.key, s])),
     [allSeries],
   );
-  const visibleSeries = useMemo(() => {
-    const allowedKeys = new Set(
-      filteredLabs.map((item) => analyteSeriesKey(item.analyte_name, item.unit)),
-    );
-    return allSeries.filter((s) => allowedKeys.has(s.key));
-  }, [allSeries, filteredLabs]);
-
-  const activeSeries: PortalLabAnalyteSeries | null = useMemo(() => {
-    if (visibleSeries.length === 0) return null;
-    if (selectedSeriesKey) {
-      const found = visibleSeries.find((s) => s.key === selectedSeriesKey);
-      if (found) return found;
-    }
-    // Prefer an analyte with multiple chronological measurements, then abnormal, then first canonical.
-    return (
-      visibleSeries.find((s) => s.points.length > 1 && isAbnormalLabFlag(s.latestPoint.abnormalFlag)) ??
-      visibleSeries.find((s) => s.points.length > 1) ??
-      visibleSeries.find((s) => isAbnormalLabFlag(s.latestPoint.abnormalFlag)) ??
-      visibleSeries[0]
-    );
-  }, [selectedSeriesKey, visibleSeries]);
-
   const hasActiveFilter = Boolean(trimmedQuery || abnormalOnly || selectedCategory !== "all");
   const autoExpandAll = hasActiveFilter || filteredLabs.length <= AUTO_COLLAPSE_THRESHOLD;
 
@@ -530,14 +492,9 @@ export function PatientLabResultsPage() {
     (row: PortalLabResult) => {
       const key = analyteSeriesKey(row.analyte_name, row.unit);
       if (!allSeriesByKey.has(key)) return;
-      setSelectedSeriesKey(key);
-      setInlineChartRowId((current) => (current === row.id && !chartsVisible ? null : row.id));
-      // With the chart card open the row only picks what it shows; the chart under the row is for the collapsed card.
-      if (chartsVisible) {
-        document.querySelector("[data-testid=\"portal-lab-charts-section\"]")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }
+      setInlineChartRowId((current) => (current === row.id ? null : row.id));
     },
-    [allSeriesByKey, chartsVisible],
+    [allSeriesByKey],
   );
 
   if (labs === null && !error) {
@@ -560,7 +517,7 @@ export function PatientLabResultsPage() {
               key={item.id}
               item={item}
               series={series}
-              chartOpen={inlineChartRowId === item.id && series !== null && !chartsVisible}
+              chartOpen={inlineChartRowId === item.id && series !== null}
               showCategoryTag={showCategoryTag}
               portalLang={portalLang}
               analyteLabel={tr(item.analyte_name)}
@@ -604,7 +561,7 @@ export function PatientLabResultsPage() {
                   key={item.id}
                   item={item}
                   series={series}
-                  chartOpen={inlineChartRowId === item.id && series !== null && !chartsVisible}
+                  chartOpen={inlineChartRowId === item.id && series !== null}
                   showCategoryTag={showCategoryTag}
                   portalLang={portalLang}
                   analyteLabel={tr(item.analyte_name)}
@@ -687,7 +644,7 @@ export function PatientLabResultsPage() {
                   </Fragment>
                 ))}
               </dl>
-              {chartOpen && series && !chartsVisible ? (
+              {chartOpen && series ? (
                 <div className="mt-2">
                   <PortalLabChart series={series} lang={portalLang} compact />
                 </div>
@@ -726,7 +683,7 @@ export function PatientLabResultsPage() {
                     ))}
                     <td className="px-1.5 py-1 text-right align-middle">{chartButton(row, false)}</td>
                   </tr>
-                  {chartOpen && series && !chartsVisible ? (
+                  {chartOpen && series ? (
                     <tr className="bg-muted/15">
                       <td colSpan={matrix.dates.length + 3} className="p-2.5">
                         <PortalLabChart series={series} lang={portalLang} compact />
@@ -775,42 +732,6 @@ export function PatientLabResultsPage() {
         <div className="rounded-xl border border-border/70 bg-card p-3"><EmptyCell>{copy.empty}</EmptyCell></div>
       ) : (
         <>
-          {/* Interactive X/Y Trend Chart Card (Y = level + green reference band, X = time) */}
-          {visibleSeries.length > 0 ? (
-            <section
-              data-testid="portal-lab-charts-section"
-              className="min-w-0 rounded-xl border border-border/70 bg-card"
-            >
-              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-2.5 sm:px-4">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-foreground">
-                    <SectionHeading icon={Activity}>{copy.chartHeading}</SectionHeading>
-                  </h2>
-                  <CountBadge>{visibleSeries.length}</CountBadge>
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground pointer-coarse:min-h-10"
-                  onClick={() => setChartsVisible((open) => !open)}
-                >
-                  {chartsVisible ? copy.chartHide : copy.chartShow}
-                  <ChevronDown
-                    aria-hidden="true"
-                    className={cn("size-3.5 transition-transform", !chartsVisible && "-rotate-90")}
-                  />
-                </Button>
-              </header>
-
-              {chartsVisible && activeSeries ? (
-                <div className="space-y-2.5 p-3 sm:p-3.5">
-                  <PortalLabChart series={activeSeries} lang={portalLang} />
-                </div>
-              ) : null}
-            </section>
-          ) : null}
-
           {/* Controls: Search, Sort, Abnormal Filter, Expand/Collapse, Category Pills */}
           <section className="min-w-0 space-y-2.5 rounded-xl border border-border/70 bg-card p-3 sm:px-4">
             <div className="flex flex-wrap items-center gap-2">

@@ -703,6 +703,50 @@ test.describe("patient portal smoke flows", () => {
     await expect(page.getByText("ORD-PORTAL-1").filter({ visible: true }).first()).toBeVisible();
   });
 
+  // Owner 2026-12-20: the chart opens under the analyte it belongs to; the card
+  // above the table is gone (a click far down the table changed it out of sight).
+  test("a lab chart opens under its own row", async ({ page }) => {
+    const lab = (id: string, name: string, day: string, value: string) => ({
+      id,
+      measured_at: `2026-11-${day}T08:00:00Z`,
+      panel: "Blutbild",
+      laboratory_name: "Labor Musterstadt",
+      analyte_name: name,
+      result_text: value,
+      numeric_result: value,
+      unit: "Tsd./µl",
+      reference_text: "3.9 - 9.8",
+      reference_low: "3.9",
+      reference_high: "9.8",
+      abnormal_flag: "normal",
+    });
+    await page.route("**/api/v1/me/clinical", (route) =>
+      json(route, {
+        lab_results: [
+          lab("lab-1", "Leukozyten", "03", "4.6"),
+          lab("lab-2", "Leukozyten", "23", "5.1"),
+          lab("lab-3", "Thrombozyten", "23", "8.2"),
+        ],
+      }),
+    );
+    await page.goto("/lab-results");
+    await expect(page.getByText("Thrombozyten").filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByTestId("portal-lab-xy-chart")).toHaveCount(0);
+    await expect(page.getByText("Verlauf & Referenzbereiche")).toHaveCount(0);
+
+    const open = page.getByRole("button", { name: /Diagramm anzeigen: Thrombozyten/ }).filter({ visible: true });
+    await open.click();
+    const chart = page.getByTestId("portal-lab-xy-chart").filter({ visible: true });
+    await expect(chart).toHaveCount(1);
+    const rowBox = await page.getByText("Thrombozyten").filter({ visible: true }).first().boundingBox();
+    const chartBox = await chart.boundingBox();
+    expect(chartBox!.y).toBeGreaterThan(rowBox!.y);
+    expect(chartBox!.y - rowBox!.y).toBeLessThan(140);
+
+    await page.getByRole("button", { name: /Diagramm schließen: Thrombozyten/ }).filter({ visible: true }).click();
+    await expect(page.getByTestId("portal-lab-xy-chart")).toHaveCount(0);
+  });
+
   test("patient can upload payment proof from invoice detail", async ({ page }) => {
     await page.goto("/invoices");
     await expect(page).toHaveURL(/\/invoices$/);
