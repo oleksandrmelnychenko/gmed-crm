@@ -60,7 +60,9 @@ import {
   externalInvoiceCodeLabel,
   filterConciergeExpenseQueue,
   unmappedTransitLines,
+  expensePartnerChoiceOpen,
   proposedExpenseOrderId,
+  proposedExpensePartnerId,
   resolveStableRequestId,
   validateExpensePostForm,
   validateExpenseRejection,
@@ -111,6 +113,7 @@ type PreviewState = {
 const emptyForm: ExpensePostForm = {
   orderId: "",
   orderLeistungId: "",
+  providerId: "",
   financialAccountId: "",
   paidOn: "",
   paymentMethod: "bank_transfer",
@@ -168,6 +171,8 @@ const textByLanguage = {
     orderOptional: "Необязательно",
     noOrder: "Без привязки к заказу",
     orderService: "Позиция заказа",
+    partner: "Партнёр",
+    noPartner: "Не выбран",
     noOrderService: "Без конкретной позиции",
     lockedMapping: "Назначение было указано при передаче и не может быть заменено.",
     proposedOrder: "Заказ подставлен из услуги Concierge. При необходимости выберите другой.",
@@ -225,7 +230,7 @@ const textByLanguage = {
       order_service_invalid: "Выбранная позиция заказа недоступна для этого поставщика.",
       order_service_required: "Выберите услугу заказа, которую оплачивает этот счёт.",
       order_service_locked: "Нельзя заменить позицию, указанную при передаче чека.",
-      provider_required: "Для этого расхода выберите позицию с поставщиком.",
+      provider_required: "Для неоплаченного счёта выберите партнёра.",
       paid_on_required: "Укажите дату оплаты GMED.",
       paid_on_invalid: "Дата оплаты должна быть между датой расхода и сегодняшним днем.",
       financial_account_required: "Выберите счет GMED.",
@@ -283,6 +288,8 @@ const textByLanguage = {
     orderOptional: "Optional",
     noOrder: "Ohne Auftragszuordnung",
     orderService: "Auftragsposition",
+    partner: "Partner",
+    noPartner: "Nicht gewählt",
     noOrderService: "Ohne konkrete Position",
     lockedMapping: "Die beim Einreichen angegebene Zuordnung kann nicht ersetzt werden.",
     proposedOrder: "Auftrag aus der Concierge-Leistung übernommen. Bei Bedarf einen anderen wählen.",
@@ -340,7 +347,7 @@ const textByLanguage = {
       order_service_invalid: "Die Auftragsposition ist für diesen Anbieter nicht verfügbar.",
       order_service_required: "Bitte die Leistung des Auftrags wählen, die diese Rechnung bezahlt.",
       order_service_locked: "Die beim Einreichen angegebene Position kann nicht ersetzt werden.",
-      provider_required: "Bitte eine Auftragsposition mit Anbieter auswählen.",
+      provider_required: "Bitte für die unbezahlte Rechnung einen Partner wählen.",
       paid_on_required: "Bitte das GMED-Zahlungsdatum angeben.",
       paid_on_invalid: "Das Zahlungsdatum muss zwischen Auslagendatum und heute liegen.",
       financial_account_required: "Bitte ein GMED-Konto auswählen.",
@@ -476,6 +483,10 @@ export function ConciergeExpenseReviewPanel({
         const result = await fetchCompanyConciergeExpenseContext(row.task_id);
         if (mountedRef.current && contextRequestRef.current === request) {
           setContext(result);
+          if (row.status === "pending_review") {
+            const partner = proposedExpensePartnerId(row, result);
+            if (partner) setForm((current) => (current.providerId ? current : { ...current, providerId: partner }));
+          }
           if (row.status === "pending_review" && !row.order_id) {
             const proposed = proposedExpenseOrderId(row, result);
             if (proposed) {
@@ -775,6 +786,14 @@ export function ConciergeExpenseReviewPanel({
     setSelected(item);
   }
 
+  const partnerChoiceOpen = Boolean(selected && context && expensePartnerChoiceOpen(
+    selected,
+    context,
+    eligibleExpenseOrderServices(selected, context, form.orderId)
+      .find((service) => service.id === form.orderLeistungId)?.provider_id ?? null,
+  ));
+  const postForm = partnerChoiceOpen ? form : { ...form, providerId: "" };
+
   async function postExpense() {
     if (
       readOnly
@@ -790,14 +809,14 @@ export function ConciergeExpenseReviewPanel({
       selected,
       context,
       accounts,
-      form,
+      postForm,
       appDateKey(),
     );
     if (validation.length) {
       setMutationError(validation.map((code) => text.validation[code]).join(" "));
       return;
     }
-    const draft = buildExpensePostPayload(selected, form, "");
+    const draft = buildExpensePostPayload(selected, postForm, "");
     const requestId = resolveStableRequestId(
       requestIdsRef.current,
       `post:${selected.id}`,
@@ -917,7 +936,7 @@ export function ConciergeExpenseReviewPanel({
       selected,
       context,
       accounts,
-      form,
+      postForm,
       today,
     )
     : [];
@@ -1190,6 +1209,21 @@ export function ConciergeExpenseReviewPanel({
                                 {availableOrderServices.map((service) => <option key={service.id} value={service.id}>{service.name}{service.description ? ` · ${service.description}` : ""}</option>)}
                               </NativeComboboxSelect>
                             </label>
+                            {partnerChoiceOpen ? (
+                              <label className="block text-xs font-medium">
+                                {text.partner} <span className="text-destructive">*</span>
+                                <NativeComboboxSelect
+                                  className={cn(shellSelectClassName, "mt-1 min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-0")}
+                                  value={form.providerId}
+                                  disabled={mutationBusy !== null}
+                                  data-testid="concierge-expense-partner"
+                                  onChange={(event) => setForm((current) => ({ ...current, providerId: event.target.value }))}
+                                >
+                                  <option value="">{text.noPartner}</option>
+                                  {(context.partners ?? []).map((partner) => <option key={partner.id} value={partner.id}>{partner.name}</option>)}
+                                </NativeComboboxSelect>
+                              </label>
+                            ) : null}
                             {transitLines.length ? (
                               <div data-testid="concierge-expense-transit-warning">
                                 <ShellBanner tone="warning">{text.transitLineWarning(transitLines.map((line) => line.name).join(", "))}</ShellBanner>

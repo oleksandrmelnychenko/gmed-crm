@@ -86,7 +86,6 @@ const copy = {
     afterDelivery: "wird nach Erbringung der Leistung gebucht",
     providerLiability: "Verbindlichkeit gegenüber Partner",
     companyPaid: "Zahlung / Ausgabe GMED",
-    missingProvider: "Für eine noch unbezahlte Ausgabe muss vor der Freigabe ein nicht-medizinischer Partner mit dem Service verknüpft sein. Von GMED bezahlte Belege können auch ohne registrierten Partner mit dem Anbieter vom Beleg bestätigt werden.",
     submit: "Zur Prüfung einreichen",
     submitting: "Ausgabe wird gesendet",
     cancel: "Schließen",
@@ -139,7 +138,6 @@ const copy = {
     afterDelivery: "начисляется после оказания услуги",
     providerLiability: "Обязательство перед партнёром",
     companyPaid: "Оплата / расход GMED",
-    missingProvider: "Для неоплаченного расхода перед подтверждением к услуге должен быть привязан немедицинский партнёр. Чек, оплаченный GMED, можно подтвердить и без зарегистрированного партнёра — с поставщиком из чека.",
     submit: "Отправить на проверку",
     submitting: "Отправка расхода",
     cancel: "Закрыть",
@@ -250,15 +248,23 @@ export function ConciergeExpenseReceiptDialog({
   const [note, setNote] = useState("");
   const [formError, setFormError] = useState("");
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const partners = context?.partners;
   const vendorOptions = useMemo(() => {
     const seen = new Set<string>();
-    return vendorSuggestions.filter((suggestion) => {
+    return [
+      ...vendorSuggestions,
+      ...(partners ?? []).map((partner) => ({
+        id: `partner:${partner.id}`,
+        value: partner.name,
+        description: "",
+      })),
+    ].filter((suggestion) => {
       const value = suggestion.value.trim();
       if (!value || seen.has(value)) return false;
       seen.add(value);
       return true;
     });
-  }, [vendorSuggestions]);
+  }, [partners, vendorSuggestions]);
 
   const amountNet = amountSource === "net"
     ? netInput
@@ -271,8 +277,6 @@ export function ConciergeExpenseReceiptDialog({
     : calculateConciergeExpenseVat(netInput, vatRate);
   const consequence = conciergeExpenseConsequencePreview(paidBy, serviceDelivered, amountGross);
   const currency = context?.task?.currency || context?.service?.currency || service?.currency || "EUR";
-  const providerMissing = paidBy === "unpaid"
-    && !(context?.task?.provider_id || context?.service?.provider_id);
   const netMinor = moneyStringToMinorUnits(amountNet);
   const vatMinor = moneyStringToMinorUnits(amountVat);
   const grossMinor = moneyStringToMinorUnits(amountGross);
@@ -610,7 +614,6 @@ export function ConciergeExpenseReceiptDialog({
                         </div>
                       ))}
                     </dl>
-                    {providerMissing ? <p className="mt-3 flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs leading-5 text-sky-800"><AlertCircle className="mt-0.5 size-4 shrink-0" />{labels.missingProvider}</p> : null}
                   </ConciergeProfileDialogSection>
 
                   {formError ? <p role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"><AlertCircle className="size-4 shrink-0" />{formError}</p> : null}

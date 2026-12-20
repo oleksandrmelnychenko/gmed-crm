@@ -13,6 +13,7 @@ export type ExpenseReviewFilter = CompanyConciergeExpenseStatus | "all";
 export type ExpensePostForm = {
   orderId: string;
   orderLeistungId: string;
+  providerId: string;
   financialAccountId: string;
   paidOn: string;
   paymentMethod: CompanyConciergeExpensePaymentMethod;
@@ -82,6 +83,30 @@ export function eligibleExpenseOrderServices(
   ));
 }
 
+/** The reviewer names the partner when the task and the position have none. */
+export function expensePartnerChoiceOpen(
+  expense: CompanyConciergeExpenseItem,
+  context: CompanyConciergeExpenseContext,
+  orderServiceProviderId: string | null,
+) {
+  return (expense.paid_by === "unpaid"
+      || (expense.paid_by === "agency" && !expense.vendor?.trim()))
+    && !(context.task?.provider_id ?? context.service?.provider_id)
+    && !orderServiceProviderId;
+}
+
+/** The partner whose name is the vendor on the receipt, if there is exactly one. */
+export function proposedExpensePartnerId(
+  expense: CompanyConciergeExpenseItem,
+  context: CompanyConciergeExpenseContext,
+) {
+  const vendor = expense.vendor?.trim().toLocaleLowerCase();
+  if (!vendor) return "";
+  const matches = (context.partners ?? [])
+    .filter((partner) => partner.name.trim().toLocaleLowerCase() === vendor);
+  return matches.length === 1 ? matches[0].id : "";
+}
+
 export function validateExpensePostForm(
   expense: CompanyConciergeExpenseItem,
   context: CompanyConciergeExpenseContext,
@@ -104,10 +129,8 @@ export function validateExpensePostForm(
     errors.push("order_service_locked");
   }
   if (
-    (expense.paid_by === "unpaid"
-      || (expense.paid_by === "agency" && !expense.vendor?.trim()))
-    && !(context.task?.provider_id ?? context.service?.provider_id)
-    && !orderService?.provider_id
+    expensePartnerChoiceOpen(expense, context, orderService?.provider_id ?? null)
+    && !(context.partners ?? []).some((partner) => partner.id === form.providerId)
   ) {
     errors.push("provider_required");
   }
@@ -144,6 +167,7 @@ export function buildExpensePostPayload(
     request_id: requestId,
     order_id: form.orderId || null,
     order_leistung_id: form.orderLeistungId || null,
+    provider_id: form.providerId || null,
     financial_account_id: agency ? form.financialAccountId || null : null,
     paid_on: agency ? form.paidOn || null : null,
     payment_method: agency ? form.paymentMethod : null,

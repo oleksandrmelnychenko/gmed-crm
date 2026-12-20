@@ -194,6 +194,7 @@ pub(super) async fn post_expense_for_scope<D: ConciergeExpensesDeps>(
         "action": "posted",
         "order_id": body.order_id,
         "order_leistung_id": body.order_leistung_id,
+        "provider_id": body.provider_id,
         "financial_account_id": body.financial_account_id,
         "paid_on": body.paid_on,
         "payment_method": payment_method,
@@ -408,7 +409,18 @@ pub(super) async fn post_expense_for_scope<D: ConciergeExpensesDeps>(
         }
         other => other,
     };
-    let provider_id = line_provider_id.or(context_provider_id);
+    if let Some(chosen) = body.provider_id
+        && let Some(known) = line_provider_id.or(context.provider_id)
+        && known != chosen
+    {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The task or the order service already names another partner",
+        );
+    }
+    let provider_id = line_provider_id
+        .or(context_provider_id)
+        .or(body.provider_id);
     if provider_id.is_none() && expense.paid_by == "unpaid" && context.provider_id.is_some() {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,

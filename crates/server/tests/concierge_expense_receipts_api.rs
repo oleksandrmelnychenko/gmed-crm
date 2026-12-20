@@ -2283,6 +2283,67 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+
+    // The reviewer names the creditor himself: the dead end is gone.
+    let clinic: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO providers (name, provider_type, address_city, address_country, is_active)
+           VALUES ($1, 'medical', 'Berlin', 'Germany', true) RETURNING id"#,
+    )
+    .bind(format!("{tag} Klinik"))
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    let hotel: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO providers (name, provider_type, address_city, address_country, is_active)
+           VALUES ($1, 'non_medical', 'Berlin', 'Germany', true) RETURNING id"#,
+    )
+    .bind(format!("{tag} Hotel"))
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    let post_path = format!("/api/v1/concierge-services/{service_id}/expenses/{unpaid_id}/post");
+    let (status, refused) = json_request(
+        &context.app,
+        "POST",
+        &post_path,
+        &billing,
+        Some(json!({ "request_id": Uuid::new_v4(), "order_id": order_id, "provider_id": clinic })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let (status, expense_context) = json_request(
+        &context.app,
+        "GET",
+        &format!("/api/v1/concierge-services/{service_id}/expense-context"),
+        &concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{expense_context}");
+    let partners = expense_context["partners"].as_array().unwrap();
+    assert!(partners.iter().any(|partner| partner["id"] == json!(hotel)));
+    assert!(
+        !partners
+            .iter()
+            .any(|partner| partner["id"] == json!(clinic))
+    );
+    let (status, posted) = json_request(
+        &context.app,
+        "POST",
+        &post_path,
+        &billing,
+        Some(json!({ "request_id": Uuid::new_v4(), "order_id": order_id, "provider_id": hotel })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+    let creditor: Option<Uuid> = sqlx::query_scalar(
+        "SELECT provider_id FROM external_invoices WHERE source_concierge_expense_id = $1",
+    )
+    .bind(Uuid::parse_str(unpaid_id).unwrap())
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    assert_eq!(creditor, Some(hotel));
 }
 
 #[tokio::test]

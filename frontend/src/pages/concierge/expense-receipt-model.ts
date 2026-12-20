@@ -158,6 +158,7 @@ export type ConciergeExpenseContext = {
     assigned_to: string;
     assigned_by: string;
   } | null;
+  partners?: Array<{ id: string; name: string }>;
   mapped_order: ConciergeExpenseMappedOrder | null;
 };
 

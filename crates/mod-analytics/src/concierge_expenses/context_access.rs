@@ -432,11 +432,16 @@ pub(super) async fn get_expense_context<D: ConciergeExpensesDeps>(
         }
     };
 
+    let partners = match expense_partners(&state).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
     Json(json!({
         "patient": patient,
         "service": service,
         "mapped_order": mapped_order_from(linked_order, &orders),
         "eligible_orders": orders,
+        "partners": partners,
     }))
     .into_response()
 }
@@ -560,8 +565,13 @@ pub(super) async fn get_task_expense_context(
         }
     };
 
+    let partners = match expense_partners(&state).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
     Json(json!({
         "patient": patient,
+        "partners": partners,
         "task": {
             "id": task_id,
             "title": context.title,
@@ -575,4 +585,30 @@ pub(super) async fn get_task_expense_context(
         "eligible_orders": orders,
     }))
     .into_response()
+}
+
+/// The non-medical partners a receipt can name: the concierge picks the
+/// vendor from them, the reviewer picks the creditor of an unpaid invoice.
+async fn expense_partners(state: &AppState) -> Result<Vec<Value>, Response> {
+    sqlx::query(
+        r#"SELECT id, name FROM providers
+           WHERE provider_type = 'non_medical' AND is_active
+           ORDER BY lower(name), id"#,
+    )
+    .fetch_all(&state.db)
+    .await
+    .map(|rows| {
+        rows.iter()
+            .map(|row| {
+                json!({
+                    "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+                    "name": row.try_get::<String, _>("name").unwrap_or_default(),
+                })
+            })
+            .collect()
+    })
+    .map_err(|error| {
+        tracing::error!(error = %error, "load Concierge expense partners");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load context")
+    })
 }

@@ -421,6 +421,7 @@ export type CompanyConciergeExpenseContext = {
   } | null;
   mapped_order: CompanyConciergeExpenseOrder | null;
   eligible_orders: CompanyConciergeExpenseOrder[];
+  partners?: Array<{ id: string; name: string }>;
 };
 
 export type CompanyConciergeExpensePaymentMethod =
@@ -433,6 +434,7 @@ export type CompanyConciergeExpensePostPayload = {
   request_id: string;
   order_id: string | null;
   order_leistung_id: string | null;
+  provider_id: string | null;
   financial_account_id: string | null;
   paid_on: string | null;
   payment_method: CompanyConciergeExpensePaymentMethod | null;

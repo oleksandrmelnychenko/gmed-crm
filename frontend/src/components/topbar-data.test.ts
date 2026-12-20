@@ -395,6 +395,10 @@ describe("notificationHrefForRole", () => {
       "/company-finance?tab=concierge-expenses&expense=entity-1",
     );
     expect(notificationHrefForRole(notification("concierge_expense"), "concierge")).toBe("/task-manager");
+    expect(notificationHrefForRole(
+      { ...notification("concierge_expense"), body: JSON.stringify({ reason: "x", task_id: "t-7" }) },
+      "concierge",
+    )).toBe("/task-manager?task=t-7");
     expect(notificationHrefForRole(notification("concierge_expense"), "patient_manager")).toBeNull();
     expect(notificationHrefForRole(notification("user"), "ceo")).toBe("/admin/users");
     expect(notificationHrefForRole(notification("user"), "it_admin")).toBe("/admin/users");

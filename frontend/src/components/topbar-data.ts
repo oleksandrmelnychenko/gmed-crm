@@ -1030,7 +1030,9 @@ export function notificationHrefForRole(item: Notification, role: string) {
     if (role === "ceo" || role === "billing") {
       return `/company-finance?tab=concierge-expenses&expense=${item.entity_id}`;
     }
-    return role === "concierge" ? "/task-manager" : null;
+    if (role !== "concierge") return null;
+    const taskId = parseNotificationBody<{ task_id?: string }>(item.body)?.task_id;
+    return taskId ? `/task-manager?task=${encodeURIComponent(taskId)}` : "/task-manager";
   }
   if (item.entity_type === "document") return `/documents?document=${item.entity_id}`;
   if (item.entity_type === "translation_request") return "/documents/translation-requests";

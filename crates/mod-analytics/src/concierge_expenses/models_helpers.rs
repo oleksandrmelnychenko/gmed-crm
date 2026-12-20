@@ -87,6 +87,10 @@ pub(super) struct PostExpenseRequest {
     pub(super) request_id: Uuid,
     pub(super) order_id: Option<Uuid>,
     pub(super) order_leistung_id: Option<Uuid>,
+    /// The partner the reviewer names when neither the task nor the order
+    /// position has one.
+    #[serde(default)]
+    pub(super) provider_id: Option<Uuid>,
     pub(super) financial_account_id: Option<Uuid>,
     pub(super) paid_on: Option<NaiveDate>,
     pub(super) payment_method: Option<String>,
@@ -206,7 +210,9 @@ pub(super) async fn insert_concierge_decision_notifications(
         r#"INSERT INTO user_notifications (
                user_id, kind, title, body, entity_type, entity_id
            )
-           SELECT DISTINCT target_user.id, $4, $5, $6, 'concierge_expense', $1
+           SELECT DISTINCT target_user.id, $4, $5,
+                  ($6::jsonb || jsonb_build_object('task_id', submission.task_id))::text,
+                  'concierge_expense', $1
            FROM concierge_expense_submissions submission
            JOIN concierge_services service
              ON service.id = submission.concierge_service_id
@@ -252,7 +258,9 @@ pub(super) async fn insert_task_decision_notifications(
         r#"INSERT INTO user_notifications (
                user_id, kind, title, body, entity_type, entity_id
            )
-           SELECT DISTINCT target_user.id, $4, $5, $6, 'concierge_expense', $1
+           SELECT DISTINCT target_user.id, $4, $5,
+                  ($6::jsonb || jsonb_build_object('task_id', submission.task_id))::text,
+                  'concierge_expense', $1
            FROM concierge_expense_submissions submission
            JOIN tasks task ON task.id = submission.task_id
            JOIN users target_user

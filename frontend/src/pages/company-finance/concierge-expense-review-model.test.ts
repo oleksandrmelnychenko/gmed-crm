@@ -9,6 +9,7 @@ import {
   proposedExpenseOrderId,
   resolveStableRequestId,
   unmappedTransitLines,
+  proposedExpensePartnerId,
   validateExpensePostForm,
   validateExpenseRejection,
 } from "./concierge-expense-review-model";
@@ -183,6 +184,7 @@ describe("Concierge expense finance review model", () => {
     const form = {
       orderId: "",
       orderLeistungId: "",
+      providerId: "",
       financialAccountId: "account-1",
       paidOn: "2026-08-19",
       paymentMethod: "bank_transfer" as const,
@@ -203,6 +205,7 @@ describe("Concierge expense finance review model", () => {
     const form = {
       orderId: "",
       orderLeistungId: "",
+      providerId: "",
       financialAccountId: "account-1",
       paidOn: "2026-08-19",
       paymentMethod: "bank_transfer" as const,
@@ -218,6 +221,13 @@ describe("Concierge expense finance review model", () => {
     expect(validateExpensePostForm(expense({ vendor: "  " }), partnerless, [account], form, "2026-08-20"))
       .toContain("provider_required");
     expect(validateExpensePostForm(expense({ paid_by: "unpaid" }), partnerless, [account], form, "2026-08-20"))
+      .toContain("provider_required");
+    const withPartners = { ...partnerless, partners: [{ id: "partner-9", name: "Hotel Adler" }] };
+    const unpaid = expense({ paid_by: "unpaid", vendor: " hotel adler " });
+    expect(proposedExpensePartnerId(unpaid, withPartners)).toBe("partner-9");
+    expect(validateExpensePostForm(unpaid, withPartners, [account], { ...form, providerId: "partner-9" }, "2026-08-20"))
+      .not.toContain("provider_required");
+    expect(validateExpensePostForm(unpaid, withPartners, [account], { ...form, providerId: "other" }, "2026-08-20"))
       .toContain("provider_required");
   });
 
@@ -296,6 +306,7 @@ describe("Concierge expense finance review model", () => {
     const form = {
       orderId: "order-eur",
       orderLeistungId: "",
+      providerId: "",
       financialAccountId: "account-1",
       paidOn: "2026-08-19",
       paymentMethod: "bank_transfer" as const,
