@@ -8,7 +8,8 @@ use printpdf::{
 
 use crate::patient_pdf_brand::{self as brand, PatientPdfBrand};
 use crate::pdf_text::{
-    add_onest_pdf_fonts, onest_text_width_mm, pdf_text_save_options, unicode_show_text_op,
+    add_onest_pdf_fonts, apply_onest_glyph_fallback, onest_text_width_mm, pdf_text_save_options,
+    unicode_show_text_op,
 };
 
 const LEFT: f32 = brand::LANDSCAPE_REPORT.left;
@@ -656,6 +657,7 @@ pub fn build_lab_results_pdf(context: &LabResultsContext) -> Result<Vec<u8>, &'s
     }
     let mut document = PdfDocument::new(context.tx("Лабораторные результаты", "Laborergebnisse"));
     let (regular, bold) = add_onest_pdf_fonts(&mut document)?;
+    let onest_fonts = (regular.clone(), bold.clone());
     let (sources, source_numbers) = source_references(&context.entries);
     let mut layout = Layout {
         context,
@@ -766,8 +768,10 @@ pub fn build_lab_results_pdf(context: &LabResultsContext) -> Result<Vec<u8>, &'s
         );
         layout.note(&header, Some(&entry.cells[8]));
     }
+    let mut pages = layout.finish();
+    apply_onest_glyph_fallback(&mut document, &mut pages, &onest_fonts.0, &onest_fonts.1)?;
     Ok(document
-        .with_pages(layout.finish())
+        .with_pages(pages)
         .save(&pdf_text_save_options(), &mut Vec::new()))
 }
 
@@ -775,7 +779,7 @@ pub fn build_lab_results_pdf(context: &LabResultsContext) -> Result<Vec<u8>, &'s
 mod tests {
     use super::*;
 
-    fn context(russian: bool) -> LabResultsContext {
+    pub(super) fn context(russian: bool) -> LabResultsContext {
         LabResultsContext {
             russian,
             patient_name: "Anna Beispiel / Олена Приклад".into(),
@@ -795,7 +799,7 @@ mod tests {
         }
     }
 
-    fn entry(index: usize, russian: bool) -> LabResultEntry {
+    pub(super) fn entry(index: usize, russian: bool) -> LabResultEntry {
         let (flag, label) = match index % 4 {
             0 => (
                 LabResultFlag::Abnormal,
@@ -1219,5 +1223,39 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod glyph_fallback_tests {
+    use super::*;
+
+    // Onest has no µ, Greek letters or superscript digits: the units of a
+    // blood count ("Tsd./µl") were printed with a gap instead of the letter.
+    #[test]
+    fn lab_units_keep_characters_missing_from_the_brand_font() {
+        let mut report = tests::context(false);
+        let mut entry = tests::entry(2, false);
+        entry.cells[3] = "Leukozyten α₁".into();
+        entry.cells[5] = "Tsd./µl".into();
+        entry.cells[6] = "3.9 - 9.8 ×10⁹".into();
+        report.entries = vec![entry];
+        let bytes = build_lab_results_pdf(&report).unwrap();
+        if let Ok(path) = std::env::var("GMED_LAB_PDF_SAMPLE") {
+            std::fs::write(path, &bytes).unwrap();
+        }
+        let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+        for expected in ["Tsd./µl", "×10⁹", "Leukozyten α1"] {
+            assert!(text.contains(expected), "missing {expected:?} in {text}");
+        }
+        let raw = String::from_utf8_lossy(&bytes);
+        assert!(raw.contains("Arial"), "the fallback font is embedded");
+
+        report.entries = vec![tests::entry(2, false)];
+        let plain = build_lab_results_pdf(&report).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&plain).contains("Arial"),
+            "a report without such characters embeds only the brand font"
+        );
     }
 }

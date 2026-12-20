@@ -1,5 +1,6 @@
 use crate::pdf_text::{
-    add_onest_pdf_fonts, onest_text_width_mm, pdf_text_save_options, unicode_show_text_op,
+    add_onest_pdf_fonts, apply_onest_glyph_fallback, onest_text_width_mm, pdf_text_save_options,
+    unicode_show_text_op,
 };
 use printpdf::{
     Color, Mm, Op, PaintMode, PdfDocument, PdfFontHandle, PdfPage, Point, Pt, Rect, Rgb,
@@ -1246,6 +1247,7 @@ pub fn build_clinical_report_pdf(context: &ClinicalReportContext) -> Result<Vec<
     let mut document =
         PdfDocument::new(context.tx("Медицинская сводка", "Medizinische Zusammenfassung"));
     let (regular, bold) = add_onest_pdf_fonts(&mut document)?;
+    let onest_fonts = (regular.clone(), bold.clone());
     let mut layout = Layout {
         context,
         regular,
@@ -1259,8 +1261,10 @@ pub fn build_clinical_report_pdf(context: &ClinicalReportContext) -> Result<Vec<
     for section in report_sections(context) {
         layout.section(section)?;
     }
+    let mut pages = layout.finish();
+    apply_onest_glyph_fallback(&mut document, &mut pages, &onest_fonts.0, &onest_fonts.1)?;
     Ok(document
-        .with_pages(layout.finish())
+        .with_pages(pages)
         .save(&pdf_text_save_options(), &mut Vec::new()))
 }
 

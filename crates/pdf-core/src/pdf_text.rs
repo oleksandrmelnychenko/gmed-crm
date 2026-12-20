@@ -57,22 +57,168 @@ fn cached_onest_face(bold: bool) -> &'static ttf_parser::Face<'static> {
     }
 }
 
-fn face_text_width_mm(face: &ttf_parser::Face<'static>, text: &str, size_pt: f32) -> f32 {
-    if text.is_empty() {
-        return 0.0;
+/// The face a text is set in and, for Onest, the Arial face that draws the
+/// characters Onest has no glyph for (µ, Greek letters, superscript digits).
+#[derive(Clone, Copy)]
+struct Faces {
+    primary: &'static ttf_parser::Face<'static>,
+    fallback: Option<&'static ttf_parser::Face<'static>>,
+}
+
+impl Faces {
+    fn arial(bold: bool) -> Self {
+        Self {
+            primary: cached_arial_face(bold),
+            fallback: None,
+        }
     }
-    let upem = face.units_per_em().max(1) as f32;
-    let fallback = (face.units_per_em() / 2) as u32;
-    let units: u32 = text
+
+    fn onest(bold: bool) -> Self {
+        Self {
+            primary: cached_onest_face(bold),
+            fallback: Some(cached_arial_face(bold)),
+        }
+    }
+}
+
+fn face_advance_em(face: &ttf_parser::Face<'static>, character: char) -> Option<f32> {
+    let glyph = face.glyph_index(character)?;
+    let advance = face.glyph_hor_advance(glyph)?;
+    Some(f32::from(advance) / face.units_per_em().max(1) as f32)
+}
+
+fn face_text_width_mm(face: Faces, text: &str, size_pt: f32) -> f32 {
+    let em: f32 = text
         .chars()
         .map(|character| {
-            face.glyph_index(character)
-                .and_then(|glyph| face.glyph_hor_advance(glyph))
-                .map(u32::from)
-                .unwrap_or(fallback)
+            face_advance_em(face.primary, character)
+                .or_else(|| {
+                    face.fallback
+                        .and_then(|fallback| face_advance_em(fallback, character))
+                })
+                .unwrap_or(0.5)
         })
         .sum();
-    (units as f32 / upem) * size_pt * PT_TO_MM
+    em * size_pt * PT_TO_MM
+}
+
+/// True when Onest cannot draw the character but the bundled Arial can.
+fn needs_onest_fallback(character: char, bold: bool) -> bool {
+    cached_onest_face(bold).glyph_index(character).is_none()
+        && cached_arial_face(bold).glyph_index(character).is_some()
+}
+
+/// A subscript or superscript digit or sign that neither font can draw is
+/// printed as the plain character instead of an empty box ("HbA₁c" as "HbA1c").
+fn drawable_character(character: char, bold: bool) -> char {
+    if cached_onest_face(bold).glyph_index(character).is_some()
+        || cached_arial_face(bold).glyph_index(character).is_some()
+    {
+        return character;
+    }
+    match character {
+        '\u{2080}'..='\u{2089}' => {
+            char::from_u32('0' as u32 + (character as u32 - 0x2080)).unwrap_or(character)
+        }
+        '\u{2070}' | '\u{2074}'..='\u{2079}' => {
+            char::from_u32('0' as u32 + (character as u32 - 0x2070)).unwrap_or(character)
+        }
+        '\u{207A}' | '\u{208A}' => '+',
+        '\u{207B}' | '\u{208B}' | '\u{2212}' => '-',
+        _ => character,
+    }
+}
+
+/// Draws the characters Onest has no glyph for in Arial of the same weight
+/// and size. Without this they are missing from the PDF ("Tsd./µl" printed
+/// as "Tsd./ l"). Arial is embedded only in a document that needs it.
+pub fn apply_onest_glyph_fallback(
+    document: &mut PdfDocument,
+    pages: &mut [printpdf::PdfPage],
+    onest_regular: &PdfFontHandle,
+    onest_bold: &PdfFontHandle,
+) -> Result<(), &'static str> {
+    let mut arial: [Option<PdfFontHandle>; 2] = [None, None];
+    for page in pages {
+        let mut current: Option<(bool, printpdf::Pt)> = None;
+        let mut ops = Vec::with_capacity(page.ops.len());
+        for op in std::mem::take(&mut page.ops) {
+            if let Op::SetFont { font, size } = &op {
+                current = if font == onest_regular {
+                    Some((false, *size))
+                } else if font == onest_bold {
+                    Some((true, *size))
+                } else {
+                    None
+                };
+            }
+            let split = match (&op, current) {
+                (Op::ShowText { items }, Some((bold, size))) => match items.as_slice() {
+                    [TextItem::Text(text)]
+                        if text.chars().any(|ch| {
+                            needs_onest_fallback(ch, bold) || drawable_character(ch, bold) != ch
+                        }) =>
+                    {
+                        Some((text.clone(), bold, size))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some((text, bold, size)) = split else {
+                ops.push(op);
+                continue;
+            };
+            let slot = usize::from(bold);
+            if arial[slot].is_none() {
+                let (bytes, name) = if bold {
+                    (PDF_ARIAL_BOLD_BYTES, "Arial Bold")
+                } else {
+                    (PDF_ARIAL_REGULAR_BYTES, "Arial")
+                };
+                let font = parsed_unicode_pdf_font(bytes, name)
+                    .ok_or("Failed to load PDF fallback font")?;
+                arial[slot] = Some(PdfFontHandle::External(document.add_font(&font)));
+            }
+            let fallback_font = arial[slot]
+                .clone()
+                .ok_or("Failed to load PDF fallback font")?;
+            let onest_font = if bold { onest_bold } else { onest_regular };
+            let mut run = String::new();
+            let mut run_is_fallback = false;
+            let flush = |run: &mut String, fallback: bool, ops: &mut Vec<Op>| {
+                if run.is_empty() {
+                    return;
+                }
+                let text = std::mem::take(run);
+                if fallback {
+                    ops.push(Op::SetFont {
+                        font: fallback_font.clone(),
+                        size,
+                    });
+                    ops.push(unicode_show_text_op(&text));
+                    ops.push(Op::SetFont {
+                        font: onest_font.clone(),
+                        size,
+                    });
+                } else {
+                    ops.push(unicode_show_text_op(&text));
+                }
+            };
+            for character in text.chars() {
+                let character = drawable_character(character, bold);
+                let fallback = needs_onest_fallback(character, bold);
+                if fallback != run_is_fallback {
+                    flush(&mut run, run_is_fallback, &mut ops);
+                    run_is_fallback = fallback;
+                }
+                run.push(character);
+            }
+            flush(&mut run, run_is_fallback, &mut ops);
+        }
+        page.ops = ops;
+    }
+    Ok(())
 }
 
 fn face_cap_height_mm(face: &ttf_parser::Face<'static>, size_pt: f32) -> f32 {
@@ -87,12 +233,7 @@ fn face_descender_mm(face: &ttf_parser::Face<'static>, size_pt: f32) -> f32 {
     (desc_units / upem) * size_pt * PT_TO_MM
 }
 
-fn wrap_face_text(
-    face: &ttf_parser::Face<'static>,
-    text: &str,
-    size_pt: f32,
-    max_width_mm: f32,
-) -> Vec<String> {
+fn wrap_face_text(face: Faces, text: &str, size_pt: f32, max_width_mm: f32) -> Vec<String> {
     let normalized = text.trim();
     if normalized.is_empty() {
         return Vec::new();
@@ -140,12 +281,7 @@ fn wrap_face_text(
     lines
 }
 
-fn wrap_face_chars(
-    face: &ttf_parser::Face<'static>,
-    text: &str,
-    size_pt: f32,
-    max_width_mm: f32,
-) -> Vec<String> {
+fn wrap_face_chars(face: Faces, text: &str, size_pt: f32, max_width_mm: f32) -> Vec<String> {
     let limit_mm = max_width_mm.max(4.0);
     let mut lines = Vec::new();
     let mut current = String::new();
@@ -163,12 +299,7 @@ fn wrap_face_chars(
     lines
 }
 
-fn truncate_face_text_mm(
-    face: &ttf_parser::Face<'static>,
-    text: &str,
-    size_pt: f32,
-    max_width_mm: f32,
-) -> String {
+fn truncate_face_text_mm(face: Faces, text: &str, size_pt: f32, max_width_mm: f32) -> String {
     if face_text_width_mm(face, text, size_pt) <= max_width_mm {
         return text.to_string();
     }
@@ -191,7 +322,7 @@ fn truncate_face_text_mm(
 /// Exact horizontal advance width of `text` in millimetres using the bundled
 /// Arial Regular or Arial Bold TrueType glyph metrics.
 pub fn unicode_text_width_mm(text: &str, size_pt: f32, bold: bool) -> f32 {
-    face_text_width_mm(cached_arial_face(bold), text, size_pt)
+    face_text_width_mm(Faces::arial(bold), text, size_pt)
 }
 
 /// Capital letter height above the baseline in millimetres for the bundled Arial face.
@@ -207,18 +338,18 @@ pub fn unicode_descender_mm(size_pt: f32, bold: bool) -> f32 {
 /// Wraps `text` cleanly into lines that fit `max_width_mm` using exact Arial
 /// Regular or Bold glyph advances. Explicit newlines start a new wrapped line.
 pub fn wrap_unicode_text(text: &str, size_pt: f32, max_width_mm: f32, bold: bool) -> Vec<String> {
-    wrap_face_text(cached_arial_face(bold), text, size_pt, max_width_mm)
+    wrap_face_text(Faces::arial(bold), text, size_pt, max_width_mm)
 }
 
 /// Truncates `text` with `…` only when its exact Arial width exceeds `max_width_mm`.
 pub fn truncate_unicode_text_mm(text: &str, size_pt: f32, max_width_mm: f32, bold: bool) -> String {
-    truncate_face_text_mm(cached_arial_face(bold), text, size_pt, max_width_mm)
+    truncate_face_text_mm(Faces::arial(bold), text, size_pt, max_width_mm)
 }
 
 /// Exact horizontal advance width of `text` in millimetres using the bundled
 /// Onest Regular or Onest SemiBold TrueType glyph metrics.
 pub fn onest_text_width_mm(text: &str, size_pt: f32, bold: bool) -> f32 {
-    face_text_width_mm(cached_onest_face(bold), text, size_pt)
+    face_text_width_mm(Faces::onest(bold), text, size_pt)
 }
 
 pub fn onest_cap_height_mm(size_pt: f32, bold: bool) -> f32 {
@@ -230,15 +361,15 @@ pub fn onest_descender_mm(size_pt: f32, bold: bool) -> f32 {
 }
 
 pub fn wrap_onest_text(text: &str, size_pt: f32, max_width_mm: f32, bold: bool) -> Vec<String> {
-    wrap_face_text(cached_onest_face(bold), text, size_pt, max_width_mm)
+    wrap_face_text(Faces::onest(bold), text, size_pt, max_width_mm)
 }
 
 pub fn wrap_onest_chars(text: &str, size_pt: f32, max_width_mm: f32, bold: bool) -> Vec<String> {
-    wrap_face_chars(cached_onest_face(bold), text, size_pt, max_width_mm)
+    wrap_face_chars(Faces::onest(bold), text, size_pt, max_width_mm)
 }
 
 pub fn truncate_onest_text_mm(text: &str, size_pt: f32, max_width_mm: f32, bold: bool) -> String {
-    truncate_face_text_mm(cached_onest_face(bold), text, size_pt, max_width_mm)
+    truncate_face_text_mm(Faces::onest(bold), text, size_pt, max_width_mm)
 }
 
 pub fn pdf_text_save_options() -> PdfSaveOptions {

@@ -5,7 +5,8 @@ use printpdf::{
 
 use crate::patient_pdf_brand::{self as brand, PatientPdfBrand};
 use crate::pdf_text::{
-    add_onest_pdf_fonts, onest_text_width_mm, pdf_text_save_options, unicode_show_text_op,
+    add_onest_pdf_fonts, apply_onest_glyph_fallback, onest_text_width_mm, pdf_text_save_options,
+    unicode_show_text_op,
 };
 
 const LEFT: f32 = brand::LANDSCAPE_REPORT.left;
@@ -492,6 +493,7 @@ impl<'a> Layout<'a> {
 pub fn build_medication_plan_pdf(context: &MedicationPlanContext) -> Result<Vec<u8>, &'static str> {
     let mut document = PdfDocument::new(context.tx("Медикаментозный план", "Medikationsplan"));
     let (regular, bold) = add_onest_pdf_fonts(&mut document)?;
+    let onest_fonts = (regular.clone(), bold.clone());
     let mut layout = Layout {
         context,
         regular,
@@ -543,8 +545,10 @@ pub fn build_medication_plan_pdf(context: &MedicationPlanContext) -> Result<Vec<
         }
     }
     layout.disclaimer();
+    let mut pages = layout.finish();
+    apply_onest_glyph_fallback(&mut document, &mut pages, &onest_fonts.0, &onest_fonts.1)?;
     Ok(document
-        .with_pages(layout.finish())
+        .with_pages(pages)
         .save(&pdf_text_save_options(), &mut Vec::new()))
 }
 
