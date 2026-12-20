@@ -626,9 +626,27 @@ pub(super) fn build_service_json(row: &sqlx::postgres::PgRow) -> serde_json::Val
 pub(super) struct ServiceRedaction {
     pub(super) medical_appointment: bool,
     pub(super) medical_provider: bool,
+    /// The concierge reads the logistics of a medical visit (owner decisions
+    /// 2026-12-19 and 2026-12-20), so the name of a service bound to one and
+    /// the name of that visit stay readable for this role. Notes and details
+    /// of the service stay closed and unchangeable as for the other roles.
+    pub(super) medical_appointment_named: bool,
+}
+
+/// Whether the role reads the names on a service bound to an appointment of
+/// this type. Only the concierge, only the type `medical`.
+pub(super) fn reads_medical_appointment_service_names(
+    role: Role,
+    appointment_type: Option<&str>,
+) -> bool {
+    role == Role::Concierge && appointment_type == Some("medical")
 }
 
 impl ServiceRedaction {
+    pub(super) fn hides_appointment_names(self) -> bool {
+        self.medical_appointment && !self.medical_appointment_named
+    }
+
     pub(super) fn hides_notes(self) -> bool {
         self.medical_appointment || self.medical_provider
     }
@@ -666,6 +684,8 @@ pub(super) fn service_redaction_for_role(
     ServiceRedaction {
         medical_appointment: has_appointment && appointment_type.as_deref() != Some("non_medical"),
         medical_provider: has_provider && provider_type.as_deref() != Some("non_medical"),
+        medical_appointment_named: has_appointment
+            && reads_medical_appointment_service_names(role, appointment_type.as_deref()),
     }
 }
 
@@ -681,9 +701,9 @@ pub(super) fn build_service_json_for_role(
     };
     service.insert(
         "title_redacted".to_string(),
-        serde_json::Value::Bool(redaction.medical_appointment || redaction.medical_provider),
+        serde_json::Value::Bool(redaction.hides_appointment_names() || redaction.medical_provider),
     );
-    if redaction.medical_appointment {
+    if redaction.hides_appointment_names() {
         service.insert(
             "title".to_string(),
             serde_json::Value::String("Service request".to_string()),

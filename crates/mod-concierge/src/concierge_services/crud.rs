@@ -53,7 +53,8 @@ pub(super) async fn list_concierge_services<D: ConciergeServicesDeps>(
                   OR de_normalize(concat_ws(' ',
                        CASE
                            WHEN $11::bool AND (
-                               (cs.appointment_id IS NOT NULL AND COALESCE(a.appointment_type, '') <> 'non_medical')
+                               (cs.appointment_id IS NOT NULL AND COALESCE(a.appointment_type, '') <> 'non_medical'
+                                AND NOT ($15::bool AND a.appointment_type = 'medical'))
                                OR (cs.provider_id IS NOT NULL AND COALESCE(pr.provider_type, '') <> 'non_medical')
                            ) THEN ''
                            ELSE COALESCE(cs.title, '')
@@ -77,7 +78,8 @@ pub(super) async fn list_concierge_services<D: ConciergeServicesDeps>(
                        END,
                        cs.billing_notes,
                        CASE
-                           WHEN $11::bool AND cs.appointment_id IS NOT NULL AND COALESCE(a.appointment_type, '') <> 'non_medical' THEN ''
+                           WHEN $11::bool AND cs.appointment_id IS NOT NULL AND COALESCE(a.appointment_type, '') <> 'non_medical'
+                                AND NOT ($15::bool AND a.appointment_type = 'medical') THEN ''
                            ELSE COALESCE(a.title, '')
                        END,
                        u.name,
@@ -173,6 +175,10 @@ pub(super) async fn list_concierge_services<D: ConciergeServicesDeps>(
         .bind(role_scope_mode)
         .bind(auth.user_id)
         .bind(role_db_name)
+        .bind(reads_medical_appointment_service_names(
+            auth.role,
+            Some("medical"),
+        ))
         .fetch_all(&state.db)
         .await
     {

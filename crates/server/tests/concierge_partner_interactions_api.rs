@@ -538,3 +538,148 @@ async fn concierge_partner_workflow_rejects_and_redacts_medical_provider() {
             .contains(&format!("Partner secret-{tag}"))
     );
 }
+
+/// Owner decisions 2026-12-19 and 2026-12-20: the concierge reads the name of
+/// a service bound to a medical visit and the name of that visit; the notes
+/// of the service stay closed and unchangeable, and the other roles without
+/// medical data keep the placeholder.
+#[tokio::test]
+async fn concierge_reads_the_names_of_a_service_on_a_medical_visit_but_not_its_notes() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(&ctx.pool, "concierge", &format!("visit-{tag}")).await;
+    let billing_id = seed_user(&ctx.pool, "billing", &format!("visit-billing-{tag}")).await;
+    let patient_id = seed_patient(&ctx.pool, ctx.admin_id, &format!("visit-{tag}")).await;
+    let clinic_id = seed_provider(&ctx.pool, "medical", &format!("visit-clinic-{tag}")).await;
+
+    let mut service_ids = Vec::new();
+    for (appointment_type, date) in [("medical", "2026-05-11"), ("internal", "2026-05-12")] {
+        let appointment_id: Uuid = sqlx::query_scalar(
+            r#"INSERT INTO appointments (
+                   patient_id, provider_id, appointment_type, title, date, status, created_by
+               ) VALUES ($1, $2, $3, $4, $5::date, 'confirmed', $6)
+               RETURNING id"#,
+        )
+        .bind(patient_id)
+        .bind(clinic_id)
+        .bind(appointment_type)
+        .bind(format!("Visit {appointment_type} {tag}"))
+        .bind(date)
+        .bind(ctx.admin_id)
+        .fetch_one(&ctx.pool)
+        .await
+        .unwrap();
+        let service_id: Uuid = sqlx::query_scalar(
+            r#"INSERT INTO concierge_services (
+                   patient_id, appointment_id, assigned_concierge_id, service_kind, title,
+                   service_notes, created_by
+               ) VALUES ($1, $2, $3, 'other', $4, 'Clinical context', $5)
+               RETURNING id"#,
+        )
+        .bind(patient_id)
+        .bind(appointment_id)
+        .bind(concierge_id)
+        .bind(format!("Transfer {appointment_type} {tag}"))
+        .bind(ctx.admin_id)
+        .fetch_one(&ctx.pool)
+        .await
+        .unwrap();
+        service_ids.push(service_id);
+    }
+    let (medical_service_id, internal_service_id) = (service_ids[0], service_ids[1]);
+    let concierge = auth_header_for(concierge_id, "concierge");
+    let billing = auth_header_for(billing_id, "billing");
+
+    let (status, service) = json_request(
+        &ctx.app,
+        "GET",
+        &format!("/api/v1/concierge-services/{medical_service_id}"),
+        &concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{service}");
+    assert_eq!(service["title"], format!("Transfer medical {tag}"));
+    assert_eq!(service["title_redacted"], false);
+    assert_eq!(service["appointment_title"], format!("Visit medical {tag}"));
+    assert!(service["service_notes"].is_null(), "{service}");
+    assert_eq!(service["details"], json!({}));
+
+    // The notes stay out of the concierge's reach on a write as well.
+    let (status, updated) = json_request(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/concierge-services/{medical_service_id}/update"),
+        &concierge,
+        Some(json!({ "service_notes": "overwritten" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT service_notes FROM concierge_services WHERE id = $1")
+            .bind(medical_service_id)
+            .fetch_one(&ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.as_deref(), Some("Clinical context"));
+
+    // The search finds the service by both names, never by its notes.
+    for (needle, found) in [
+        (format!("Transfer medical {tag}"), true),
+        (format!("Visit medical {tag}"), true),
+        ("Clinical context".to_string(), false),
+    ] {
+        let (status, list) = json_request(
+            &ctx.app,
+            "GET",
+            &format!(
+                "/api/v1/concierge-services?patient_id={patient_id}&search={}",
+                needle.replace(' ', "%20")
+            ),
+            &concierge,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let rows = list
+            .as_array()
+            .or_else(|| list["items"].as_array())
+            .expect("service list");
+        assert_eq!(
+            rows.iter()
+                .any(|row| row["id"] == medical_service_id.to_string()),
+            found,
+            "search {needle}: {list}"
+        );
+    }
+
+    // Any other appointment type outside `non_medical` stays masked for him.
+    let (status, service) = json_request(
+        &ctx.app,
+        "GET",
+        &format!("/api/v1/concierge-services/{internal_service_id}"),
+        &concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{service}");
+    assert_eq!(service["title"], "Service request");
+    assert_eq!(service["title_redacted"], true);
+    assert!(service["appointment_title"].is_null());
+
+    // Billing keeps the placeholder on the medical visit.
+    let (status, service) = json_request(
+        &ctx.app,
+        "GET",
+        &format!("/api/v1/concierge-services/{medical_service_id}"),
+        &billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{service}");
+    assert_eq!(service["title"], "Service request");
+    assert_eq!(service["title_redacted"], true);
+    assert!(service["appointment_title"].is_null());
+}
