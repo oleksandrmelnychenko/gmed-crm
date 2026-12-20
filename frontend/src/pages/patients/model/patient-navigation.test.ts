@@ -13,10 +13,10 @@ import {
 
 describe("patient navigation", () => {
   it.each(["ru", "de"] as const)(
-    "consolidates the sidebar into 7 structured items across 3 groups (%s)",
+    "consolidates the sidebar into 8 structured items across 3 groups (%s)",
     (lang) => {
       const items = patientWorkspaceNavigation("ceo", lang, t(lang));
-      expect(items).toHaveLength(7);
+      expect(items).toHaveLength(8);
       expect([...new Set(items.map((item) => item.group))]).toEqual([
         "work",
         "medical",
@@ -28,6 +28,7 @@ describe("patient navigation", () => {
         "orders",
         "appointments",
         "clinical",
+        "imaging",
         "documents",
         "invoices",
         "relations",

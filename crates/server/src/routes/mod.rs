@@ -32,6 +32,7 @@ pub mod feedback;
 pub mod health;
 pub mod hotel_statistics;
 pub mod identity_recognition;
+pub mod imaging;
 pub mod internal_notes;
 pub mod interpreter_patient_history;
 pub mod interpreters;
@@ -197,6 +198,7 @@ pub fn protected_router() -> Router<AppState> {
         .merge(notifications::router())
         .merge(custom_fields::router())
         .merge(documents::router())
+        .merge(imaging::router())
         .merge(document_template_imports::router())
         .merge(personnel::router())
         .merge(crate::document_signatures::router())

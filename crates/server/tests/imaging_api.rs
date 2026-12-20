@@ -1,0 +1,489 @@
+use crate::support;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use gmed_server::auth::jwt;
+
+const TEST_SECRET: &str = "test-secret-at-least-32-characters-long!!";
+const STUDY_UID: &str = "1.2.826.0.1.3680043.10.1337.100";
+
+fn bearer(user_id: Uuid, role: &str) -> String {
+    let token = jwt::issue_access_token(TEST_SECRET, user_id, role, Uuid::new_v4()).unwrap();
+    format!("Bearer {token}")
+}
+
+async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO users (email, password_hash, name, role)
+           VALUES ($1, 'test-password-hash', $2, $3)
+           RETURNING id"#,
+    )
+    .bind(format!("{tag}-{role}@example.com"))
+    .bind(format!("{role} {tag}"))
+    .bind(role)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by, languages)
+           VALUES ($1, 'Synthetic', $2, '1985-03-04', 'diverse', $3, ARRAY['de']::text[])
+           RETURNING id"#,
+    )
+    .bind(format!("PT-{tag}"))
+    .bind(format!("Bild {tag}"))
+    .bind(created_by)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn assign(pool: &PgPool, patient_id: Uuid, user_id: Uuid, by: Uuid) {
+    sqlx::query(
+        "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
+    )
+    .bind(patient_id)
+    .bind(user_id)
+    .bind(by)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A synthetic file with the DICOM marker; the server does not decode images.
+fn dicom_bytes(seed: u8) -> Vec<u8> {
+    let mut file = vec![0_u8; 128];
+    file.extend_from_slice(b"DICM");
+    file.extend(std::iter::repeat_n(seed, 64));
+    file
+}
+
+async fn send(
+    app: &axum::Router,
+    method: &str,
+    path: &str,
+    bearer: &str,
+    body: Option<Value>,
+) -> (StatusCode, Vec<u8>) {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("Authorization", bearer)
+        .header("Content-Type", "application/json")
+        .body(match body {
+            Some(value) => Body::from(serde_json::to_vec(&value).unwrap()),
+            None => Body::empty(),
+        })
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (status, bytes.to_vec())
+}
+
+async fn send_json(
+    app: &axum::Router,
+    method: &str,
+    path: &str,
+    bearer: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let (status, bytes) = send(app, method, path, bearer, body).await;
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(json!(null)),
+    )
+}
+
+async fn upload(
+    app: &axum::Router,
+    path: &str,
+    bearer: &str,
+    files: &[(&str, Vec<u8>)],
+) -> (StatusCode, Value) {
+    let boundary = format!("----gmed-boundary-{}", Uuid::new_v4().simple());
+    let items: Vec<Value> = files
+        .iter()
+        .enumerate()
+        .map(|(index, (sop_uid, _))| {
+            json!({
+                "part": format!("f{index}"),
+                "series_uid": format!("{STUDY_UID}.1"),
+                "series_number": 1,
+                "series_description": "Axial",
+                "modality": "CT",
+                "sop_uid": sop_uid,
+                "instance_number": index + 1,
+            })
+        })
+        .collect();
+    let meta = json!({
+        "study": { "uid": STUDY_UID, "date": "20261112", "description": "CT Phantom" },
+        "items": items,
+    });
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!("--{boundary}\r\nContent-Disposition: form-data; name=\"meta\"\r\n\r\n{meta}\r\n")
+            .as_bytes(),
+    );
+    for (index, (_, bytes)) in files.iter().enumerate() {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"f{index}\"; filename=\"f{index}\"\r\nContent-Type: application/dicom\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    let request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("Authorization", bearer)
+        .header(
+            "Content-Type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(json!(null)),
+    )
+}
+
+#[tokio::test]
+async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let (app, pool, admin_id) = (ctx.app, ctx.pool, ctx.admin_id);
+    let tag = format!("img-{}", Uuid::new_v4().simple());
+    let manager_id = seed_user(&pool, &tag, "patient_manager").await;
+    let outsider_id = seed_user(&pool, &format!("{tag}-out"), "patient_manager").await;
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    assign(&pool, patient_id, manager_id, admin_id).await;
+    let manager = bearer(manager_id, "patient_manager");
+    let base = format!("/api/v1/patients/{patient_id}/imaging");
+    let first = dicom_bytes(7);
+
+    let (status, stored) = upload(
+        &app,
+        &format!("{base}/upload"),
+        &manager,
+        &[
+            (&format!("{STUDY_UID}.1.1"), first.clone()),
+            (&format!("{STUDY_UID}.1.2"), dicom_bytes(8)),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert_eq!(stored["stored"], 2);
+    let study_id = stored["study_id"].as_str().unwrap().to_string();
+
+    // Sending the disc again, or resuming a broken upload, stores nothing twice.
+    let (status, again) = upload(
+        &app,
+        &format!("{base}/upload"),
+        &manager,
+        &[
+            (&format!("{STUDY_UID}.1.2"), dicom_bytes(8)),
+            (&format!("{STUDY_UID}.1.3"), dicom_bytes(9)),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(
+        (again["stored"].clone(), again["duplicates"].clone()),
+        (json!(1), json!(1))
+    );
+
+    let (status, refused) = upload(
+        &app,
+        &format!("{base}/upload"),
+        &manager,
+        &[(
+            &format!("{STUDY_UID}.1.4"),
+            b"MZ this is a program, not an image".to_vec(),
+        )],
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(refused["error"], "imaging_not_dicom");
+
+    let (status, list) = send_json(&app, "GET", &format!("{base}/studies"), &manager, None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["count"], 1);
+    assert_eq!(list["items"][0]["instance_count"], 3);
+    assert_eq!(list["items"][0]["modalities"], json!(["CT"]));
+    assert_eq!(list["items"][0]["patient_visible"], false);
+
+    let detail_path = format!("{base}/studies/{study_id}");
+    let (status, detail) = send_json(&app, "GET", &detail_path, &manager, None).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let instance_ids = detail["series"][0]["instance_ids"].as_array().unwrap();
+    assert_eq!(instance_ids.len(), 3);
+    let file_path = format!(
+        "/api/v1/imaging/instances/{}/file",
+        instance_ids[0].as_str().unwrap()
+    );
+    let (status, bytes) = send(&app, "GET", &file_path, &manager, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        bytes, first,
+        "the viewer gets the stored image back unchanged"
+    );
+
+    // The files on disk are sealed, never the plain image.
+    let storage_key: String =
+        sqlx::query_scalar("SELECT storage_key FROM imaging_instances WHERE id = $1")
+            .bind(Uuid::parse_str(instance_ids[0].as_str().unwrap()).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let on_disk = std::fs::read(format!("uploads/documents/imaging/{storage_key}")).unwrap();
+    assert!(on_disk.starts_with(b"GMEDENC"), "image file is not sealed");
+
+    // Opening a study is recorded once, with no image text in the record.
+    let opened: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'imaging_study_opened' AND entity_id = $1",
+    )
+    .bind(Uuid::parse_str(&study_id).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(opened, 1);
+
+    // Roles without the clinical record: assigned or not, they get nothing.
+    for role in [
+        "interpreter",
+        "teamlead_interpreter",
+        "sales",
+        "concierge",
+        "billing",
+    ] {
+        let user_id = seed_user(&pool, &tag, role).await;
+        assign(&pool, patient_id, user_id, admin_id).await;
+        let token = bearer(user_id, role);
+        for path in [
+            format!("{base}/studies"),
+            detail_path.clone(),
+            file_path.clone(),
+        ] {
+            let (status, _) = send(&app, "GET", &path, &token, None).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{role} GET {path}");
+        }
+        let (status, _) = upload(
+            &app,
+            &format!("{base}/upload"),
+            &token,
+            &[(&format!("{STUDY_UID}.9.1"), dicom_bytes(1))],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{role} upload");
+        for action in ["patient-visibility", "delete"] {
+            let (status, _) = send(
+                &app,
+                "POST",
+                &format!("{detail_path}/{action}"),
+                &token,
+                Some(json!({ "visible": true })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{role} {action}");
+        }
+    }
+    let outsider = bearer(outsider_id, "patient_manager");
+    for path in [
+        format!("{base}/studies"),
+        detail_path.clone(),
+        file_path.clone(),
+    ] {
+        let (status, _) = send(&app, "GET", &path, &outsider, None).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "unassigned manager GET {path}"
+        );
+    }
+
+    // The patient sees the study only after staff release it.
+    let patient_user_id = seed_user(&pool, &tag, "patient").await;
+    assign(&pool, patient_id, patient_user_id, admin_id).await;
+    let patient = bearer(patient_user_id, "patient");
+    let (status, own) = send_json(&app, "GET", "/api/v1/me/imaging/studies", &patient, None).await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert_eq!(own["count"], 0);
+    let (status, _) = send(&app, "GET", &file_path, &patient, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(&app, "GET", &format!("{base}/studies"), &patient, None).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "the staff list is closed to patients"
+    );
+
+    let (status, released) = send_json(
+        &app,
+        "POST",
+        &format!("{detail_path}/patient-visibility"),
+        &manager,
+        Some(json!({ "visible": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released}");
+    let (_, own) = send_json(&app, "GET", "/api/v1/me/imaging/studies", &patient, None).await;
+    assert_eq!(own["count"], 1);
+    assert!(own["items"][0].get("patient_visible").is_none());
+    let (status, bytes) = send(&app, "GET", &file_path, &patient, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, first);
+
+    // Another patient's login never reaches the image, released or not.
+    let other_patient_id = seed_patient(&pool, admin_id, &format!("{tag}-b")).await;
+    let other_user_id = seed_user(&pool, &format!("{tag}-b"), "patient").await;
+    assign(&pool, other_patient_id, other_user_id, admin_id).await;
+    let (status, _) = send(
+        &app,
+        "GET",
+        &file_path,
+        &bearer(other_user_id, "patient"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Deleting the study removes its files from disk.
+    let (status, deleted) = send_json(
+        &app,
+        "POST",
+        &format!("{detail_path}/delete"),
+        &manager,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert!(!std::path::Path::new(&format!("uploads/documents/imaging/{storage_key}")).exists());
+    let (status, _) = send(&app, "GET", &file_path, &manager, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The viewer's image requests are not written to the audit log one by one. The rows
+    // are written in the background, so wait for the later delete request first.
+    support::wait_until("http audit row of the study delete", || {
+        let pool = pool.clone();
+        async move {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM audit_log
+                 WHERE action = 'http_request' AND user_id = $1
+                   AND context->>'route' LIKE '%/imaging/studies/%/delete'",
+            )
+            .bind(manager_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            count >= 1
+        }
+    })
+    .await;
+    let image_reads: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log
+         WHERE action = 'http_request' AND (context->>'status')::int < 400
+           AND user_id = ANY($1) AND context->>'route' LIKE '%/imaging/instances/%'",
+    )
+    .bind(vec![manager_id, patient_user_id])
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(image_reads, 0, "each viewed image wrote an audit row");
+
+    // The patient uploads the same examination: it is kept as the patient's own study.
+    let (status, own_upload) = upload(
+        &app,
+        "/api/v1/me/imaging/upload",
+        &patient,
+        &[
+            (&format!("{STUDY_UID}.1.1"), first.clone()),
+            (&format!("{STUDY_UID}.1.2"), dicom_bytes(8)),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{own_upload}");
+    assert_eq!(own_upload["stored"], 2);
+    let own_study_id = own_upload["study_id"].as_str().unwrap().to_string();
+    let (_, own) = send_json(&app, "GET", "/api/v1/me/imaging/studies", &patient, None).await;
+    assert_eq!(own["count"], 1);
+    assert_eq!(own["items"][0]["uploaded_by_patient"], true);
+    let (status, own_detail) = send_json(
+        &app,
+        "GET",
+        &format!("/api/v1/me/imaging/studies/{own_study_id}"),
+        &patient,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{own_detail}");
+    assert_eq!(
+        own_detail["series"][0]["instance_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Staff upload it again: a separate study the patient does not see until released.
+    let (status, staff_again) = upload(
+        &app,
+        &format!("{base}/upload"),
+        &manager,
+        &[(&format!("{STUDY_UID}.1.7"), dicom_bytes(3))],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{staff_again}");
+    assert_eq!(staff_again["stored"], 1);
+    let staff_study_id = staff_again["study_id"].as_str().unwrap().to_string();
+    assert_ne!(staff_study_id, own_study_id);
+    let (_, list) = send_json(&app, "GET", &format!("{base}/studies"), &manager, None).await;
+    assert_eq!(list["count"], 2);
+    let (_, own) = send_json(&app, "GET", "/api/v1/me/imaging/studies", &patient, None).await;
+    assert_eq!(
+        own["count"], 1,
+        "a staff upload opened itself to the patient"
+    );
+    let (status, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/me/imaging/studies/{staff_study_id}"),
+        &patient,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The patient's cabinet has no release or delete action on the staff routes.
+    for action in ["patient-visibility", "delete"] {
+        let (status, _) = send(
+            &app,
+            "POST",
+            &format!("{base}/studies/{staff_study_id}/{action}"),
+            &patient,
+            Some(json!({ "visible": true })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "patient {action}");
+    }
+}

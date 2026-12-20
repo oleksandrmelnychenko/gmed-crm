@@ -8,6 +8,7 @@ export const loadPatientOrdersTab = () => import("../sections/patient-orders-tab
 export const loadPatientAppointmentsTab = () => import("../sections/patient-appointments-tab");
 export const loadPatientClinicalTab = () => import("../sections/patient-clinical-tab");
 export const loadPatientMedicationAiTab = () => import("../sections/patient-medication-ai-tab");
+export const loadPatientImagingTab = () => import("../sections/patient-imaging-tab");
 export const loadPatientDocumentsTab = () => import("../sections/patient-documents-tab");
 export const loadPatientContractsTab = () => import("../sections/patient-contracts-tab");
 export const loadPatientInvoicesTab = () => import("../sections/patient-invoices-tab");
@@ -40,6 +41,9 @@ export function preloadPatientWorkspaceTab(tab: string) {
       break;
     case "clinical":
       void loadPatientClinicalTab();
+      break;
+    case "imaging":
+      void loadPatientImagingTab();
       break;
     case "medication-ai":
       void loadPatientMedicationAiTab();

@@ -80,6 +80,7 @@ export const de = {
   nav_portal_overview: "Übersicht",
   nav_my_medical_record: "Medizinische Akte",
   nav_my_lab_results: "Laborwerte",
+  nav_my_imaging: "Bilder",
   nav_portal_group_patient: "Patient",
   nav_portal_group_coordination: "Betreuung",
   nav_portal_group_finance: "Finanzen",

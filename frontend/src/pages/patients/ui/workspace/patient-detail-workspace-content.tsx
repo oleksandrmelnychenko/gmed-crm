@@ -78,6 +78,7 @@ import {
   loadPatientDocumentsTab,
   loadPatientFinanceTab,
   loadPatientInvoicesTab,
+  loadPatientImagingTab,
   loadPatientMedicationAiTab,
   loadPatientOperationalSpotlight,
   loadPatientOrdersTab,
@@ -147,6 +148,11 @@ const LazyPatientClinicalTab = lazy(async () => {
 const LazyPatientMedicationAiTab = lazy(async () => {
   const mod = await loadPatientMedicationAiTab();
   return { default: mod.PatientMedicationAiTab };
+});
+
+const LazyPatientImagingTab = lazy(async () => {
+  const mod = await loadPatientImagingTab();
+  return { default: mod.PatientImagingTab };
 });
 
 const LazyPatientDocumentsTab = lazy(async () => {
@@ -1370,6 +1376,14 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
               initialDocumentImport={initialClinicalDocumentImport}
               onInitialDocumentImportConsumed={clearInitialClinicalDocumentImport}
               onOpenDocument={(documentId) => staffGo(`/documents/${encodeURIComponent(documentId)}`)}
+            />
+          ) : null}
+
+          {activeTab === "imaging" && canViewClinical && id ? (
+            <LazyPatientImagingTab
+              patientId={id}
+              patientBirthDate={detail.birth_date}
+              canManage={hasCapability(currentUser, "patients.medical.edit") && !processingRestricted}
             />
           ) : null}
 

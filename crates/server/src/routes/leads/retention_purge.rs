@@ -344,6 +344,7 @@ pub(super) struct LeadPurgeOutcome {
     pub(super) removed_blobs: Vec<String>,
     pub open_video_rooms: Vec<String>,
     pub removed_video_recordings: Vec<String>,
+    pub removed_imaging_files: Vec<String>,
 }
 
 pub(super) async fn cleanup_purged_lead_video_artifacts(
@@ -353,6 +354,7 @@ pub(super) async fn cleanup_purged_lead_video_artifacts(
     for storage_key in &outcome.removed_video_recordings {
         crate::video::privacy::remove_recording_blob(storage_key).await;
     }
+    crate::routes::imaging::remove_imaging_blobs(&outcome.removed_imaging_files).await;
     if !outcome.open_video_rooms.is_empty()
         && let Some(video) = state.video.as_ref()
     {
@@ -423,6 +425,12 @@ pub(super) async fn purge_lead_and_prospect_in_tx(
             .recording_storage_keys
             .extend(prospect_calls.recording_storage_keys);
     }
+    let removed_imaging_files = match purge_candidate {
+        Some(patient_id) => {
+            crate::routes::imaging::delete_patient_imaging_in_tx(tx, patient_id).await?
+        }
+        None => Vec::new(),
+    };
     let prospect = match purge_candidate {
         Some(patient_id) => Some(purge_prospect_patient_in_tx(tx, lead_id, patient_id).await?),
         None => None,
@@ -476,6 +484,7 @@ pub(super) async fn purge_lead_and_prospect_in_tx(
         removed_blobs,
         open_video_rooms: erased_video_calls.open_rooms,
         removed_video_recordings: erased_video_calls.recording_storage_keys,
+        removed_imaging_files,
     })
 }
 

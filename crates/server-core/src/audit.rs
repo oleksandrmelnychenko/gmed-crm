@@ -24,6 +24,8 @@ const HTTP_ACTION: &str = "http_request";
 const HTTP_ENTITY_TYPE: &str = "http";
 const UNMATCHED_ROUTE: &str = "<unmatched>";
 const ROUTINE_READ_ROUTE_SUFFIXES: &[&str] = &[
+    // The viewer loads a study image by image; opening the study is recorded once.
+    "/imaging/instances/{instance_id}/file",
     "/admin/activity",
     "/me",
     "/messages/unread-total",

@@ -73,6 +73,31 @@ export default defineConfig(({ mode, command }) => {
         },
       },
     ],
+    // The imaging viewer's loader starts its decoder as a module worker next to its
+    // own file, so it must stay out of the dev pre-bundle. Everything it imports is listed
+    // instead: the dev server then hands the loader the same single copy of each library
+    // the viewer uses, and converts the CommonJS ones.
+    worker: { format: 'es' as const },
+    optimizeDeps: {
+      exclude: ['@cornerstonejs/dicom-image-loader'],
+      include: [
+        'dicom-parser',
+        '@cornerstonejs/core',
+        '@cornerstonejs/tools',
+        '@cornerstonejs/core > @cornerstonejs/metadata',
+        '@cornerstonejs/core > @cornerstonejs/utils',
+        '@cornerstonejs/core > loglevel',
+        '@cornerstonejs/core > comlink',
+        '@cornerstonejs/core > gl-matrix',
+        '@cornerstonejs/dicom-image-loader > pako',
+        '@cornerstonejs/dicom-image-loader > @cornerstonejs/jpeg-lossless-decoder-js',
+        '@cornerstonejs/dicom-image-loader > @cornerstonejs/codec-charls/decodewasmjs',
+        '@cornerstonejs/dicom-image-loader > @cornerstonejs/codec-libjpeg-turbo-8bit/decodewasmjs',
+        '@cornerstonejs/dicom-image-loader > @cornerstonejs/codec-libjxl/decodewasmjs',
+        '@cornerstonejs/dicom-image-loader > @cornerstonejs/codec-openjpeg/decodewasmjs',
+        '@cornerstonejs/dicom-image-loader > @cornerstonejs/codec-openjph/wasmjs',
+      ],
+    },
     define: {
       'import.meta.env.VITE_BUILD_NUMBER': JSON.stringify(buildNumber),
       'import.meta.env.VITE_BUILD_TIMESTAMP': JSON.stringify(buildTimestamp),

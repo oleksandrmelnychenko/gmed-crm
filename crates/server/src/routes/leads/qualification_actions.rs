@@ -625,6 +625,7 @@ pub(super) async fn resolve_failed_lead(
                 removed_blobs: Vec::new(),
                 open_video_rooms: Vec::new(),
                 removed_video_recordings: Vec::new(),
+                removed_imaging_files: Vec::new(),
             })
         }
         .await

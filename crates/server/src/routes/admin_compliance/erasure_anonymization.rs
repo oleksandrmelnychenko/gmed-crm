@@ -626,6 +626,9 @@ pub(super) async fn anonymize_patient_record_in_tx(
     .await
     .map_err(|e| failed(e, "remove patient notifications"))?
     .rows_affected();
+    let erased_imaging_files = crate::routes::imaging::delete_patient_imaging_in_tx(tx, patient_id)
+        .await
+        .map_err(|e| failed(e, "remove medical images"))?;
     let mut erased_video_calls =
         crate::video::privacy::delete_patient_calls_detailed_in_tx(tx, patient_id)
             .await
@@ -680,6 +683,7 @@ pub(super) async fn anonymize_patient_record_in_tx(
             "removed_medication_plan_imports": removed_medication_plan_imports,
             "removed_notifications": removed_notifications,
             "removed_video_calls": removed_video_calls,
+            "removed_imaging_files": erased_imaging_files.len(),
             "disabled_portal_accounts": disabled_portal_accounts.len(),
             "anonymized_source_leads": source_lead_ids.len(),
         }),
@@ -706,6 +710,7 @@ pub(super) async fn anonymize_patient_record_in_tx(
             "removed_medication_plan_imports": removed_medication_plan_imports,
             "removed_notifications": removed_notifications,
             "removed_video_calls": removed_video_calls,
+            "removed_imaging_files": erased_imaging_files.len(),
             "disabled_portal_accounts": disabled_portal_accounts.len(),
             "anonymized_source_leads": source_lead_ids.len(),
         }),
@@ -713,6 +718,7 @@ pub(super) async fn anonymize_patient_record_in_tx(
         post_commit_chat_attachments: attachment_keys,
         post_commit_video_rooms: erased_video_calls.open_rooms,
         post_commit_video_recordings: erased_video_calls.recording_storage_keys,
+        post_commit_imaging_files: erased_imaging_files,
         post_commit_audit_events: vec![audit_event],
         post_commit_patient_events: Vec::new(),
     })
@@ -1120,6 +1126,7 @@ pub(super) async fn revoke_third_party_consents_in_tx(
         post_commit_chat_attachments: Vec::new(),
         post_commit_video_rooms: Vec::new(),
         post_commit_video_recordings: Vec::new(),
+        post_commit_imaging_files: Vec::new(),
         post_commit_audit_events,
         post_commit_patient_events,
     })

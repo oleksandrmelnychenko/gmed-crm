@@ -2,6 +2,7 @@ mod assignment_eligibility_api;
 mod care_decisions_api;
 mod case_anamnesis_api;
 mod dsgvo_decisions_api;
+mod imaging_api;
 mod me_api;
 mod patient_birthdays_api;
 mod patient_clinical_api;

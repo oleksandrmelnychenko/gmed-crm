@@ -17,3 +17,11 @@ pub async fn scan_upload_bytes(
     )
     .await
 }
+
+pub async fn scan_upload_batch(files: Vec<Vec<u8>>) -> Result<FileScanOutcome, String> {
+    gmed_doc_engine::file_scan::scan_upload_batch(
+        files,
+        crate::config::is_production_env_from_process(),
+    )
+    .await
+}

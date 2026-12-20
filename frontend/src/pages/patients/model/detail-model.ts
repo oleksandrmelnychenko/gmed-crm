@@ -376,6 +376,7 @@ export function canViewPatientAppointmentsSurface(actor?: Actor) {
 const PATIENT_TAB_WRITE_CAPABILITIES: Readonly<Record<string, readonly string[]>> = {
   clinical: ["patients.medical.edit"],
   "medication-ai": ["patients.medical.edit"],
+  imaging: ["patients.medical.edit"],
   documents: ["documents.upload", "documents.manage"],
   contracts: ["contracts.edit"],
   invoices: ["invoices.create", "invoices.finance"],
@@ -428,7 +429,7 @@ export function normalizePatientDetailTab(tab: string | null | undefined, access
   ) {
     return "profile";
   }
-  if (requestedTab === "clinical" && !access.canViewClinical) {
+  if ((requestedTab === "clinical" || requestedTab === "imaging") && !access.canViewClinical) {
     return "profile";
   }
   if (requestedTab === "medication-ai" && !access.canUseMedicationAi) {

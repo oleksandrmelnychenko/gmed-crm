@@ -215,6 +215,55 @@ pub async fn scan_upload_bytes(
     .map_err(|e| format!("Virus scan task failed: {e}"))?
 }
 
+struct TempScanDirGuard(PathBuf);
+
+impl Drop for TempScanDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Scans several uploads that arrived in one request as one job. A medical imaging
+/// study is hundreds of small files; without a scanner daemon every scan starts the
+/// command-line scanner, which loads its whole signature database each time, so the
+/// files of one request are staged together and checked by a single run.
+pub async fn scan_upload_batch(
+    files: Vec<Vec<u8>>,
+    is_production: bool,
+) -> Result<FileScanOutcome, String> {
+    if scanner_disabled() && !scanner_required(is_production) {
+        return Ok(FileScanOutcome::Skipped);
+    }
+    if files.is_empty() {
+        return Ok(FileScanOutcome::Clean);
+    }
+    let _permit = scan_semaphore()
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| "Virus scanner concurrency limiter closed".to_string())?;
+
+    let addr = clamd_addr();
+    tokio::task::spawn_blocking(move || {
+        if let Some(addr) = addr {
+            for bytes in &files {
+                scan_bytes_via_clamd_sync(&addr, bytes)?;
+            }
+            return Ok(FileScanOutcome::Clean);
+        }
+        let dir = std::env::temp_dir()
+            .join("gmed-upload-scan")
+            .join(format!("batch-{}", Uuid::new_v4()));
+        let _guard = TempScanDirGuard(dir.clone());
+        for (index, bytes) in files.iter().enumerate() {
+            write_private_scan_file(&dir.join(format!("{index}.bin")), bytes)?;
+        }
+        run_scan_command(&dir, is_production)
+    })
+    .await
+    .map_err(|e| format!("Virus scan task failed: {e}"))?
+}
+
 fn build_temp_scan_path(original_filename: Option<&str>) -> PathBuf {
     let ext = original_filename
         .and_then(|name| {

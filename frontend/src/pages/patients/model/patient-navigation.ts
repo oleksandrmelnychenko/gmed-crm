@@ -129,6 +129,11 @@ export function patientWorkspaceNavigation(
           visible: canClinical,
         },
         {
+          key: "imaging",
+          label: de ? "Bilder" : "Снимки",
+          visible: canClinical,
+        },
+        {
           key: "documents",
           label: t.documents_title,
           visible: canDocuments,

@@ -1,0 +1,1055 @@
+//! Medical imaging (CT, MRI, X-ray) kept with the patient.
+//!
+//! One examination is hundreds of small DICOM files. The browser unpacks the disc or
+//! archive and sends the images in batches; each image is stored as its own sealed file
+//! and grouped as study -> series -> image. The viewer then loads single images.
+//!
+//! Access follows the clinical record: staff need clinical-record access to the patient
+//! (interpreters, Sales and concierge have none); only staff who may edit medical data
+//! upload, release to the patient or delete. A patient sees a study once it is released
+//! to them, or when they uploaded it themselves.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path as FsPath, PathBuf},
+};
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Extension, Multipart, Path, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use chrono::NaiveDate;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::Row;
+use uuid::Uuid;
+
+use gmed_domain::{access::capabilities::Capability, role::Role};
+
+use crate::{
+    audit::{self, AuditContext},
+    auth::middleware::AuthUser,
+    file_scan::{self, FileScanOutcome},
+    routes::{
+        documents::{MAX_FILE_SIZE, open_document_bytes, seal_document_bytes},
+        me::resolve_self_patient_id,
+        patients::{
+            ensure_patient_processing_allows, has_patient_access, has_patient_edit_access,
+            require_clinical_record_access,
+        },
+    },
+    state::AppState,
+};
+
+/// Inside the documents directory on purpose: the key-rotation sweeper and the
+/// sealed-file checks walk that tree, so image files are covered without extra wiring.
+const IMAGING_DIR: &str = "uploads/documents/imaging";
+const MAX_BATCH_FILES: usize = 600;
+const MAX_STUDY_INSTANCES: i64 = 20_000;
+/// Images share the disk with everything else until they get a volume of their own;
+/// past this total new uploads are refused instead of filling the disk.
+const DEFAULT_STORAGE_LIMIT_GB: i64 = 100;
+const DICOM_MAGIC_OFFSET: usize = 128;
+const AUDIT_ENTITY: &str = "clinical_record";
+
+pub fn router() -> Router<AppState> {
+    let uploads = Router::new()
+        .route("/patients/{patient_id}/imaging/upload", post(upload_staff))
+        .route("/me/imaging/upload", post(upload_portal))
+        .layer(DefaultBodyLimit::max(MAX_FILE_SIZE + 1024 * 1024));
+
+    Router::new()
+        .merge(uploads)
+        .route("/patients/{patient_id}/imaging/studies", get(list_staff))
+        .route(
+            "/patients/{patient_id}/imaging/studies/{study_id}",
+            get(detail_staff),
+        )
+        .route(
+            "/patients/{patient_id}/imaging/studies/{study_id}/patient-visibility",
+            post(set_patient_visibility),
+        )
+        .route(
+            "/patients/{patient_id}/imaging/studies/{study_id}/delete",
+            post(delete_study),
+        )
+        .route("/me/imaging/studies", get(list_portal))
+        .route("/me/imaging/studies/{study_id}", get(detail_portal))
+        .route("/imaging/instances/{instance_id}/file", get(instance_file))
+}
+
+fn err(status: StatusCode, message: &str) -> Response {
+    (
+        status,
+        Json(json!({
+            "error": status.canonical_reason().unwrap_or("Error"),
+            "message": message,
+        })),
+    )
+        .into_response()
+}
+
+fn coded(status: StatusCode, code: &str, message: &str) -> Response {
+    (status, Json(json!({ "error": code, "message": message }))).into_response()
+}
+
+fn internal(error: impl std::fmt::Display, context: &'static str) -> Response {
+    tracing::error!(%error, "{context}");
+    err(StatusCode::INTERNAL_SERVER_ERROR, "Imaging request failed")
+}
+
+async fn require_staff_read(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Uuid,
+) -> Result<(), Response> {
+    require_clinical_record_access(auth)?;
+    if !has_patient_access(state, auth, patient_id).await? {
+        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+    }
+    Ok(())
+}
+
+async fn require_staff_write(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Uuid,
+) -> Result<(), Response> {
+    require_clinical_record_access(auth)?;
+    auth.require_capability(Capability::PatientsMedicalEdit)?;
+    if !has_patient_edit_access(state, auth, patient_id).await? {
+        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Storage
+// ---------------------------------------------------------------------------
+
+/// A storage key is `<study uuid>/<image uuid>`; anything else never reaches the disk.
+fn imaging_path(storage_key: &str) -> Option<PathBuf> {
+    let (study, image) = storage_key.split_once('/')?;
+    let study = Uuid::parse_str(study).ok()?;
+    let image = Uuid::parse_str(image).ok()?;
+    Some(
+        FsPath::new(IMAGING_DIR)
+            .join(study.to_string())
+            .join(image.to_string()),
+    )
+}
+
+fn write_private(path: &FsPath, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    Ok(())
+}
+
+/// Removes image files after their rows are gone, then the emptied study folders.
+pub(crate) async fn remove_imaging_blobs(storage_keys: &[String]) {
+    let mut folders = HashSet::new();
+    for key in storage_keys {
+        let Some(path) = imaging_path(key) else {
+            tracing::warn!("refusing to remove unsafe imaging storage key");
+            continue;
+        };
+        if let Err(error) = tokio::fs::remove_file(&path).await
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(%error, path = %path.display(), "remove imaging file");
+        }
+        if let Some(folder) = path.parent() {
+            folders.insert(folder.to_path_buf());
+        }
+    }
+    for folder in folders {
+        // Fails while another image of the study is still there, which is intended.
+        let _ = tokio::fs::remove_dir(&folder).await;
+    }
+}
+
+/// Deletes every study of the patient inside the caller's transaction and returns the
+/// files to remove after commit (erasure of a patient record, purge of a prospect).
+pub(crate) async fn delete_patient_imaging_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    patient_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    let keys: Vec<String> = sqlx::query_scalar(
+        r#"SELECT i.storage_key
+           FROM imaging_instances i
+           JOIN imaging_studies s ON s.id = i.study_id
+           WHERE s.patient_id = $1"#,
+    )
+    .bind(patient_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    sqlx::query("DELETE FROM imaging_studies WHERE patient_id = $1")
+        .bind(patient_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(keys)
+}
+
+/// What is held about the patient's imaging, for the data export (Art. 15): the studies
+/// and their size. The image files themselves are handed over on request.
+pub(crate) async fn export_patient_imaging(
+    pool: &sqlx::PgPool,
+    patient_id: Uuid,
+) -> Result<Value, sqlx::Error> {
+    let rows = sqlx::query(
+        r#"SELECT study_date, description, institution, source, patient_visible,
+                  instance_count, total_bytes, created_at
+           FROM imaging_studies
+           WHERE patient_id = $1
+           ORDER BY created_at"#,
+    )
+    .bind(patient_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(Value::Array(
+        rows.iter()
+            .map(|row| {
+                json!({
+                    "study_date": row.get::<Option<NaiveDate>, _>("study_date"),
+                    "description": row.get::<Option<String>, _>("description"),
+                    "institution": row.get::<Option<String>, _>("institution"),
+                    "uploaded_by": row.get::<String, _>("source"),
+                    "visible_to_patient": row.get::<bool, _>("patient_visible"),
+                    "image_count": row.get::<i32, _>("instance_count"),
+                    "total_bytes": row.get::<i64, _>("total_bytes"),
+                    "stored_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339(),
+                })
+            })
+            .collect(),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// Upload
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct UploadMeta {
+    study: StudyMeta,
+    items: Vec<ItemMeta>,
+}
+
+#[derive(Deserialize)]
+struct StudyMeta {
+    uid: String,
+    date: Option<String>,
+    description: Option<String>,
+    institution: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ItemMeta {
+    part: String,
+    series_uid: String,
+    series_number: Option<i32>,
+    series_description: Option<String>,
+    modality: Option<String>,
+    body_part: Option<String>,
+    sop_uid: String,
+    instance_number: Option<i32>,
+}
+
+fn valid_uid(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 64 && value.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+}
+
+fn clean_text(value: Option<&str>, max_chars: usize) -> Option<String> {
+    let cleaned: String = value?
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(max_chars)
+        .collect();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+/// DICOM dates are `YYYYMMDD`; the browser may also send an ISO date.
+fn parse_study_date(value: Option<&str>) -> Option<NaiveDate> {
+    let value = value?.trim();
+    NaiveDate::parse_from_str(value, "%Y%m%d")
+        .or_else(|_| NaiveDate::parse_from_str(value, "%Y-%m-%d"))
+        .ok()
+}
+
+fn is_dicom_file(bytes: &[u8]) -> bool {
+    bytes.get(DICOM_MAGIC_OFFSET..DICOM_MAGIC_OFFSET + 4) == Some(b"DICM".as_slice())
+}
+
+fn storage_limit_bytes() -> i64 {
+    std::env::var("GMED_IMAGING_STORAGE_LIMIT_GB")
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .filter(|gb| *gb > 0)
+        .unwrap_or(DEFAULT_STORAGE_LIMIT_GB)
+        .saturating_mul(1024 * 1024 * 1024)
+}
+
+struct IncomingImage {
+    meta: ItemMeta,
+    bytes: axum::body::Bytes,
+}
+
+async fn read_upload(
+    mut multipart: Multipart,
+) -> Result<(StudyMeta, Vec<IncomingImage>), Response> {
+    let mut meta: Option<UploadMeta> = None;
+    let mut parts: HashMap<String, axum::body::Bytes> = HashMap::new();
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break,
+            Err(error) => {
+                return Err(crate::file_sniff::upload_read_failure(
+                    &error,
+                    MAX_FILE_SIZE,
+                ));
+            }
+        };
+        let name = field.name().unwrap_or_default().to_string();
+        let bytes = field
+            .bytes()
+            .await
+            .map_err(|error| crate::file_sniff::upload_read_failure(&error, MAX_FILE_SIZE))?;
+        if name == "meta" {
+            meta = Some(
+                serde_json::from_slice(&bytes)
+                    .map_err(|_| err(StatusCode::BAD_REQUEST, "Invalid upload description"))?,
+            );
+        } else {
+            if parts.len() >= MAX_BATCH_FILES {
+                return Err(err(
+                    StatusCode::BAD_REQUEST,
+                    "Too many images in one request",
+                ));
+            }
+            parts.insert(name, bytes);
+        }
+    }
+    let meta = meta.ok_or_else(|| err(StatusCode::BAD_REQUEST, "Upload description is missing"))?;
+    if !valid_uid(&meta.study.uid) {
+        return Err(err(StatusCode::BAD_REQUEST, "Invalid study identifier"));
+    }
+    if meta.items.is_empty() || meta.items.len() != parts.len() {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "Images do not match the upload description",
+        ));
+    }
+    let mut seen = HashSet::new();
+    let mut images = Vec::with_capacity(meta.items.len());
+    for item in meta.items {
+        if !valid_uid(&item.series_uid) || !valid_uid(&item.sop_uid) {
+            return Err(err(StatusCode::BAD_REQUEST, "Invalid image identifier"));
+        }
+        if !seen.insert(item.sop_uid.clone()) {
+            return Err(err(
+                StatusCode::BAD_REQUEST,
+                "The same image was sent twice",
+            ));
+        }
+        let bytes = parts.remove(&item.part).ok_or_else(|| {
+            err(
+                StatusCode::BAD_REQUEST,
+                "Images do not match the upload description",
+            )
+        })?;
+        if bytes.len() > MAX_FILE_SIZE {
+            return Err(crate::file_sniff::upload_too_large(MAX_FILE_SIZE));
+        }
+        if !is_dicom_file(&bytes) {
+            return Err(coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "imaging_not_dicom",
+                "The file is not a DICOM image",
+            ));
+        }
+        images.push(IncomingImage { meta: item, bytes });
+    }
+    Ok((meta.study, images))
+}
+
+async fn store_batch(
+    state: &AppState,
+    auth: &AuthUser,
+    audit_ctx: &AuditContext,
+    patient_id: Uuid,
+    source: &'static str,
+    multipart: Multipart,
+) -> Result<Json<Value>, Response> {
+    ensure_patient_processing_allows(state, patient_id, "storing medical images").await?;
+    let (study, images) = read_upload(multipart).await?;
+    let batch_bytes: i64 = images.iter().map(|image| image.bytes.len() as i64).sum();
+
+    let stored_total: i64 =
+        sqlx::query_scalar("SELECT COALESCE(SUM(total_bytes), 0)::BIGINT FROM imaging_studies")
+            .fetch_one(&state.db)
+            .await
+            .map_err(|error| internal(error, "sum imaging storage"))?;
+    if stored_total.saturating_add(batch_bytes) > storage_limit_bytes() {
+        return Err(coded(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "imaging_storage_full",
+            "Image storage is full",
+        ));
+    }
+
+    match file_scan::scan_upload_batch(images.iter().map(|image| image.bytes.to_vec()).collect())
+        .await
+    {
+        Ok(FileScanOutcome::Clean) => {}
+        Ok(FileScanOutcome::Skipped) => {
+            tracing::warn!("imaging upload stored without a malware scan (scanner disabled)");
+        }
+        Err(message) => {
+            tracing::warn!(error = %message, "imaging upload refused by the malware scan");
+            return Err(crate::file_sniff::upload_refusal(&message));
+        }
+    }
+
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| internal(error, "begin imaging upload"))?;
+
+    // The same examination from staff and from the patient stays two studies: a patient
+    // upload never opens what staff have not released.
+    let study_row = sqlx::query(
+        r#"INSERT INTO imaging_studies
+               (patient_id, study_instance_uid, study_date, description, institution,
+                source, uploaded_by, patient_visible)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE)
+           ON CONFLICT (patient_id, study_instance_uid, source) DO UPDATE
+           SET updated_at = now(),
+               study_date = COALESCE(imaging_studies.study_date, EXCLUDED.study_date),
+               description = COALESCE(imaging_studies.description, EXCLUDED.description),
+               institution = COALESCE(imaging_studies.institution, EXCLUDED.institution)
+           RETURNING id, (xmax = 0) AS inserted, instance_count"#,
+    )
+    .bind(patient_id)
+    .bind(&study.uid)
+    .bind(parse_study_date(study.date.as_deref()))
+    .bind(clean_text(study.description.as_deref(), 200))
+    .bind(clean_text(study.institution.as_deref(), 200))
+    .bind(source)
+    .bind(auth.user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| internal(error, "upsert imaging study"))?;
+    let study_id: Uuid = study_row.get("id");
+    let study_created: bool = study_row.get("inserted");
+    let existing_count = i64::from(study_row.get::<i32, _>("instance_count"));
+
+    let sop_uids: Vec<String> = images
+        .iter()
+        .map(|image| image.meta.sop_uid.clone())
+        .collect();
+    let already_stored: HashSet<String> = sqlx::query_scalar::<_, String>(
+        "SELECT sop_instance_uid FROM imaging_instances WHERE study_id = $1 AND sop_instance_uid = ANY($2)",
+    )
+    .bind(study_id)
+    .bind(&sop_uids)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|error| internal(error, "load stored imaging instances"))?
+    .into_iter()
+    .collect();
+    let fresh: Vec<IncomingImage> = images
+        .into_iter()
+        .filter(|image| !already_stored.contains(&image.meta.sop_uid))
+        .collect();
+    let duplicates = sop_uids.len() - fresh.len();
+    if existing_count + fresh.len() as i64 > MAX_STUDY_INSTANCES {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "imaging_study_too_large",
+            "The study has too many images",
+        ));
+    }
+
+    let mut series_ids: HashMap<String, Uuid> = HashMap::new();
+    for image in &fresh {
+        if series_ids.contains_key(&image.meta.series_uid) {
+            continue;
+        }
+        let series_id: Uuid = sqlx::query_scalar(
+            r#"INSERT INTO imaging_series
+                   (study_id, series_instance_uid, series_number, modality, description, body_part)
+               VALUES ($1, $2, $3, $4, $5, $6)
+               ON CONFLICT (study_id, series_instance_uid) DO UPDATE
+               SET series_number = COALESCE(imaging_series.series_number, EXCLUDED.series_number)
+               RETURNING id"#,
+        )
+        .bind(study_id)
+        .bind(&image.meta.series_uid)
+        .bind(image.meta.series_number)
+        .bind(clean_text(image.meta.modality.as_deref(), 16))
+        .bind(clean_text(image.meta.series_description.as_deref(), 200))
+        .bind(clean_text(image.meta.body_part.as_deref(), 64))
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|error| internal(error, "upsert imaging series"))?;
+        series_ids.insert(image.meta.series_uid.clone(), series_id);
+    }
+
+    // Files first, rows second: a failure removes the files written by this request.
+    let planned: Vec<(String, axum::body::Bytes)> = fresh
+        .iter()
+        .map(|image| {
+            (
+                format!("{study_id}/{}", Uuid::new_v4()),
+                image.bytes.clone(),
+            )
+        })
+        .collect();
+    let keys: Vec<String> = planned.iter().map(|(key, _)| key.clone()).collect();
+    let written = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let folder = FsPath::new(IMAGING_DIR).join(study_id.to_string());
+        std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+        for (key, bytes) in &planned {
+            let path = imaging_path(key).ok_or_else(|| "unsafe imaging storage key".to_string())?;
+            let sealed = seal_document_bytes(bytes)?;
+            write_private(&path, &sealed).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    })
+    .await;
+    let stored = async {
+        match written {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return Err(internal(error, "write imaging files")),
+            Err(error) => return Err(internal(error, "write imaging files task")),
+        }
+        let mut stored_keys = Vec::with_capacity(fresh.len());
+        let mut stored_bytes = 0_i64;
+        for (image, key) in fresh.iter().zip(&keys) {
+            let inserted = sqlx::query(
+                r#"INSERT INTO imaging_instances
+                       (study_id, series_id, sop_instance_uid, instance_number, storage_key, file_size)
+                   VALUES ($1, $2, $3, $4, $5, $6)
+                   ON CONFLICT (study_id, sop_instance_uid) DO NOTHING"#,
+            )
+            .bind(study_id)
+            .bind(series_ids[&image.meta.series_uid])
+            .bind(&image.meta.sop_uid)
+            .bind(image.meta.instance_number)
+            .bind(key)
+            .bind(image.bytes.len() as i64)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| internal(error, "insert imaging instance"))?;
+            if inserted.rows_affected() == 1 {
+                stored_keys.push(key.clone());
+                stored_bytes += image.bytes.len() as i64;
+            }
+        }
+        sqlx::query(
+            r#"UPDATE imaging_studies
+               SET instance_count = instance_count + $2, total_bytes = total_bytes + $3, updated_at = now()
+               WHERE id = $1"#,
+        )
+        .bind(study_id)
+        .bind(stored_keys.len() as i32)
+        .bind(stored_bytes)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| internal(error, "update imaging study totals"))?;
+        if study_created {
+            audit::write_in_transaction(
+                &mut tx,
+                &audit::domain_event(
+                    "imaging_study_created",
+                    Some(auth.user_id),
+                    AUDIT_ENTITY,
+                    Some(study_id),
+                    json!({ "patient_id": patient_id, "uploaded_by": source }),
+                ),
+            )
+            .await
+            .map_err(|error| internal(error, "audit imaging study"))?;
+        }
+        tx.commit()
+            .await
+            .map_err(|error| internal(error, "commit imaging upload"))?;
+        Ok(stored_keys)
+    }
+    .await;
+
+    let stored_keys = match stored {
+        Ok(stored_keys) => stored_keys,
+        Err(response) => {
+            remove_imaging_blobs(&keys).await;
+            return Err(response);
+        }
+    };
+    // Images another request stored a moment earlier lost the race: drop their files.
+    let stored_set: HashSet<&String> = stored_keys.iter().collect();
+    let orphaned: Vec<String> = keys
+        .iter()
+        .filter(|key| !stored_set.contains(key))
+        .cloned()
+        .collect();
+    if !orphaned.is_empty() {
+        remove_imaging_blobs(&orphaned).await;
+    }
+
+    audit_ctx.set_action("imaging_upload");
+    audit_ctx.set_entity(AUDIT_ENTITY, study_id);
+    audit_ctx.set_context(json!({
+        "patient_id": patient_id,
+        "stored": stored_keys.len(),
+        "duplicates": duplicates + orphaned.len(),
+        "uploaded_by": source,
+    }));
+    Ok(Json(json!({
+        "study_id": study_id,
+        "stored": stored_keys.len(),
+        "duplicates": duplicates + orphaned.len(),
+    })))
+}
+
+async fn upload_staff(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Extension(audit_ctx): Extension<AuditContext>,
+    Path(patient_id): Path<Uuid>,
+    multipart: Multipart,
+) -> Result<Json<Value>, Response> {
+    require_staff_write(&state, &auth, patient_id).await?;
+    store_batch(&state, &auth, &audit_ctx, patient_id, "staff", multipart).await
+}
+
+async fn upload_portal(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Extension(audit_ctx): Extension<AuditContext>,
+    multipart: Multipart,
+) -> Result<Json<Value>, Response> {
+    auth.require_exact_role(&[Role::Patient])?;
+    let patient_id = resolve_self_patient_id(&state, &auth).await?;
+    store_batch(&state, &auth, &audit_ctx, patient_id, "patient", multipart).await
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+async fn list_studies(
+    state: &AppState,
+    patient_id: Uuid,
+    for_patient: bool,
+) -> Result<Json<Value>, Response> {
+    // A patient sees what staff released and what the patient uploaded.
+    let rows = sqlx::query(
+        r#"SELECT s.id, s.study_date, s.description, s.institution, s.source,
+                  s.patient_visible, s.instance_count, s.total_bytes, s.created_at,
+                  u.name AS uploaded_by_name,
+                  (SELECT COUNT(*) FROM imaging_series se WHERE se.study_id = s.id) AS series_count,
+                  (SELECT COALESCE(array_agg(DISTINCT se.modality ORDER BY se.modality)
+                                   FILTER (WHERE se.modality IS NOT NULL), '{}')
+                   FROM imaging_series se WHERE se.study_id = s.id) AS modalities
+           FROM imaging_studies s
+           LEFT JOIN users u ON u.id = s.uploaded_by
+           WHERE s.patient_id = $1
+             AND (NOT $2 OR s.patient_visible OR s.source = 'patient')
+           ORDER BY s.study_date DESC NULLS LAST, s.created_at DESC"#,
+    )
+    .bind(patient_id)
+    .bind(for_patient)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| internal(error, "list imaging studies"))?;
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let mut item = json!({
+                "id": row.get::<Uuid, _>("id"),
+                "study_date": row.get::<Option<NaiveDate>, _>("study_date"),
+                "description": row.get::<Option<String>, _>("description"),
+                "institution": row.get::<Option<String>, _>("institution"),
+                "modalities": row.get::<Vec<String>, _>("modalities"),
+                "series_count": row.get::<i64, _>("series_count"),
+                "instance_count": row.get::<i32, _>("instance_count"),
+                "total_bytes": row.get::<i64, _>("total_bytes"),
+                "uploaded_by_patient": row.get::<String, _>("source") == "patient",
+                "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339(),
+            });
+            if !for_patient {
+                item["patient_visible"] = json!(row.get::<bool, _>("patient_visible"));
+                item["uploaded_by_name"] = json!(row.get::<Option<String>, _>("uploaded_by_name"));
+            }
+            item
+        })
+        .collect();
+    let count = items.len();
+    Ok(Json(json!({ "items": items, "count": count })))
+}
+
+async fn study_detail(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Uuid,
+    study_id: Uuid,
+    for_patient: bool,
+) -> Result<Json<Value>, Response> {
+    let study = sqlx::query(
+        r#"SELECT s.id, s.study_date, s.description, s.institution
+           FROM imaging_studies s
+           WHERE s.id = $1 AND s.patient_id = $2
+             AND (NOT $3 OR s.patient_visible OR s.source = 'patient')"#,
+    )
+    .bind(study_id)
+    .bind(patient_id)
+    .bind(for_patient)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| internal(error, "load imaging study"))?
+    .ok_or_else(|| err(StatusCode::NOT_FOUND, "Study not found"))?;
+
+    let rows = sqlx::query(
+        r#"SELECT se.id AS series_id, se.series_number, se.modality, se.description, se.body_part,
+                  i.id AS instance_id
+           FROM imaging_series se
+           JOIN imaging_instances i ON i.series_id = se.id
+           WHERE se.study_id = $1
+           ORDER BY se.series_number NULLS LAST, se.created_at, se.id,
+                    i.instance_number NULLS LAST, i.sop_instance_uid"#,
+    )
+    .bind(study_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| internal(error, "load imaging series"))?;
+    let mut series: Vec<Value> = Vec::new();
+    let mut current: Option<Uuid> = None;
+    for row in &rows {
+        let series_id: Uuid = row.get("series_id");
+        if current != Some(series_id) {
+            current = Some(series_id);
+            series.push(json!({
+                "id": series_id,
+                "series_number": row.get::<Option<i32>, _>("series_number"),
+                "modality": row.get::<Option<String>, _>("modality"),
+                "description": row.get::<Option<String>, _>("description"),
+                "body_part": row.get::<Option<String>, _>("body_part"),
+                "instance_ids": [],
+            }));
+        }
+        if let Some(Value::Array(ids)) = series
+            .last_mut()
+            .and_then(|item| item.get_mut("instance_ids"))
+        {
+            ids.push(json!(row.get::<Uuid, _>("instance_id")));
+        }
+    }
+
+    // One record per opened study, not one per image: who looked at which examination.
+    let event = audit::domain_event(
+        "imaging_study_opened",
+        Some(auth.user_id),
+        AUDIT_ENTITY,
+        Some(study_id),
+        json!({
+            "patient_id": patient_id,
+            "opened_by": if for_patient { "patient" } else { "staff" },
+        }),
+    );
+    let mut conn = state
+        .db
+        .acquire()
+        .await
+        .map_err(|error| internal(error, "record imaging study view"))?;
+    audit::write_in_transaction(&mut conn, &event)
+        .await
+        .map_err(|error| internal(error, "record imaging study view"))?;
+
+    Ok(Json(json!({
+        "id": study.get::<Uuid, _>("id"),
+        "study_date": study.get::<Option<NaiveDate>, _>("study_date"),
+        "description": study.get::<Option<String>, _>("description"),
+        "institution": study.get::<Option<String>, _>("institution"),
+        "series": series,
+    })))
+}
+
+async fn list_staff(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(patient_id): Path<Uuid>,
+) -> Result<Json<Value>, Response> {
+    require_staff_read(&state, &auth, patient_id).await?;
+    list_studies(&state, patient_id, false).await
+}
+
+async fn detail_staff(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((patient_id, study_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>, Response> {
+    require_staff_read(&state, &auth, patient_id).await?;
+    study_detail(&state, &auth, patient_id, study_id, false).await
+}
+
+async fn list_portal(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+) -> Result<Json<Value>, Response> {
+    auth.require_exact_role(&[Role::Patient])?;
+    let patient_id = resolve_self_patient_id(&state, &auth).await?;
+    list_studies(&state, patient_id, true).await
+}
+
+async fn detail_portal(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(study_id): Path<Uuid>,
+) -> Result<Json<Value>, Response> {
+    auth.require_exact_role(&[Role::Patient])?;
+    let patient_id = resolve_self_patient_id(&state, &auth).await?;
+    study_detail(&state, &auth, patient_id, study_id, true).await
+}
+
+/// One image file for the viewer. The same address serves staff and the patient; the
+/// study it belongs to decides who may load it.
+async fn instance_file(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(instance_id): Path<Uuid>,
+) -> Result<Response, Response> {
+    let is_patient = auth.role == Role::Patient;
+    if !is_patient {
+        require_clinical_record_access(&auth)?;
+    }
+    let row = sqlx::query(
+        r#"SELECT i.storage_key, s.patient_id,
+                  (s.patient_visible OR s.source = 'patient') AS patient_may_see
+           FROM imaging_instances i
+           JOIN imaging_studies s ON s.id = i.study_id
+           WHERE i.id = $1"#,
+    )
+    .bind(instance_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| internal(error, "load imaging instance"))?
+    .ok_or_else(|| err(StatusCode::NOT_FOUND, "Image not found"))?;
+    let patient_id: Uuid = row.get("patient_id");
+    if is_patient {
+        let own_patient_id = resolve_self_patient_id(&state, &auth).await?;
+        if own_patient_id != patient_id || !row.get::<bool, _>("patient_may_see") {
+            return Err(err(StatusCode::NOT_FOUND, "Image not found"));
+        }
+    } else if !has_patient_access(&state, &auth, patient_id).await? {
+        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+    }
+
+    let path = imaging_path(&row.get::<String, _>("storage_key"))
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, "Image not found"))?;
+    let sealed = tokio::fs::read(&path).await.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            err(StatusCode::NOT_FOUND, "Image not found")
+        } else {
+            internal(error, "read imaging file")
+        }
+    })?;
+    let bytes = tokio::task::spawn_blocking(move || open_document_bytes(sealed))
+        .await
+        .map_err(|error| internal(error, "open imaging file task"))?
+        .map_err(|error| internal(error, "open imaging file"))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/dicom"),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+// ---------------------------------------------------------------------------
+// Release to the patient, delete
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct VisibilityInput {
+    visible: bool,
+}
+
+async fn set_patient_visibility(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((patient_id, study_id)): Path<(Uuid, Uuid)>,
+    Json(input): Json<VisibilityInput>,
+) -> Result<Json<Value>, Response> {
+    require_staff_write(&state, &auth, patient_id).await?;
+    ensure_patient_processing_allows(&state, patient_id, "releasing medical images").await?;
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| internal(error, "begin imaging visibility"))?;
+    let changed = sqlx::query(
+        r#"UPDATE imaging_studies
+           SET patient_visible = $3, patient_visible_changed_at = now(),
+               patient_visible_changed_by = $4, updated_at = now()
+           WHERE id = $1 AND patient_id = $2 AND patient_visible IS DISTINCT FROM $3"#,
+    )
+    .bind(study_id)
+    .bind(patient_id)
+    .bind(input.visible)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| internal(error, "update imaging visibility"))?;
+    if changed.rows_affected() == 0 {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM imaging_studies WHERE id = $1 AND patient_id = $2)",
+        )
+        .bind(study_id)
+        .bind(patient_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|error| internal(error, "check imaging study"))?;
+        if !exists {
+            return Err(err(StatusCode::NOT_FOUND, "Study not found"));
+        }
+    } else {
+        audit::write_in_transaction(
+            &mut tx,
+            &audit::domain_event(
+                if input.visible {
+                    "imaging_study_released_to_patient"
+                } else {
+                    "imaging_study_hidden_from_patient"
+                },
+                Some(auth.user_id),
+                AUDIT_ENTITY,
+                Some(study_id),
+                json!({ "patient_id": patient_id }),
+            ),
+        )
+        .await
+        .map_err(|error| internal(error, "audit imaging visibility"))?;
+    }
+    tx.commit()
+        .await
+        .map_err(|error| internal(error, "commit imaging visibility"))?;
+    Ok(Json(
+        json!({ "id": study_id, "patient_visible": input.visible }),
+    ))
+}
+
+async fn delete_study(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((patient_id, study_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>, Response> {
+    require_staff_write(&state, &auth, patient_id).await?;
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| internal(error, "begin imaging delete"))?;
+    let keys: Vec<String> = sqlx::query_scalar(
+        r#"SELECT i.storage_key
+           FROM imaging_instances i
+           JOIN imaging_studies s ON s.id = i.study_id
+           WHERE s.id = $1 AND s.patient_id = $2"#,
+    )
+    .bind(study_id)
+    .bind(patient_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|error| internal(error, "load imaging files"))?;
+    let deleted = sqlx::query("DELETE FROM imaging_studies WHERE id = $1 AND patient_id = $2")
+        .bind(study_id)
+        .bind(patient_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| internal(error, "delete imaging study"))?;
+    if deleted.rows_affected() == 0 {
+        return Err(err(StatusCode::NOT_FOUND, "Study not found"));
+    }
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "imaging_study_deleted",
+            Some(auth.user_id),
+            AUDIT_ENTITY,
+            Some(study_id),
+            json!({ "patient_id": patient_id, "image_count": keys.len() }),
+        ),
+    )
+    .await
+    .map_err(|error| internal(error, "audit imaging delete"))?;
+    tx.commit()
+        .await
+        .map_err(|error| internal(error, "commit imaging delete"))?;
+    remove_imaging_blobs(&keys).await;
+    Ok(Json(json!({ "deleted": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_keys_never_leave_the_imaging_folder() {
+        let study = Uuid::new_v4();
+        let image = Uuid::new_v4();
+        let path = imaging_path(&format!("{study}/{image}")).unwrap();
+        assert!(path.starts_with(IMAGING_DIR));
+        for unsafe_key in [
+            "",
+            "a/b",
+            "../x",
+            &format!("{study}/../{image}"),
+            &format!("{study}"),
+        ] {
+            assert!(imaging_path(unsafe_key).is_none(), "{unsafe_key}");
+        }
+    }
+
+    #[test]
+    fn only_files_with_the_dicom_marker_are_accepted() {
+        let mut file = vec![0_u8; 128];
+        file.extend_from_slice(b"DICM");
+        assert!(is_dicom_file(&file));
+        assert!(!is_dicom_file(b"MZ not an image"));
+        assert!(!is_dicom_file(&[0_u8; 131]));
+    }
+
+    #[test]
+    fn identifiers_and_dates_from_the_browser_are_checked() {
+        assert!(valid_uid("1.2.840.10008.5.1.4.1.1.2"));
+        assert!(!valid_uid(""));
+        assert!(!valid_uid("1.2/../3"));
+        assert!(!valid_uid(&"1".repeat(65)));
+        assert_eq!(
+            parse_study_date(Some("20261112")),
+            NaiveDate::from_ymd_opt(2026, 11, 12)
+        );
+        assert_eq!(parse_study_date(Some("nonsense")), None);
+        assert_eq!(
+            clean_text(Some("  CT\u{0} Thorax \n"), 200).as_deref(),
+            Some("CT Thorax")
+        );
+    }
+}

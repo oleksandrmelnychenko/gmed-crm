@@ -1,0 +1,524 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { FolderOpen, LoaderCircle, ScanLine, Trash2, Upload } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
+import { SectionHeading } from "@/components/ui/section-heading";
+import { StatusChip } from "@/components/ui/status-chip";
+import { toast } from "@/components/ui/toast";
+import { ApiRequestError } from "@/lib/api";
+import { formatAppDate } from "@/lib/app-time-zone";
+import { cn } from "@/lib/utils";
+
+import { dicomImageId, setDicomRequestHeaders } from "./cornerstone-runtime";
+import { filesFromDrop } from "./dicom-intake";
+import type { DicomViewerSeries, DicomViewerText } from "./dicom-stack-viewer";
+import {
+  deleteImagingStudy,
+  fetchImagingStudies,
+  fetchImagingStudy,
+  imagingInstanceUrl,
+  imagingRequestHeaders,
+  setImagingStudyPatientVisible,
+  uploadImagingFiles,
+  type ImagingScope,
+  type ImagingStudy,
+  type ImagingUploadState,
+} from "./imaging-api";
+
+const LazyDicomStackViewer = lazy(async () => {
+  const mod = await import("./dicom-stack-viewer");
+  return { default: mod.DicomStackViewer };
+});
+
+export interface ImagingPanelText {
+  title: string;
+  empty: string;
+  loadFailed: string;
+  upload: string;
+  uploadTitle: string;
+  dropHere: string;
+  pickFiles: string;
+  pickFolder: string;
+  reading: string;
+  stored: string;
+  duplicates: string;
+  skipped: string;
+  tooLarge: string;
+  nothingFound: string;
+  uploadFailed: string;
+  storageFull: string;
+  cancel: string;
+  close: string;
+  open: string;
+  study: string;
+  images: string;
+  megabytes: string;
+  uploadedByPatient: string;
+  showToPatient: string;
+  visibilityFailed: string;
+  remove: string;
+  removeTitle: string;
+  removeConfirm: string;
+  removing: string;
+  removeFailed: string;
+  birthDateTitle: string;
+  birthDateOnDisc: string;
+  birthDateContinue: string;
+  seriesLabel: string;
+  viewer: DicomViewerText;
+}
+
+function megabytes(bytes: number, unit: string) {
+  const value = bytes / (1024 * 1024);
+  return `${(value >= 10 ? value.toFixed(0) : value.toFixed(1)).replace(".", ",")} ${unit}`;
+}
+
+function digitsOnly(value: string | null | undefined) {
+  return (value ?? "").replace(/\D/g, "").slice(0, 8);
+}
+
+function errorText(error: unknown, text: ImagingPanelText, fallback: string) {
+  if (error instanceof ApiRequestError) {
+    if (error.code === "imaging_storage_full" || error.body?.error === "imaging_storage_full") {
+      return text.storageFull;
+    }
+    if (error.message) return error.message;
+  }
+  return fallback;
+}
+
+type UploadPhase =
+  | { step: "pick" }
+  | { step: "running"; state: ImagingUploadState }
+  | { step: "done"; state: ImagingUploadState }
+  | { step: "failed"; message: string };
+
+export function ImagingStudiesPanel({
+  patientId,
+  patientBirthDate,
+  canManage = false,
+  canUpload,
+  text,
+}: {
+  /** Staff view of this patient; omit in the patient's own cabinet. */
+  patientId?: string;
+  patientBirthDate?: string | null;
+  canManage?: boolean;
+  canUpload: boolean;
+  text: ImagingPanelText;
+}) {
+  const scope = useMemo<ImagingScope>(
+    () => (patientId ? { kind: "staff", patientId } : { kind: "portal" }),
+    [patientId],
+  );
+  const [studies, setStudies] = useState<ImagingStudy[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [uploadPhase, setUploadPhase] = useState<UploadPhase | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [viewer, setViewer] = useState<{ title: string; series: DicomViewerSeries[] } | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [busyVisibilityId, setBusyVisibilityId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ImagingStudy | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [birthDateQuestion, setBirthDateQuestion] = useState<{
+    date: string;
+    answer: (accepted: boolean) => void;
+  } | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const filesInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchImagingStudies(scope, controller.signal)
+      .then((items) => {
+        setStudies(items);
+        setLoadFailed(false);
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setLoadFailed(true);
+        setLoaded(true);
+      });
+    return () => controller.abort();
+  }, [scope, reloadKey]);
+
+  useEffect(() => () => uploadAbortRef.current?.abort(), []);
+
+  const studyTitle = (study: ImagingStudy) =>
+    study.description?.trim() || study.modalities.join(" · ") || text.study;
+
+  const startUpload = async (files: File[]) => {
+    if (files.length === 0) return;
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    setUploadPhase({ step: "running", state: { read: 0, skipped: 0, tooLarge: 0, stored: 0, duplicates: 0 } });
+    const expectedBirthDate = digitsOnly(patientBirthDate);
+    try {
+      const state = await uploadImagingFiles(scope, files, {
+        signal: controller.signal,
+        onState: (next) => setUploadPhase({ step: "running", state: next }),
+        confirmBirthDate: expectedBirthDate
+          ? (dicomBirthDate) => {
+              const found = digitsOnly(dicomBirthDate);
+              if (found.length !== 8 || found === expectedBirthDate) return Promise.resolve(true);
+              return new Promise<boolean>((resolve) => {
+                setBirthDateQuestion({
+                  date: `${found.slice(6, 8)}.${found.slice(4, 6)}.${found.slice(0, 4)}`,
+                  answer: resolve,
+                });
+              });
+            }
+          : undefined,
+      });
+      setUploadPhase({ step: "done", state });
+    } catch (error) {
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+        setUploadPhase(null);
+      } else {
+        setUploadPhase({ step: "failed", message: errorText(error, text, text.uploadFailed) });
+      }
+    } finally {
+      uploadAbortRef.current = null;
+      setReloadKey((value) => value + 1);
+    }
+  };
+
+  const closeUpload = () => {
+    uploadAbortRef.current?.abort();
+    setUploadPhase(null);
+    setDragOver(false);
+  };
+
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragOver(false);
+    void filesFromDrop(event.dataTransfer).then(startUpload);
+  };
+
+  const openStudy = async (study: ImagingStudy) => {
+    setOpeningId(study.id);
+    try {
+      const detail = await fetchImagingStudy(scope, study.id);
+      setDicomRequestHeaders(imagingRequestHeaders);
+      const series = detail.series
+        .filter((item) => item.instance_ids.length > 0)
+        .map((item, index) => ({
+          id: item.id,
+          label: item.description?.trim() || `${text.seriesLabel} ${item.series_number ?? index + 1}`,
+          detail: [item.modality, item.body_part, `${text.images}: ${item.instance_ids.length}`]
+            .filter(Boolean)
+            .join(" · "),
+          imageIds: item.instance_ids.map((id) => dicomImageId(imagingInstanceUrl(id))),
+        }));
+      setViewer({ title: studyTitle(study), series });
+    } catch (error) {
+      toast.error(errorText(error, text, text.loadFailed));
+    } finally {
+      setOpeningId(null);
+    }
+  };
+
+  const toggleVisibility = async (study: ImagingStudy, visible: boolean) => {
+    if (!patientId) return;
+    setBusyVisibilityId(study.id);
+    try {
+      await setImagingStudyPatientVisible(patientId, study.id, visible);
+      setStudies((items) =>
+        items.map((item) => (item.id === study.id ? { ...item, patient_visible: visible } : item)),
+      );
+    } catch (error) {
+      toast.error(errorText(error, text, text.visibilityFailed));
+    } finally {
+      setBusyVisibilityId(null);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!patientId || !deleteTarget) return;
+    setDeleting(true);
+    try {
+      await deleteImagingStudy(patientId, deleteTarget.id);
+      setStudies((items) => items.filter((item) => item.id !== deleteTarget.id));
+      setDeleteTarget(null);
+    } catch (error) {
+      toast.error(errorText(error, text, text.removeFailed));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const uploadState = uploadPhase && "state" in uploadPhase ? uploadPhase.state : null;
+  const nothingFound =
+    uploadPhase?.step === "done" && uploadPhase.state.stored + uploadPhase.state.duplicates === 0;
+
+  return (
+    <section data-testid="imaging-studies" className="overflow-hidden rounded-xl border border-border/70 bg-card">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h3 className="min-w-0 break-words text-sm font-semibold tracking-tight text-foreground">
+            <SectionHeading icon={ScanLine}>{text.title}</SectionHeading>
+          </h3>
+          <Badge variant="outline" className="rounded-full bg-background text-[11px] tabular-nums">
+            {studies.length}
+          </Badge>
+        </div>
+        {canUpload ? (
+          <Button
+            type="button"
+            size="sm"
+            className="h-8 rounded-lg"
+            data-testid="imaging-upload-open"
+            onClick={() => setUploadPhase({ step: "pick" })}
+          >
+            <Upload aria-hidden="true" className="size-3.5" />
+            {text.upload}
+          </Button>
+        ) : null}
+      </header>
+
+      <div className="space-y-2 p-3">
+        {loadFailed ? <p role="alert" className="text-xs text-destructive">{text.loadFailed}</p> : null}
+        {loaded && !loadFailed && studies.length === 0 ? (
+          <p className="px-1 py-4 text-center text-xs text-muted-foreground">{text.empty}</p>
+        ) : null}
+        {studies.map((study) => (
+          <div
+            key={study.id}
+            data-testid="imaging-study"
+            className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border/60 bg-background px-3 py-2"
+          >
+            <div className="min-w-0 flex-1 basis-72 space-y-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                  {formatAppDate(study.study_date ?? study.created_at)}
+                </span>
+                <span className="min-w-0 max-w-full break-words text-sm font-medium text-foreground">
+                  {studyTitle(study)}
+                </span>
+                {study.modalities.map((modality) => (
+                  <StatusChip key={modality} tone="neutral">{modality}</StatusChip>
+                ))}
+                {study.uploaded_by_patient ? (
+                  <StatusChip tone="info">{text.uploadedByPatient}</StatusChip>
+                ) : null}
+              </div>
+              <p className="min-w-0 break-words text-xs text-muted-foreground">
+                {[
+                  study.institution,
+                  `${text.images}: ${study.instance_count}`,
+                  megabytes(study.total_bytes, text.megabytes),
+                  study.uploaded_by_patient ? null : study.uploaded_by_name,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {patientId && !study.uploaded_by_patient ? (
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
+                  <input
+                    type="checkbox"
+                    data-testid="imaging-show-to-patient"
+                    className="size-4 accent-primary"
+                    checked={Boolean(study.patient_visible)}
+                    disabled={!canManage || busyVisibilityId === study.id}
+                    onChange={(event) => void toggleVisibility(study, event.target.checked)}
+                  />
+                  {text.showToPatient}
+                </label>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 rounded-lg"
+                data-testid="imaging-open"
+                disabled={openingId !== null || study.instance_count === 0}
+                onClick={() => void openStudy(study)}
+              >
+                {openingId === study.id ? (
+                  <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
+                ) : null}
+                {text.open}
+              </Button>
+              {patientId && canManage ? (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={text.remove}
+                  title={text.remove}
+                  data-testid="imaging-delete"
+                  onClick={() => setDeleteTarget(study)}
+                >
+                  <Trash2 aria-hidden="true" className="size-4" />
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {uploadPhase ? (
+        <Dialog open dirty={false} onOpenChange={(open) => (open ? undefined : closeUpload())}>
+          <DialogContent className="sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>{text.uploadTitle}</DialogTitle>
+            </DialogHeader>
+            {uploadPhase.step === "pick" ? (
+              <div
+                data-testid="imaging-drop-zone"
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={onDrop}
+                className={cn(
+                  "flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-4 py-8 text-center",
+                  dragOver && "border-primary bg-primary/5",
+                )}
+              >
+                <p className="text-sm text-muted-foreground">{text.dropHere}</p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button type="button" size="sm" onClick={() => folderInputRef.current?.click()}>
+                    <FolderOpen aria-hidden="true" className="size-3.5" />
+                    {text.pickFolder}
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => filesInputRef.current?.click()}>
+                    {text.pickFiles}
+                  </Button>
+                </div>
+                <input
+                  ref={filesInputRef}
+                  type="file"
+                  multiple
+                  hidden
+                  data-testid="imaging-files-input"
+                  onChange={(event) => void startUpload(Array.from(event.target.files ?? []))}
+                />
+                <input
+                  ref={folderInputRef}
+                  type="file"
+                  multiple
+                  hidden
+                  {...{ webkitdirectory: "" }}
+                  onChange={(event) => void startUpload(Array.from(event.target.files ?? []))}
+                />
+              </div>
+            ) : null}
+            {uploadPhase.step === "failed" ? (
+              <p role="alert" className="text-sm text-destructive">{uploadPhase.message}</p>
+            ) : null}
+            {uploadState ? (
+              <div className="space-y-3" data-testid="imaging-upload-progress" data-step={uploadPhase.step}>
+                {uploadPhase.step === "running" ? (
+                  <div className="space-y-1.5">
+                    <p className="text-xs text-muted-foreground">{text.reading}</p>
+                    <div
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(uploadState.read * 100)}
+                      className="h-1.5 overflow-hidden rounded-full bg-muted"
+                    >
+                      <div
+                        className="h-full rounded-full bg-primary transition-[width]"
+                        style={{ width: `${Math.round(uploadState.read * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+                {nothingFound ? (
+                  <p role="alert" className="text-sm text-destructive">{text.nothingFound}</p>
+                ) : null}
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                  {(
+                    [
+                      [text.stored, uploadState.stored],
+                      [text.duplicates, uploadState.duplicates],
+                      [text.skipped, uploadState.skipped],
+                      [text.tooLarge, uploadState.tooLarge],
+                    ] as const
+                  )
+                    .filter(([, value], index) => index === 0 || value > 0)
+                    .map(([label, value]) => (
+                      <div key={label} className="contents">
+                        <dt className="text-muted-foreground">{label}</dt>
+                        <dd className="tabular-nums text-foreground">{value}</dd>
+                      </div>
+                    ))}
+                </dl>
+              </div>
+            ) : null}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={closeUpload}>
+                {uploadPhase.step === "done" || uploadPhase.step === "failed" ? text.close : text.cancel}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+
+      {viewer ? (
+        <Dialog open onOpenChange={(open) => (open ? undefined : setViewer(null))}>
+          <DialogContent className="flex h-[94dvh] w-[96vw] max-w-none flex-col gap-3 sm:max-w-none">
+            <DialogHeader>
+              <DialogTitle>{viewer.title}</DialogTitle>
+            </DialogHeader>
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center">
+                  <LoaderCircle aria-hidden="true" className="size-6 animate-spin text-muted-foreground" />
+                </div>
+              }
+            >
+              <LazyDicomStackViewer series={viewer.series} text={text.viewer} className="min-h-0 flex-1" />
+            </Suspense>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+
+      {deleteTarget ? (
+        <DirtyDismissConfirmDialog
+          open
+          title={text.removeTitle}
+          message={`${formatAppDate(deleteTarget.study_date ?? deleteTarget.created_at)} · ${studyTitle(deleteTarget)}`}
+          cancelLabel={text.cancel}
+          confirmLabel={deleting ? text.removing : text.removeConfirm}
+          confirmDisabled={deleting}
+          destructive
+          onCancel={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+          onConfirm={() => void confirmDelete()}
+        />
+      ) : null}
+
+      {birthDateQuestion ? (
+        <DirtyDismissConfirmDialog
+          open
+          title={text.birthDateTitle}
+          message={`${text.birthDateOnDisc}: ${birthDateQuestion.date}`}
+          cancelLabel={text.cancel}
+          confirmLabel={text.birthDateContinue}
+          onCancel={() => {
+            birthDateQuestion.answer(false);
+            setBirthDateQuestion(null);
+          }}
+          onConfirm={() => {
+            birthDateQuestion.answer(true);
+            setBirthDateQuestion(null);
+          }}
+        />
+      ) : null}
+    </section>
+  );
+}

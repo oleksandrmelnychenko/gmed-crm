@@ -80,6 +80,7 @@ export const ru = {
   nav_portal_overview: "Обзор",
   nav_my_medical_record: "Медицинская карта",
   nav_my_lab_results: "Анализы",
+  nav_my_imaging: "Снимки",
   nav_portal_group_patient: "Пациент",
   nav_portal_group_coordination: "Сопровождение",
   nav_portal_group_finance: "Финансы",

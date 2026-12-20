@@ -110,6 +110,12 @@ const PatientLabResultsPage = lazy(() =>
   })),
 );
 
+const PatientImagingPage = lazy(() =>
+  import("@/pages/patients/portal-imaging-page").then((module) => ({
+    default: module.PatientImagingPage,
+  })),
+);
+
 const PatientSubscriptionsPage = lazy(() =>
   import("@/pages/patients/portal-subscriptions-page").then((module) => ({
     default: module.PatientSubscriptionsPage,
@@ -567,6 +573,7 @@ const appRoutes = createRoutesFromElements(
       <Route path="recommendations" element={<PatientRecommendationsPage />} />
       <Route path="medical-record" element={<PatientMedicalRecordPage />} />
       <Route path="lab-results" element={<PatientLabResultsPage />} />
+      <Route path="imaging" element={<PatientImagingPage />} />
       <Route path="subscriptions" element={<PatientSubscriptionsPage />} />
       <Route path="providers" element={<ProvidersPage />} />
       <Route path="providers/:id" element={<ProviderDetailPage />} />

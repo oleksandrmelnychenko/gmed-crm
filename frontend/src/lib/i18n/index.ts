@@ -71,6 +71,7 @@ export interface Translations
   nav_portal_overview: string;
   nav_my_medical_record: string;
   nav_my_lab_results: string;
+  nav_my_imaging: string;
   nav_portal_group_patient: string;
   nav_portal_group_coordination: string;
   nav_portal_group_finance: string;
