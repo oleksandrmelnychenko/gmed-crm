@@ -468,7 +468,7 @@ export function ImagingStudiesPanel({
       ) : null}
 
       {viewer ? (
-        <Dialog open onOpenChange={(open) => (open ? undefined : setViewer(null))}>
+        <Dialog open dirty={false} onOpenChange={(open) => (open ? undefined : setViewer(null))}>
           <DialogContent className="flex h-[94dvh] w-[96vw] max-w-none flex-col gap-3 sm:max-w-none">
             <DialogHeader>
               <DialogTitle>{viewer.title}</DialogTitle>
