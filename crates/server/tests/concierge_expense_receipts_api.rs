@@ -585,7 +585,8 @@ async fn a_receipt_of_another_vendor_is_not_booked_on_the_service_partner() {
             "POST",
             &format!("/api/v1/tasks/{task_id}/expenses/{expense_id}/post"),
             &billing,
-            Some(json!({ "request_id": Uuid::new_v4() })),
+            // Naming the task's own partner does not get around the refusal.
+            Some(json!({ "request_id": Uuid::new_v4(), "provider_id": partner_id })),
         )
         .await;
         assert_eq!(status, expected, "{vendor} / {paid_by}: {posted}");

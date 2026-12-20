@@ -279,7 +279,7 @@ describe("patient surface access helpers", () => {
     expect(canViewPatientOperationalSurface("concierge")).toBe(true);
     expect(canViewPatientAssignmentsSurface("concierge")).toBe(true);
     expect(canViewPatientAppointmentsSurface("concierge")).toBe(true);
-    expect(canViewPatientCareHistorySurface("concierge")).toBe(false);
+    expect(canViewPatientCareHistorySurface("concierge")).toBe(true);
     expect(canViewPatientDocumentsSurface("concierge")).toBe(true);
     expect(canOpenPatientDocumentsWorkspace("concierge")).toBe(true);
     expect(canViewPatientClinicalProfile("concierge")).toBe(false);
@@ -639,7 +639,7 @@ describe("normalizePatientDetailTab", () => {
     ).toBe("profile");
   });
 
-  it("opens the appointments tab to Concierge but keeps orders and the timeline closed", () => {
+  it("opens the appointments, orders and timeline tabs to Concierge (owner 2026-12-20)", () => {
     const conciergeAccess = {
       canViewOperationalSurface: canViewPatientOperationalSurface("concierge"),
       canViewCareHistory: canViewPatientCareHistorySurface("concierge"),
@@ -652,8 +652,9 @@ describe("normalizePatientDetailTab", () => {
     expect(normalizePatientDetailTab("relations", conciergeAccess)).toBe("relations");
     expect(normalizePatientDetailTab("documents", conciergeAccess)).toBe("documents");
     expect(normalizePatientDetailTab("appointments", conciergeAccess)).toBe("appointments");
-    expect(normalizePatientDetailTab("orders", conciergeAccess)).toBe("profile");
-    expect(normalizePatientDetailTab("timeline", conciergeAccess)).toBe("profile");
+    expect(normalizePatientDetailTab("orders", conciergeAccess)).toBe("orders");
+    expect(normalizePatientDetailTab("timeline", conciergeAccess)).toBe("timeline");
+    expect(normalizePatientDetailTab("invoices", conciergeAccess)).toBe("profile");
   });
 
   it("closes the appointments tab without appointment access", () => {

@@ -409,18 +409,16 @@ pub(super) async fn post_expense_for_scope<D: ConciergeExpensesDeps>(
         }
         other => other,
     };
-    if let Some(chosen) = body.provider_id
-        && let Some(known) = line_provider_id.or(context.provider_id)
-        && known != chosen
-    {
-        return err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "The task or the order service already names another partner",
-        );
-    }
+    // The reviewer names the partner only where nobody else has: a task
+    // partner that the receipt does not name stays a refusal below.
+    let reviewer_provider_id = if line_provider_id.is_none() && context.provider_id.is_none() {
+        body.provider_id
+    } else {
+        None
+    };
     let provider_id = line_provider_id
         .or(context_provider_id)
-        .or(body.provider_id);
+        .or(reviewer_provider_id);
     if provider_id.is_none() && expense.paid_by == "unpaid" && context.provider_id.is_some() {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,

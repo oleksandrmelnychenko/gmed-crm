@@ -117,7 +117,7 @@ describe("patients list model", () => {
 
 describe("patient detail model", () => {
   const RECORD_ROLES = ["ceo", "ceo_assistant", "patient_manager", "billing", "teamlead_interpreter", "interpreter", "concierge"];
-  const CARE_HISTORY_ROLES = ["ceo", "ceo_assistant", "patient_manager", "billing", "teamlead_interpreter"];
+  const CARE_HISTORY_ROLES = ["ceo", "ceo_assistant", "patient_manager", "billing", "teamlead_interpreter", "concierge"];
   const APPOINTMENT_ROLES = ["ceo", "ceo_assistant", "patient_manager", "teamlead_interpreter", "concierge", "interpreter"];
   const ASSIGNMENT_ROLES = ["ceo", "ceo_assistant", "patient_manager", "teamlead_interpreter", "interpreter", "concierge"];
   const DOCUMENT_ROLES = RECORD_ROLES;
