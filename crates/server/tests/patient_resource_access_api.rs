@@ -807,6 +807,17 @@ async fn concierge_reads_patient_appointments_orders_and_timeline_without_money_
     .unwrap();
     let case_reason = format!("Case reason {tag}");
     seed_case(&pool, patient_id, admin_id, &tag, &case_reason).await;
+    let draft_number = format!("ORD-DRAFT-{tag}");
+    sqlx::query(
+        r#"INSERT INTO orders (order_number, patient_id, phase, status, intake_state, created_by)
+           VALUES ($1, $2, 'discovery', 'active', 'draft', $3)"#,
+    )
+    .bind(&draft_number)
+    .bind(patient_id)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let (status, body) = json_request(
         &app,
@@ -823,6 +834,7 @@ async fn concierge_reads_patient_appointments_orders_and_timeline_without_money_
     assert_eq!(order["needs_description"], Value::Null);
     assert_eq!(order["total_estimated"], Value::Null);
     assert_eq!(order["total_actual"], Value::Null);
+    assert!(!body.to_string().contains(&draft_number), "{body}");
 
     let (status, body) = json_request(
         &app,
@@ -839,7 +851,13 @@ async fn concierge_reads_patient_appointments_orders_and_timeline_without_money_
         "the visit itself is shown: {text}"
     );
     assert!(text.contains(&service_title), "{text}");
-    for closed in [&needs, &medical_line, &case_reason, &format!("INV-{tag}")] {
+    for closed in [
+        &needs,
+        &medical_line,
+        &case_reason,
+        &format!("INV-{tag}"),
+        &draft_number,
+    ] {
         assert!(!text.contains(closed.as_str()), "{closed} leaked: {text}");
     }
     let types = timeline_entity_types(&body);

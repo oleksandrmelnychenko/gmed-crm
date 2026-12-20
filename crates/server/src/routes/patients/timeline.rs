@@ -316,6 +316,7 @@ pub(super) async fn get_patient_timeline(
             FROM orders o
             LEFT JOIN leads source_lead ON source_lead.id = o.source_lead_id
             WHERE COALESCE(o.patient_id, source_lead.converted_patient_id) = $1
+              AND NOT ($22::boolean AND o.intake_state = 'draft')
 
             UNION ALL
 
@@ -337,6 +338,7 @@ pub(super) async fn get_patient_timeline(
             LEFT JOIN provider_doctors d ON d.id = ol.doctor_id
             LEFT JOIN agency_service_catalog catalog ON catalog.id = ol.agency_service_id
             WHERE COALESCE(o.patient_id, source_lead.converted_patient_id) = $1
+              AND NOT ($22::boolean AND o.intake_state = 'draft')
               AND (
                     NOT $12::boolean
                     OR ($22::boolean AND __CONCIERGE_SERVICE_LINE__)
