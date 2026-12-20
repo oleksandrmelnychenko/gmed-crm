@@ -200,6 +200,10 @@ function useAppointmentConciergeSectionContent({
     [detail, nonMedicalProviders],
   );
 
+  // A restricted record (a medical visit read by the concierge): the server
+  // accepts neither a new service on it nor a change of the service notes.
+  const restrictedRecord = detail.is_blocked === true;
+
   const [{ form, drafts, taxonomyNodes, submitBusy, actionBusy }, dispatchConciergeState] =
     useReducer(
       conciergeSectionReducer,
@@ -669,19 +673,21 @@ function useAppointmentConciergeSectionContent({
                     ) : null}
                   </div>
                   <div className="grid gap-4 md:grid-cols-2">
-                    <Field label={t.staff_services_form_service_notes}>
-                      <textarea
-                        value={draft.serviceNotes}
-                        maxLength={SERVICE_TEXT_MAX_LENGTH.serviceNotes}
-                        onChange={(event) =>
-                          updateDraft(service.id, {
-                            serviceNotes: event.target.value,
-                          })
-                        }
-                        className={textareaClassName}
-                        rows={3}
-                      />
-                    </Field>
+                    {restrictedRecord ? null : (
+                      <Field label={t.staff_services_form_service_notes}>
+                        <textarea
+                          value={draft.serviceNotes}
+                          maxLength={SERVICE_TEXT_MAX_LENGTH.serviceNotes}
+                          onChange={(event) =>
+                            updateDraft(service.id, {
+                              serviceNotes: event.target.value,
+                            })
+                          }
+                          className={textareaClassName}
+                          rows={3}
+                        />
+                      </Field>
+                    )}
                     {canManageConciergeBilling ? (
                       <Field label={t.staff_services_form_billing_notes}>
                         <textarea
@@ -722,7 +728,7 @@ function useAppointmentConciergeSectionContent({
           })
         )}
       </div>
-      {canManageConciergeServices ? (
+      {canManageConciergeServices && !restrictedRecord ? (
         <form onSubmit={handleServiceSubmit} className="mt-5 grid gap-4 md:grid-cols-2">
           <Field label={t.services_form_service_type}>
             <NativeComboboxSelect

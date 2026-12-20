@@ -1,4 +1,4 @@
-import { Suspense, lazy, memo, useState } from "react";
+import { Suspense, lazy, memo, useEffect, useState } from "react";
 import { CalendarDays, LoaderCircle } from "lucide-react";
 
 import { Banner, Section } from "@/components/ui-shell";
@@ -6,6 +6,7 @@ import { useLang } from "@/lib/i18n";
 import { appointmentSectionCardClassName } from "@/pages/appointments/appearance/surface-appearance";
 import { isClosedAppointmentStatus } from "@/pages/appointments/model/completion-rules";
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
+import { setRestrictedAppointmentWorkspace } from "@/pages/appointments/model/restricted-workspace";
 import type {
   AppointmentAttentionItem,
   AppointmentCommunicationEntry,
@@ -240,6 +241,13 @@ function useAppointmentDesktopDetailWorkspaceContentContent({
   const overviewEditOpen = Boolean(
     detail?.id && overviewEditAppointmentId === detail.id,
   );
+  const detailId = detail?.id ?? null;
+  const restrictedRecord = detail?.is_blocked === true;
+  useEffect(() => {
+    if (!detailId) return;
+    setRestrictedAppointmentWorkspace(detailId, restrictedRecord);
+    return () => setRestrictedAppointmentWorkspace(detailId, false);
+  }, [detailId, restrictedRecord]);
   const handleOverviewEditOpenChange = (open: boolean) => {
     setOverviewEditAppointmentId(open ? detail?.id ?? null : null);
   };

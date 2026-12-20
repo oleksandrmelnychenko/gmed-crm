@@ -19,6 +19,10 @@ import {
   appointmentPermissions,
   normalizeAppointmentWorkspaceTab,
 } from "@/pages/appointments/model/selectors";
+import {
+  isHiddenRestrictedWorkspaceTab,
+  useRestrictedAppointmentWorkspace,
+} from "@/pages/appointments/model/restricted-workspace";
 
 type WorkspaceItem = {
   key: string;
@@ -37,11 +41,12 @@ export function AppointmentWorkspaceNav() {
     perms.canViewConciergeServices || perms.canManageConciergeBilling;
 
   const appointmentId = searchParams.get("appointment");
+  const restricted = useRestrictedAppointmentWorkspace(appointmentId);
   const currentTab = normalizeAppointmentWorkspaceTab(
     searchParams.get("detailTab"),
   );
 
-  const items: WorkspaceItem[] = [
+  const allItems: WorkspaceItem[] = [
     {
       key: "overview",
       label: l("appointments_overview"),
@@ -84,6 +89,10 @@ export function AppointmentWorkspaceNav() {
       icon: NotebookPen,
     },
   ];
+
+  const items = allItems.filter(
+    (item) => !isHiddenRestrictedWorkspaceTab(item.key, restricted),
+  );
 
   if (!appointmentId) return null;
 
