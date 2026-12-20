@@ -194,6 +194,15 @@ function ProviderWorkTypesCatalog({ detail }: { detail: ProviderDetail }) {
     ],
     [lang, specializationById, t],
   );
+  // The server sends no price range to a role that reads no medical prices.
+  const pricesShown = workTypes.some((workType) => workType.min_price_eur != null);
+  const shownWorkTypeColumns = useMemo(
+    () =>
+      pricesShown
+        ? workTypeColumns
+        : workTypeColumns.filter((column) => column.id !== "price"),
+    [pricesShown, workTypeColumns],
+  );
 
   return (
     <div>
@@ -212,7 +221,7 @@ function ProviderWorkTypesCatalog({ detail }: { detail: ProviderDetail }) {
       ) : (
         <DataTableSurface
           rows={workTypes}
-          columns={workTypeColumns}
+          columns={shownWorkTypeColumns}
           rowId={workTypeRowId}
           dictionary={t as unknown as Record<string, string>}
           toolbarStart={

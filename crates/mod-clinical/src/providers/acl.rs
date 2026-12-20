@@ -456,6 +456,22 @@ pub(super) fn provider_prices_hidden(role: Role) -> bool {
     matches!(role, Role::Interpreter | Role::TeamleadInterpreter)
 }
 
+/// The price range of a work type is the price of a medical service. The
+/// interpreter team reads no provider prices at all; the concierge keeps the
+/// prices of his own non-medical partners, but not this range (owner decision
+/// 2026-12-20: the concierge sees no money of the medical side).
+pub(super) fn work_type_prices_hidden(role: Role) -> bool {
+    provider_prices_hidden(role) || role == Role::Concierge
+}
+
+pub(super) fn without_work_type_prices(mut item: serde_json::Value) -> serde_json::Value {
+    if let Some(object) = item.as_object_mut() {
+        object.insert("min_price_eur".to_string(), serde_json::Value::Null);
+        object.insert("max_price_eur".to_string(), serde_json::Value::Null);
+    }
+    item
+}
+
 pub(super) async fn audit(
     state: &AppState,
     user_id: Uuid,

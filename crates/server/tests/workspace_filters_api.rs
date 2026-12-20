@@ -15323,6 +15323,48 @@ async fn pm_can_create_provider_doctor_and_service_via_api_and_round_trip() {
             .iter()
             .any(|row| row["id"] == managed_work_type_id.to_string())
     );
+    let managed_row = |list: &Value| {
+        list.as_array()
+            .expect("work type list")
+            .iter()
+            .find(|row| row["id"] == managed_work_type_id.to_string())
+            .cloned()
+            .expect("managed work type")
+    };
+    assert_eq!(managed_row(&active_work_types)["min_price_eur"], "100.00");
+
+    // The price range of a medical work type is not sent to the concierge or
+    // to the interpreter team (owner decision 2026-12-20).
+    for role in ["concierge", "interpreter", "teamlead_interpreter"] {
+        let reader_id = seed_user(&pool, &format!("{tag}-{role}"), role).await;
+        let reader_bearer = auth_header_for(reader_id, role);
+        let (status, list) = json_request(
+            &app,
+            "GET",
+            &format!("/api/v1/providers/specializations/{managed_specialization_id}/work-types"),
+            &reader_bearer,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{role}: {list}");
+        let row = managed_row(&list);
+        assert_eq!(row["min_price_eur"], Value::Null, "{role}: {row}");
+        assert_eq!(row["max_price_eur"], Value::Null, "{role}: {row}");
+        assert_eq!(row["duration_hours"], 2, "{role}: {row}");
+        let (status, single) = json_request(
+            &app,
+            "GET",
+            &format!(
+                "/api/v1/providers/specializations/{managed_specialization_id}/work-types/{managed_work_type_id}"
+            ),
+            &reader_bearer,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{role}: {single}");
+        assert_eq!(single["min_price_eur"], Value::Null, "{role}: {single}");
+        assert_eq!(single["max_price_eur"], Value::Null, "{role}: {single}");
+    }
 
     let (status, _) = json_request(
         &app,

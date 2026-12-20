@@ -48,6 +48,13 @@ pub(super) async fn list_specialization_work_types(
     )
     .await
     {
+        Ok(items) if work_type_prices_hidden(auth.role) => Json(
+            items
+                .into_iter()
+                .map(without_work_type_prices)
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
         Ok(items) => Json(items).into_response(),
         Err(response) => response,
     }
@@ -66,6 +73,9 @@ pub(super) async fn get_specialization_work_type(
         .await
     {
         Ok(mut items) => match items.pop() {
+            Some(item) if work_type_prices_hidden(auth.role) => {
+                Json(without_work_type_prices(item)).into_response()
+            }
             Some(item) => Json(item).into_response(),
             None => err(StatusCode::NOT_FOUND, "Specialization work type not found"),
         },
