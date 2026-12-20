@@ -557,6 +557,7 @@ async fn a_receipt_of_another_vendor_is_not_booked_on_the_service_partner() {
     let expense_date = gmed_server::app_time::today() - Duration::days(1);
 
     let mut supplier = Vec::new();
+    let mut refused_expense = None;
     for (vendor, paid_by, expected) in [
         ("Taxi Mustermann GmbH", "patient", StatusCode::OK),
         ("  berlin driver gmbh ", "patient", StatusCode::OK),
@@ -590,6 +591,9 @@ async fn a_receipt_of_another_vendor_is_not_booked_on_the_service_partner() {
         )
         .await;
         assert_eq!(status, expected, "{vendor} / {paid_by}: {posted}");
+        if expected != StatusCode::OK {
+            refused_expense = Some(expense_id);
+        }
         let booked: Option<(Option<Uuid>, Option<String>)> = sqlx::query_as(
             "SELECT provider_id, supplier_name FROM external_invoices
              WHERE source_concierge_expense_id = $1",
@@ -618,6 +622,34 @@ async fn a_receipt_of_another_vendor_is_not_booked_on_the_service_partner() {
             .await
             .unwrap();
     assert_eq!(partner_invoices, 1);
+
+    // The reviewer names the vendor of the foreign unpaid receipt (owner 2026-12-20).
+    let taxi: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO providers (name, provider_type, address_city, address_country, is_active)
+           VALUES ($1, 'non_medical', 'Berlin', 'Germany', true) RETURNING id"#,
+    )
+    .bind(format!("{tag} Taxi"))
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    let refused_expense = refused_expense.unwrap();
+    let (status, posted) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/tasks/{task_id}/expenses/{refused_expense}/post"),
+        &billing,
+        Some(json!({ "request_id": Uuid::new_v4(), "provider_id": taxi })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+    let creditor: Option<Uuid> = sqlx::query_scalar(
+        "SELECT provider_id FROM external_invoices WHERE source_concierge_expense_id = $1",
+    )
+    .bind(refused_expense)
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    assert_eq!(creditor, Some(taxi));
 }
 
 #[tokio::test]

@@ -409,9 +409,14 @@ pub(super) async fn post_expense_for_scope<D: ConciergeExpensesDeps>(
         }
         other => other,
     };
-    // The reviewer names the partner only where nobody else has: a task
-    // partner that the receipt does not name stays a refusal below.
-    let reviewer_provider_id = if line_provider_id.is_none() && context.provider_id.is_none() {
+    // The reviewer names the partner where the position has none and the
+    // task has none or the receipt names another vendor (owner 2026-12-20).
+    // The task's own partner is never booked for a receipt it is not named on.
+    let reviewer_provider_id = if line_provider_id.is_none()
+        && context_provider_id.is_none()
+        && (context.provider_id.is_none() || expense.paid_by == "unpaid")
+        && body.provider_id != context.provider_id
+    {
         body.provider_id
     } else {
         None

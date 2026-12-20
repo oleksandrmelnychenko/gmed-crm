@@ -89,10 +89,31 @@ export function expensePartnerChoiceOpen(
   context: CompanyConciergeExpenseContext,
   orderServiceProviderId: string | null,
 ) {
-  return (expense.paid_by === "unpaid"
-      || (expense.paid_by === "agency" && !expense.vendor?.trim()))
-    && !(context.task?.provider_id ?? context.service?.provider_id)
-    && !orderServiceProviderId;
+  if (orderServiceProviderId) return false;
+  const taskPartnerId = context.task?.provider_id ?? context.service?.provider_id;
+  if (!taskPartnerId) {
+    return expense.paid_by === "unpaid"
+      || (expense.paid_by === "agency" && !expense.vendor?.trim());
+  }
+  // The task has a partner, but the unpaid receipt names another vendor.
+  return expense.paid_by === "unpaid" && !expenseNamesTaskPartner(expense, context);
+}
+
+function expenseNamesTaskPartner(
+  expense: CompanyConciergeExpenseItem,
+  context: CompanyConciergeExpenseContext,
+) {
+  const taskPartnerId = context.task?.provider_id ?? context.service?.provider_id;
+  const vendor = expense.vendor?.trim().toLocaleLowerCase() ?? "";
+  const partner = (context.partners ?? []).find((candidate) => candidate.id === taskPartnerId);
+  // An unknown partner (not in the list) is left to the server's own check.
+  return !vendor || !partner || partner.name.trim().toLocaleLowerCase() === vendor;
+}
+
+/** The partners the reviewer may name: never the task's own for a foreign receipt. */
+export function expensePartnerChoices(context: CompanyConciergeExpenseContext) {
+  const taskPartnerId = context.task?.provider_id ?? context.service?.provider_id;
+  return (context.partners ?? []).filter((partner) => partner.id !== taskPartnerId);
 }
 
 /** The partner whose name is the vendor on the receipt, if there is exactly one. */
@@ -102,7 +123,7 @@ export function proposedExpensePartnerId(
 ) {
   const vendor = expense.vendor?.trim().toLocaleLowerCase();
   if (!vendor) return "";
-  const matches = (context.partners ?? [])
+  const matches = expensePartnerChoices(context)
     .filter((partner) => partner.name.trim().toLocaleLowerCase() === vendor);
   return matches.length === 1 ? matches[0].id : "";
 }
@@ -130,7 +151,7 @@ export function validateExpensePostForm(
   }
   if (
     expensePartnerChoiceOpen(expense, context, orderService?.provider_id ?? null)
-    && !(context.partners ?? []).some((partner) => partner.id === form.providerId)
+    && !expensePartnerChoices(context).some((partner) => partner.id === form.providerId)
   ) {
     errors.push("provider_required");
   }

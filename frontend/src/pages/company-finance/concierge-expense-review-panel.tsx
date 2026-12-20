@@ -61,6 +61,7 @@ import {
   filterConciergeExpenseQueue,
   unmappedTransitLines,
   expensePartnerChoiceOpen,
+  expensePartnerChoices,
   proposedExpenseOrderId,
   proposedExpensePartnerId,
   resolveStableRequestId,
@@ -1220,7 +1221,7 @@ export function ConciergeExpenseReviewPanel({
                                   onChange={(event) => setForm((current) => ({ ...current, providerId: event.target.value }))}
                                 >
                                   <option value="">{text.noPartner}</option>
-                                  {(context.partners ?? []).map((partner) => <option key={partner.id} value={partner.id}>{partner.name}</option>)}
+                                  {expensePartnerChoices(context).map((partner) => <option key={partner.id} value={partner.id}>{partner.name}</option>)}
                                 </NativeComboboxSelect>
                               </label>
                             ) : null}

@@ -229,6 +229,20 @@ describe("Concierge expense finance review model", () => {
       .not.toContain("provider_required");
     expect(validateExpensePostForm(unpaid, withPartners, [account], { ...form, providerId: "other" }, "2026-08-20"))
       .toContain("provider_required");
+    // The task has a partner, the unpaid receipt names another vendor.
+    const foreign = {
+      ...context,
+      task: { ...context.task!, provider_id: "partner-1" },
+      partners: [{ id: "partner-1", name: "Berlin Driver" }, { id: "partner-9", name: "Hotel Adler" }],
+    };
+    expect(validateExpensePostForm(unpaid, foreign, [account], form, "2026-08-20"))
+      .toContain("provider_required");
+    expect(validateExpensePostForm(unpaid, foreign, [account], { ...form, providerId: "partner-1" }, "2026-08-20"))
+      .toContain("provider_required");
+    expect(validateExpensePostForm(unpaid, foreign, [account], { ...form, providerId: "partner-9" }, "2026-08-20"))
+      .not.toContain("provider_required");
+    expect(validateExpensePostForm(expense({ paid_by: "unpaid", vendor: "berlin driver" }), foreign, [account], form, "2026-08-20"))
+      .not.toContain("provider_required");
   });
 
   it("reuses request ids only for an identical retry payload", () => {
