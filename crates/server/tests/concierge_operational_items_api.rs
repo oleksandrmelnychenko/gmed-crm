@@ -4055,6 +4055,68 @@ fn update_body(task: &Value, patient_id: Option<Uuid>) -> Value {
 }
 
 #[tokio::test]
+async fn a_patient_task_lands_on_the_patients_single_open_order() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let ceo = auth_header_for(ctx.admin_id, "ceo");
+    let patient_id = seed_patient(&ctx.pool, ctx.admin_id, &format!("order-link-{tag}")).await;
+    let order_of = |task: &Value| task["order_id"].as_str().map(str::to_string);
+
+    let (status, no_order) = post_task(
+        &ctx.app,
+        &ceo,
+        task_body("Before any order", Some(patient_id)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{no_order}");
+    assert_eq!(order_of(&no_order), None);
+
+    let mut orders = Vec::new();
+    for (index, order_status) in ["active", "cancelled"].into_iter().enumerate() {
+        let order_id: Uuid = sqlx::query_scalar(
+            r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by, cancelled_at)
+               VALUES ($1, $2, 'execution', $3, 'EUR', $4, CASE WHEN $3 = 'cancelled' THEN now() END)
+               RETURNING id"#,
+        )
+        .bind(format!("TSK-ORD-{index}-{tag}"))
+        .bind(patient_id)
+        .bind(order_status)
+        .bind(ctx.admin_id)
+        .fetch_one(&ctx.pool)
+        .await
+        .unwrap();
+        orders.push(order_id);
+    }
+    let (status, linked) =
+        post_task(&ctx.app, &ceo, task_body("Buy a suit", Some(patient_id))).await;
+    assert_eq!(status, StatusCode::CREATED, "{linked}");
+    assert_eq!(order_of(&linked), Some(orders[0].to_string()), "{linked}");
+
+    // A second open order: nobody guesses, but a subtask follows its parent.
+    sqlx::query(
+        r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by)
+           VALUES ($1, $2, 'execution', 'active', 'EUR', $3)"#,
+    )
+    .bind(format!("TSK-ORD-2-{tag}"))
+    .bind(patient_id)
+    .bind(ctx.admin_id)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    let (status, ambiguous) =
+        post_task(&ctx.app, &ceo, task_body("Two orders", Some(patient_id))).await;
+    assert_eq!(status, StatusCode::CREATED, "{ambiguous}");
+    assert_eq!(order_of(&ambiguous), None);
+    let mut child = task_body("Buy a shirt", Some(patient_id));
+    child["parent_task_id"] = linked["id"].clone();
+    let (status, child) = post_task(&ctx.app, &ceo, child).await;
+    assert_eq!(status, StatusCode::CREATED, "{child}");
+    assert_eq!(order_of(&child), Some(orders[0].to_string()), "{child}");
+}
+
+#[tokio::test]
 async fn tasks_name_only_patients_their_author_may_open() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
         return;

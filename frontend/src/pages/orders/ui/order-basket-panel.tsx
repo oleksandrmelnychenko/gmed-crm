@@ -70,7 +70,9 @@ export function OrderBasketPanel({
   outlayDraft,
   onOutlayDraftUsed,
   canRecordPayment = false,
+  onBillConciergeReceipt,
 }: {
+  onBillConciergeReceipt?: (externalInvoiceId: string) => void;
   orderId: string;
   patientId: string | null;
   currency: string;
@@ -272,7 +274,7 @@ export function OrderBasketPanel({
       ) : null}
 
       {basket ? <BasketSumsFooter basket={basket} tx={tx} money={money} /> : null}
-      {basket ? <BasketConciergeRows basket={basket} tx={tx} de={de} /> : null}
+      {basket ? <BasketConciergeRows basket={basket} tx={tx} de={de} onBillReceipt={onBillConciergeReceipt} /> : null}
 
       {basket && activeDialog ? (
         <BasketItemDialog

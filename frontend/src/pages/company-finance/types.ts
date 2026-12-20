@@ -344,6 +344,7 @@ export type CompanyConciergeExpenseItem = {
   amount_gross: string;
   currency: string;
   paid_by: CompanyConciergeExpensePaidBy;
+  paid_by_submitter?: boolean;
   service_delivered: boolean;
   note: string | null;
   status: CompanyConciergeExpenseStatus;

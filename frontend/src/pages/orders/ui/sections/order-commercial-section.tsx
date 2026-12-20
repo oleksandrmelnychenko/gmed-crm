@@ -223,6 +223,7 @@ export function OrderCommercialSection({
             onChanged={onBumpReloadNonce}
             outlayDraft={basketOutlayDraft}
             onOutlayDraftUsed={onClearBasketOutlayDraft}
+            onBillConciergeReceipt={canManageExternalInvoices ? onOpenExternalInvoiceAllocation : undefined}
             canRecordPayment={basketCanRecordPayment}
           />
         </Suspense>

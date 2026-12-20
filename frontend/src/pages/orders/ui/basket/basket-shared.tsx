@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import type { CompanyFinancialAccount } from "@/pages/company-finance/types";
 import { downloadDocumentFile } from "@/pages/documents/data/document-api";
 import { openDetachedDocument } from "@/pages/documents/ui/floating-viewer/detached-document-store";
+import { Button } from "@/components/ui/button";
 import { conciergeServiceHref } from "@/pages/invoices/concierge-billing/model";
 
 import {
@@ -204,10 +205,13 @@ export const BasketConciergeRows = memo(function BasketConciergeRows({
   basket,
   tx,
   de,
+  onBillReceipt,
 }: {
   basket: OrderBasket;
   tx: Tx;
   de: boolean;
+  /** Opens the patient-invoice link of a receipt that still waits for rebilling. */
+  onBillReceipt?: (externalInvoiceId: string) => void;
 }) {
   const receipts = basket.concierge_receipts ?? EMPTY_RECEIPTS;
   const waiting = basket.concierge_awaiting_price ?? EMPTY_WAITING;
@@ -239,6 +243,18 @@ export const BasketConciergeRows = memo(function BasketConciergeRows({
             <StatusChip tone={RECEIPT_STATE_TONE[receipt.state] ?? "neutral"} className="text-[10px] leading-4">
               {conciergeReceiptStateLabel(receipt, de)}
             </StatusChip>
+            {onBillReceipt && receipt.state === "awaiting_rebilling" ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 rounded-md px-2 text-xs pointer-coarse:min-h-11"
+                data-testid={`basket-concierge-bill-${receipt.id}`}
+                onClick={() => onBillReceipt(receipt.id)}
+              >
+                {tx("В счёт пациента", "In Patientenrechnung")}
+              </Button>
+            ) : null}
           </li>
         ))}
       </ul>

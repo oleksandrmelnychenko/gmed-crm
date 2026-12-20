@@ -650,6 +650,21 @@ async fn a_receipt_of_another_vendor_is_not_booked_on_the_service_partner() {
     .await
     .unwrap();
     assert_eq!(creditor, Some(taxi));
+
+    // The concierge paid out of his own pocket: a GMED-paid expense that
+    // names him as the one to reimburse.
+    let mut fields = submission_fields(Uuid::new_v4(), "submitter", true, expense_date);
+    fields.push(("document_missing".to_string(), "true".to_string()));
+    let (status, own) = multipart_fields_request(
+        &context.app,
+        &format!("/api/v1/tasks/{task_id}/expenses"),
+        &assignee,
+        &fields,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{own}");
+    assert_eq!(own["item"]["paid_by"], "agency", "{own}");
+    assert_eq!(own["item"]["paid_by_submitter"], true, "{own}");
 }
 
 #[tokio::test]

@@ -77,6 +77,7 @@ const copy = {
     paidBy: "Bezahlt von",
     paidPatient: "Patient",
     paidAgency: "GMED / Agentur",
+    paidSelf: "Selbst bezahlt — erstatten",
     unpaid: "Noch nicht bezahlt",
     serviceDelivered: "Leistung wurde erbracht",
     note: "Notiz (optional)",
@@ -129,6 +130,7 @@ const copy = {
     paidBy: "Кто оплатил",
     paidPatient: "Пациент",
     paidAgency: "GMED / агентство",
+    paidSelf: "Оплатил сам — возместить",
     unpaid: "Ещё не оплачено",
     serviceDelivered: "Услуга уже оказана",
     note: "Комментарий (необязательно)",
@@ -243,7 +245,7 @@ export function ConciergeExpenseReceiptDialog({
   const [grossInput, setGrossInput] = useState("");
   const [amountSource, setAmountSource] = useState<"net" | "gross">("net");
   const [vatRate, setVatRate] = useState("19");
-  const [paidBy, setPaidBy] = useState<ConciergeExpensePaidBy>("unpaid");
+  const [paidBy, setPaidBy] = useState<ConciergeExpensePaidBy | "submitter">("unpaid");
   const [serviceDelivered, setServiceDelivered] = useState(false);
   const [note, setNote] = useState("");
   const [formError, setFormError] = useState("");
@@ -275,7 +277,7 @@ export function ConciergeExpenseReceiptDialog({
   const amountVat = amountSource === "gross"
     ? calculateConciergeExpenseVatFromGross(grossInput, vatRate)
     : calculateConciergeExpenseVat(netInput, vatRate);
-  const consequence = conciergeExpenseConsequencePreview(paidBy, serviceDelivered, amountGross);
+  const consequence = conciergeExpenseConsequencePreview(paidBy === "submitter" ? "agency" : paidBy, serviceDelivered, amountGross);
   const currency = context?.task?.currency || context?.service?.currency || service?.currency || "EUR";
   const netMinor = moneyStringToMinorUnits(amountNet);
   const vatMinor = moneyStringToMinorUnits(amountVat);
@@ -582,9 +584,10 @@ export function ConciergeExpenseReceiptDialog({
                       </ConciergeField>
                       <ConciergeField label={labels.gross} className="sm:col-span-2"><Input inputMode="decimal" value={amountSource === "gross" ? grossInput : moneyInputText(amountGross)} placeholder="0,00" required onChange={(event) => { setAmountSource("gross"); setGrossInput(event.target.value); }} /></ConciergeField>
                       <ConciergeField label={labels.paidBy} className="sm:col-span-2">
-                        <NativeComboboxSelect className={selectClass} value={paidBy} onChange={(event) => setPaidBy(event.target.value as ConciergeExpensePaidBy)}>
+                        <NativeComboboxSelect className={selectClass} value={paidBy} onChange={(event) => setPaidBy(event.target.value as ConciergeExpensePaidBy | "submitter")}>
                           <option value="patient">{labels.paidPatient}</option>
                           <option value="agency">{labels.paidAgency}</option>
+                          <option value="submitter">{labels.paidSelf}</option>
                           <option value="unpaid">{labels.unpaid}</option>
                         </NativeComboboxSelect>
                       </ConciergeField>

@@ -41,6 +41,8 @@ export type ConciergeExpenseItem = {
   amount_gross: string;
   currency: string;
   paid_by: ConciergeExpensePaidBy;
+  /** The concierge paid out of his own pocket; GMED reimburses him. */
+  paid_by_submitter?: boolean;
   service_delivered: boolean;
   note: string | null;
   receipt: ConciergeExpenseReceipt | null;
@@ -172,7 +174,7 @@ export type ConciergeExpenseSubmitInput = {
   amountVat: string;
   amountGross: string;
   currency: string;
-  paidBy: ConciergeExpensePaidBy;
+  paidBy: ConciergeExpensePaidBy | "submitter";
   serviceDelivered: boolean;
   note: string | null;
   documentMissing: boolean;

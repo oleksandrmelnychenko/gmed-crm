@@ -179,6 +179,8 @@ const textByLanguage = {
     proposedOrder: "Заказ подставлен из услуги Concierge. При необходимости выберите другой.",
     transitLineWarning: (names: string) => `В заказе есть транзитная позиция: ${names}. Если этот чек — её расходы, выберите её в «Позиция заказа»: тогда чек станет расходом этой позиции и не будет перевыставлен пациенту второй раз. Иначе пациент может оплатить одни и те же расходы дважды.`,
     agencyPayment: "Оплата GMED",
+    submitterPaid: "Консьерж — возместить",
+    submitterPayment: "Возмещение консьержу",
     paidOn: "Дата оплаты",
     financialAccount: "Счет GMED",
     selectAccount: "Выберите счет",
@@ -296,6 +298,8 @@ const textByLanguage = {
     proposedOrder: "Auftrag aus der Concierge-Leistung übernommen. Bei Bedarf einen anderen wählen.",
     transitLineWarning: (names: string) => `Der Auftrag enthält eine Durchlaufposition: ${names}. Gehört dieser Beleg zu ihren Kosten, sie unter «Auftragsposition» wählen: Dann ist der Beleg Kosten dieser Position und wird dem Patienten nicht ein zweites Mal weiterberechnet. Sonst kann der Patient dieselben Kosten doppelt zahlen.`,
     agencyPayment: "GMED-Zahlung",
+    submitterPaid: "Concierge — erstatten",
+    submitterPayment: "Erstattung an Concierge",
     paidOn: "Zahlungsdatum",
     financialAccount: "GMED-Konto",
     selectAccount: "Konto auswählen",
@@ -594,11 +598,12 @@ export function ConciergeExpenseReviewPanel({
     reversed: text.reversed,
   })[status], [text]);
 
-  const payerLabel = useCallback((paidBy: CompanyConciergeExpenseReviewRow["paid_by"]) => ({
-    patient: text.patientPaid,
-    agency: text.agencyPaid,
-    unpaid: text.unpaid,
-  })[paidBy], [text]);
+  const payerLabel = useCallback((row: Pick<CompanyConciergeExpenseReviewRow, "paid_by" | "paid_by_submitter">) => (
+    row.paid_by_submitter ? text.submitterPaid : ({
+      patient: text.patientPaid,
+      agency: text.agencyPaid,
+      unpaid: text.unpaid,
+    })[row.paid_by]), [text]);
 
   const statusBadge = useCallback((row: CompanyConciergeExpenseReviewRow) => (
     <Badge
@@ -690,7 +695,7 @@ export function ConciergeExpenseReviewPanel({
       filterType: "enum",
       sortable: true,
       width: 130,
-      render: (row) => payerLabel(row.paid_by),
+      render: (row) => payerLabel(row),
     },
     {
       id: "status",
@@ -1037,7 +1042,7 @@ export function ConciergeExpenseReviewPanel({
                 <div className="mt-3 grid min-w-0 grid-cols-2 gap-x-3 gap-y-2 text-xs">
                   <div className="min-w-0"><span className="block text-[10px] text-muted-foreground">{text.vendor}</span><span className="block truncate">{row.vendor}</span></div>
                   <div><span className="block text-[10px] text-muted-foreground">{text.expenseDate}</span>{formatDate(row.expense_date)}</div>
-                  <div><span className="block text-[10px] text-muted-foreground">{text.payer}</span>{payerLabel(row.paid_by)}</div>
+                  <div><span className="block text-[10px] text-muted-foreground">{text.payer}</span>{payerLabel(row)}</div>
                   <div><span className="block text-[10px] text-muted-foreground">{text.amount}</span><span className="money font-semibold">{formatMoney(row.amount_gross, row.currency, locale)}</span></div>
                 </div>
               </button>
@@ -1129,7 +1134,7 @@ export function ConciergeExpenseReviewPanel({
                         <div className="min-w-0"><span className="block text-[11px] text-muted-foreground">{text.service}</span><span className="block truncate font-medium">{selected.service.title}</span></div>
                         <div className="min-w-0"><span className="block text-[11px] text-muted-foreground">{text.vendor}</span><span className="block truncate font-medium">{selected.vendor}</span></div>
                         <div><span className="block text-[11px] text-muted-foreground">{text.expenseDate}</span>{formatDate(selected.expense_date)}</div>
-                        <div><span className="block text-[11px] text-muted-foreground">{text.payer}</span>{payerLabel(selected.paid_by)}</div>
+                        <div><span className="block text-[11px] text-muted-foreground">{text.payer}</span>{payerLabel(selected)}</div>
                         <div><span className="block text-[11px] text-muted-foreground">{text.serviceDelivered}</span>{selected.service_delivered ? text.yes : text.no}</div>
                         <div><span className="block text-[11px] text-muted-foreground">{text.net}</span><span className="money">{formatMoney(selected.amount_net, selected.currency, locale)}</span></div>
                         <div><span className="block text-[11px] text-muted-foreground">{text.vat}</span><span className="money">{formatMoney(selected.amount_vat, selected.currency, locale)}</span></div>
@@ -1235,7 +1240,7 @@ export function ConciergeExpenseReviewPanel({
 
                         {selected.paid_by === "agency" ? (
                           <section className="rounded-lg border border-border/70 bg-card p-3">
-                            <h3 className="text-sm font-semibold"><SectionHeading icon={Wallet}>{text.agencyPayment}</SectionHeading></h3>
+                            <h3 className="text-sm font-semibold"><SectionHeading icon={Wallet}>{selected.paid_by_submitter ? text.submitterPayment : text.agencyPayment}</SectionHeading></h3>
                             <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
                               <label className="block text-xs font-medium">
                                 {text.paidOn} <span className="text-destructive">*</span>

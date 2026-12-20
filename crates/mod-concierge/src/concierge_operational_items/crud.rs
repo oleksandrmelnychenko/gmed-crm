@@ -220,6 +220,37 @@ pub(super) async fn create_item<D: ConciergeOperationalItemsDeps>(
             );
         }
         Some(order_id)
+    } else if let Some(patient_id) = fields.patient_id {
+        // No order named: a subtask follows its parent, and a task of a
+        // patient with exactly one open order belongs to that order, so its
+        // receipts land there without anybody choosing it again.
+        match sqlx::query_scalar::<_, Uuid>(
+            r#"WITH parent AS (
+                   SELECT linked.id FROM tasks task
+                   JOIN orders linked ON linked.id = task.order_id
+                   WHERE task.id = $2 AND linked.patient_id = $1
+               ), open_orders AS (
+                   SELECT id FROM orders
+                   WHERE patient_id = $1 AND status NOT IN ('cancelled', 'completed')
+               )
+               SELECT id FROM parent
+               UNION ALL
+               SELECT id FROM open_orders
+               WHERE NOT EXISTS (SELECT 1 FROM parent)
+                 AND (SELECT count(*) FROM open_orders) = 1
+               LIMIT 1"#,
+        )
+        .bind(patient_id)
+        .bind(body.parent_task_id)
+        .fetch_optional(&mut *tx)
+        .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(error = %error, %patient_id, "derive the order of a patient task");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        }
     } else {
         None
     };

@@ -243,12 +243,15 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
         Some(value) => value,
         None => return err(StatusCode::UNPROCESSABLE_ENTITY, "currency is required"),
     };
-    let paid_by = match input.paid_by.take() {
-        Some(value) if matches!(value.as_str(), "patient" | "agency" | "unpaid") => value,
+    // "submitter": the concierge paid out of his own pocket. For the books
+    // it is a GMED-paid expense, the reimbursement being the payment.
+    let (paid_by, paid_by_submitter) = match input.paid_by.take() {
+        Some(value) if value == "submitter" => ("agency".to_string(), true),
+        Some(value) if matches!(value.as_str(), "patient" | "agency" | "unpaid") => (value, false),
         _ => {
             return err(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "paid_by must be patient, agency, or unpaid",
+                "paid_by must be patient, agency, submitter, or unpaid",
             );
         }
     };
@@ -348,6 +351,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
         "amount_gross": amount_gross.to_string(),
         "currency": currency,
         "paid_by": paid_by,
+        "paid_by_submitter": paid_by_submitter,
         "service_delivered": service_delivered,
         "note": input.note,
         "document_missing": document_missing,
@@ -631,13 +635,13 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
                order_leistung_id, receipt_document_id, vendor_name, expense_date,
                amount_net, amount_vat, amount_gross, currency, paid_by,
                service_delivered, note, payload_hash, receipt_sha256,
-               submitted_by
+               submitted_by, paid_by_submitter
            ) VALUES (
                $1, $2, $3, $4, $5, $6,
                $7, $8, $9, $10,
                $11, $12, $13, $14, $15,
                $16, $17, $18, $19,
-               $20
+               $20, $21
            )"#,
     )
     .bind(expense_id)
@@ -660,6 +664,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
     .bind(&payload_hash)
     .bind(receipt_sha256)
     .bind(auth.user_id)
+    .bind(paid_by_submitter)
     .execute(&mut *transaction)
     .await;
     if let Err(error) = expense_insert {
