@@ -3252,6 +3252,8 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
     assert_eq!(own_pocket["task_id"], task_id.to_string(), "{mine}");
     assert_eq!(own_pocket["task_title"], "Airport transfer", "{mine}");
     assert_eq!(own_pocket["patient_name"], "Concierge Receipt", "{mine}");
+    // No order yet: this service is not tied to one, the reviewer picks it.
+    assert!(own_pocket["order_id"].is_null(), "{mine}");
     assert_eq!(own_pocket["vendor"], "Berlin Driver GmbH", "{mine}");
     assert_eq!(
         own_pocket["expense_date"],
@@ -3344,6 +3346,7 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
         .find(|item| item["id"] == own_pocket_id.as_str())
         .unwrap();
     assert_eq!(own_pocket["status"], "posted", "{mine}");
+    assert_eq!(own_pocket["order_id"], order_id.to_string(), "{mine}");
     assert_eq!(own_pocket["reimbursed"], true, "{mine}");
     assert_eq!(
         own_pocket["reimbursed_on"],
@@ -3433,6 +3436,7 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
         assert!(item["task_id"].is_null(), "{after}");
         assert_eq!(item["task_title"], "", "{after}");
         assert_eq!(item["patient_name"], "", "{after}");
+        assert!(item["order_id"].is_null(), "{after}");
     }
     assert_eq!(after["totals"][0]["spent_own"], "119.00", "{after}");
 }

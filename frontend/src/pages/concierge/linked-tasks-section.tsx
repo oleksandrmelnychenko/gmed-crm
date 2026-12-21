@@ -25,6 +25,7 @@ import {
   assignableConciergeTaskUsers,
   conciergeTaskCode,
   conciergeTaskErrorMessage,
+  conciergeTaskServiceTypeLabel,
   filterConciergeTaskAssignees,
   isConciergeTaskActive,
   isConciergeTaskOverdue,
@@ -103,13 +104,16 @@ export function linkedTasksRequestPath({
   patientId,
   providerId,
   leadId,
+  orderId,
 }: {
   patientId?: string;
   providerId?: string;
   leadId?: string;
+  orderId?: string;
 }) {
   const params = new URLSearchParams();
   if (patientId) params.set("patient_id", patientId);
+  if (orderId) params.set("order_id", orderId);
   if (providerId) params.set("provider_id", providerId);
   if (leadId) params.set("lead_id", leadId);
   return `/concierge-operational-items?${params.toString()}`;
@@ -161,6 +165,12 @@ export function LinkedTasksSection({
   leadId,
   className,
   readOnly = false,
+  orderId,
+  ownOnly = false,
+  heading,
+  emptyText,
+  openTaskId,
+  onOpenTaskHandled,
 }: {
   patientId?: string;
   patientName?: string;
@@ -168,6 +178,15 @@ export function LinkedTasksSection({
   leadId?: string;
   className?: string;
   readOnly?: boolean;
+  /** Only this order's tasks; a task created here belongs to the order. */
+  orderId?: string;
+  /** Only the tasks the viewer does or handed out, with what was done. */
+  ownOnly?: boolean;
+  heading?: string;
+  emptyText?: string;
+  /** Opens this task's card, e.g. from a receipt shown next to the list. */
+  openTaskId?: string | null;
+  onOpenTaskHandled?: () => void;
 }) {
   const { lang } = useLang();
   const { user } = useAuth();
@@ -185,9 +204,15 @@ export function LinkedTasksSection({
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const createRequestIdRef = useRef<string | null>(null);
   const requestPath = useMemo(
-    () => linkedTasksRequestPath({ patientId, providerId, leadId }),
-    [leadId, patientId, providerId],
+    () => linkedTasksRequestPath({ patientId, providerId, leadId, orderId }),
+    [leadId, orderId, patientId, providerId],
   );
+
+  useEffect(() => {
+    if (!openTaskId) return;
+    setSelectedTaskId(openTaskId);
+    onOpenTaskHandled?.();
+  }, [onOpenTaskHandled, openTaskId]);
 
   const refresh = useCallback(() => setVersion((current) => current + 1), []);
   useTaskRealtimeRefresh(refresh, { busy: submitting || loading });
@@ -246,6 +271,7 @@ export function LinkedTasksSection({
           patient_id: patientId ?? fields.patient_id,
           provider_id: providerId ?? fields.provider_id,
           lead_id: leadId ?? null,
+          ...(orderId ? { order_id: orderId } : {}),
           request_id: requestId,
         }),
       });
@@ -282,8 +308,14 @@ export function LinkedTasksSection({
     };
   }, [labels.loadFailed, requestPath, version]);
 
-  const rows = useMemo(() => sortedLinkedTasks(tasks), [tasks]);
-  const openCount = linkedTaskOpenCount(tasks);
+  const rows = useMemo(
+    () => sortedLinkedTasks(ownOnly
+      ? tasks.filter((task) => task.assigned_to === user?.id || task.assigned_by === user?.id)
+      : tasks),
+    [ownOnly, tasks, user?.id],
+  );
+  const openCount = linkedTaskOpenCount(rows);
+  const title = heading ?? labels.title;
   return (
     <section
       className={cn("overflow-hidden rounded-lg bg-card", className)}
@@ -293,7 +325,7 @@ export function LinkedTasksSection({
         <div className="flex min-w-0 items-center gap-2">
 
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <h3 className="text-sm font-semibold tracking-tight text-foreground"><SectionHeading icon={ListTodo}>{labels.title}</SectionHeading></h3>
+            <h3 className="text-sm font-semibold tracking-tight text-foreground"><SectionHeading icon={ListTodo}>{title}</SectionHeading></h3>
             <p className="rounded-full border border-border bg-muted/25 px-2 py-0.5 text-xs text-muted-foreground">
               {loading ? (
                 <span className="inline-flex items-center gap-1.5">
@@ -332,12 +364,12 @@ export function LinkedTasksSection({
       ) : loading ? (
         <div className="flex min-h-16 items-center justify-center text-sm text-muted-foreground">
           <LoaderCircle className="mr-2 size-4 animate-spin" />
-          {labels.title}
+          {title}
         </div>
       ) : rows.length === 0 ? (
-        <p className="px-3 py-3 text-sm text-muted-foreground">{labels.empty}</p>
+        <p className="px-3 py-3 text-sm text-muted-foreground">{emptyText ?? labels.empty}</p>
       ) : (
-        <div role="list" aria-label={labels.title}>
+        <div role="list" aria-label={title}>
           <div className="hidden grid-cols-[minmax(0,1fr)_8rem_minmax(8rem,0.42fr)_10rem_2rem] gap-3 border-b border-border/60 px-3 py-1.5 text-[11px] font-medium text-muted-foreground md:grid">
             <span>{labels.task}</span>
             <span>{labels.status}</span>
@@ -360,6 +392,14 @@ export function LinkedTasksSection({
                   <p className="min-w-0 max-w-full truncate text-sm font-semibold text-foreground md:flex-1" title={localizeTaskTitle(task.title, lang)}>{localizeTaskTitle(task.title, lang)}</p>
                   <span className="text-xs text-muted-foreground">{task.kind === "event" ? labels.event_kind : labels.task_kind}</span>
                 </div>
+                {ownOnly && (task.service_type || task.work_summary) ? (
+                  <p className="mt-0.5 break-words text-xs text-muted-foreground" data-testid={`linked-task-work-${task.id}`}>
+                    {[
+                      task.service_type ? conciergeTaskServiceTypeLabel(task.service_type, lang) : "",
+                      task.work_summary ?? "",
+                    ].filter(Boolean).join(" · ")}
+                  </p>
+                ) : null}
               </div>
               <div>
                 <Badge variant="outline" className={cn("rounded-full text-[10px]", statusTone(task.status))}>

@@ -736,6 +736,14 @@ pub(super) async fn list_my_expenses(
                   CASE WHEN task.assigned_to = $1 OR service.assigned_concierge_id = $1
                        THEN trim(concat_ws(' ', patient.first_name, patient.last_name))
                        ELSE '' END AS patient_name,
+                  CASE WHEN task.assigned_to = $1 OR service.assigned_concierge_id = $1
+                       THEN COALESCE(
+                           posted_invoice.order_id, submission.order_id,
+                           -- the same chain the expense form maps an order by
+                           linked_service.order_id, service_appointment.order_id,
+                           task.order_id, task_appointment.order_id
+                       )
+                       END AS order_id,
                   submission.vendor_name, submission.expense_date,
                   submission.amount_gross,
                   UPPER(submission.currency) AS currency,
@@ -755,6 +763,12 @@ pub(super) async fn list_my_expenses(
            FROM concierge_expense_submissions submission
            LEFT JOIN tasks task ON task.id = submission.task_id
            LEFT JOIN concierge_services service ON service.id = submission.concierge_service_id
+           LEFT JOIN concierge_services linked_service
+             ON linked_service.id = COALESCE(submission.concierge_service_id, task.concierge_service_id)
+           LEFT JOIN appointments service_appointment
+             ON service_appointment.id = linked_service.appointment_id
+           LEFT JOIN appointments task_appointment
+             ON task_appointment.id = task.appointment_id
            LEFT JOIN patients patient ON patient.id = submission.patient_id
            LEFT JOIN LATERAL (
                SELECT event.id, event.action, event.external_invoice_id
@@ -772,6 +786,9 @@ pub(super) async fn list_my_expenses(
                ORDER BY event.created_at DESC, event.id DESC
                LIMIT 1
            ) reversal ON true
+           LEFT JOIN external_invoices posted_invoice
+             ON posted_invoice.id = initial.external_invoice_id
+            AND reversal.id IS NULL
            LEFT JOIN LATERAL (
                SELECT COALESCE(SUM(
                           CASE WHEN payment.transaction_type = 'payment'
@@ -835,6 +852,7 @@ pub(super) async fn list_my_expenses(
             "task_id": row.try_get::<Option<Uuid>, _>("task_id").unwrap_or_default(),
             "task_title": row.try_get::<String, _>("task_title").unwrap_or_default(),
             "patient_name": row.try_get::<Option<String>, _>("patient_name").unwrap_or_default().unwrap_or_default(),
+            "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
             "vendor": row.try_get::<String, _>("vendor_name").unwrap_or_default(),
             "expense_date": row.try_get::<NaiveDate, _>("expense_date").ok(),
             "amount_gross": own_expense_money(amount_gross),

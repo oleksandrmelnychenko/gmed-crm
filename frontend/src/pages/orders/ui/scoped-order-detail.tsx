@@ -1,6 +1,7 @@
 import { BriefcaseMedical, CalendarDays, CheckCircle2, LoaderCircle } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
+import { ConciergeOrderWork } from "@/pages/concierge/order-work";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui-shell";
@@ -75,6 +76,7 @@ export function ScopedOrderDetail({
 }: ScopedOrderDetailProps) {
   const labels = copy[lang];
   const translations = translationsFor(lang);
+  const concierge = viewerRole === "concierge";
 
   return (
     <div className="min-w-0 space-y-4 rounded-xl" data-testid="scoped-order-detail">
@@ -116,7 +118,21 @@ export function ScopedOrderDetail({
           </div>
         </dl>
       </section>
-      <section className="overflow-hidden rounded-xl border border-border/70 bg-card">
+      {concierge && detail.patient_id ? (
+        <ConciergeOrderWork
+          orderId={detail.id}
+          patientId={detail.patient_id}
+          patientName={subjectName}
+          canAdd={detail.status !== "cancelled"}
+          lang={lang}
+        />
+      ) : null}
+      <section
+        className={cn(
+          "overflow-hidden rounded-xl border border-border/70 bg-card",
+          concierge && detail.leistungen.length === 0 && "hidden",
+        )}
+      >
         <h2 className="border-b border-border/70 bg-muted/20 px-4 py-2.5 text-[13px] font-semibold tracking-tight">
           <SectionHeading icon={BriefcaseMedical}>{labels.services}</SectionHeading>
         </h2>

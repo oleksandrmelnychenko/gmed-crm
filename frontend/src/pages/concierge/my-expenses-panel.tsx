@@ -169,7 +169,16 @@ function ExpenseRow({
   );
 }
 
-export function MyExpensesPanel({ onOpenTask }: { onOpenTask?: (taskId: string) => void }) {
+export function MyExpensesPanel({
+  onOpenTask,
+  orderId,
+  reloadToken = 0,
+}: {
+  onOpenTask?: (taskId: string) => void;
+  /** Only this order's receipts, without the overall totals. */
+  orderId?: string;
+  reloadToken?: number;
+}) {
   const { lang } = useLang();
   const labels = copy[lang];
   const [data, setData] = useState<MyExpensesResponse | null>(null);
@@ -203,13 +212,16 @@ export function MyExpensesPanel({ onOpenTask }: { onOpenTask?: (taskId: string) 
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadToken]);
 
-  const items = data?.items ?? [];
+  const items = (data?.items ?? []).filter((item) => !orderId || item.order_id === orderId);
 
   return (
-    <section className="overflow-hidden rounded-lg border border-border/70 bg-card" data-testid="my-expenses-panel">
-      <div className="flex items-stretch">
+    <section
+      className={cn("overflow-hidden bg-card", orderId ? "" : "rounded-lg border border-border/70")}
+      data-testid="my-expenses-panel"
+    >
+      <div className={cn("flex items-stretch", orderId && "hidden")}>
         <div className="min-w-0 flex-1">
           <TotalsStrip totals={data?.totals ?? []} labels={labels} />
         </div>

@@ -155,9 +155,22 @@ export type QuickExpenseDialogProps = {
   currentUserId: string;
   lang: Lang;
   onSaved?: (taskId: string) => void;
+  /** Opened from an order: the patient is set and the task joins that order. */
+  initialPatientId?: string;
+  initialPatientName?: string;
+  initialOrderId?: string;
 };
 
-export function QuickExpenseDialog({ open, onOpenChange, currentUserId, lang, onSaved }: QuickExpenseDialogProps) {
+export function QuickExpenseDialog({
+  open,
+  onOpenChange,
+  currentUserId,
+  lang,
+  onSaved,
+  initialPatientId,
+  initialPatientName,
+  initialOrderId,
+}: QuickExpenseDialogProps) {
   const labels = copy[lang];
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -198,8 +211,8 @@ export function QuickExpenseDialog({ open, onOpenChange, currentUserId, lang, on
     taskOrderIdRef.current = null;
     contextRef.current = null;
     orderChoicesRef.current = [];
-    setPatientId("");
-    setPatientLocked(false);
+    setPatientId(initialPatientId ?? "");
+    setPatientLocked(Boolean(initialPatientId));
     setType(null);
     setGrossInput("");
     setVendor("");
@@ -214,7 +227,7 @@ export function QuickExpenseDialog({ open, onOpenChange, currentUserId, lang, on
     setProgress(0);
     setError("");
     setCurrency("EUR");
-  }, [open]);
+  }, [initialPatientId, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -297,6 +310,7 @@ export function QuickExpenseDialog({ open, onOpenChange, currentUserId, lang, on
           reminder_at: null,
           task_audience: "internal",
           patient_id: patientId,
+          ...(initialOrderId && patientId === initialPatientId ? { order_id: initialOrderId } : {}),
           provider_id: null,
           project_id: null,
           external_assignee_type: null,
@@ -409,6 +423,9 @@ export function QuickExpenseDialog({ open, onOpenChange, currentUserId, lang, on
                 }}
               >
                 <option value="">{labels.patientPlaceholder}</option>
+                {initialPatientId && !patients.some((patient) => patient.id === initialPatientId) ? (
+                  <option value={initialPatientId}>{initialPatientName || initialPatientId}</option>
+                ) : null}
                 {patients.map((patient) => (
                   <option key={patient.id} value={patient.id} data-search-text={`${patient.name} ${patient.pid}`}>
                     {patient.name}

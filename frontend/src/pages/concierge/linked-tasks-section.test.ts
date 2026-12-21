@@ -32,6 +32,8 @@ describe("linked profile tasks", () => {
   it("builds a patient, provider, or lead filtered request", () => {
     expect(linkedTasksRequestPath({ patientId: "patient-1" }))
       .toBe("/concierge-operational-items?patient_id=patient-1");
+    expect(linkedTasksRequestPath({ patientId: "patient-1", orderId: "order-1" }))
+      .toBe("/concierge-operational-items?patient_id=patient-1&order_id=order-1");
     expect(linkedTasksRequestPath({ providerId: "provider-1" }))
       .toBe("/concierge-operational-items?provider_id=provider-1");
     expect(linkedTasksRequestPath({ leadId: "lead-1" }))

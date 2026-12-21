@@ -8,6 +8,8 @@ export type MyExpenseItem = {
   task_id: string | null;
   task_title: string;
   patient_name: string;
+  /** The order the receipt belongs to, while the work is still his. */
+  order_id?: string | null;
   vendor: string;
   expense_date: string | null;
   amount_gross: string;
