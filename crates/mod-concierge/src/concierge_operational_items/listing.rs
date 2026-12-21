@@ -406,7 +406,15 @@ pub(super) async fn get_item_detail<D: ConciergeOperationalItemsDeps>(
         "item": item,
         "checklist": checklist_rows.iter().filter_map(build_checklist_json).collect::<Vec<_>>(),
         "comments": comment_rows.iter().filter_map(build_comment_json).collect::<Vec<_>>(),
-        "history": event_rows.iter().filter_map(build_history_json).collect::<Vec<_>>(),
+        "history": event_rows
+            .iter()
+            .filter(|row| {
+                reads_work_log(auth.role)
+                    || row.try_get::<String, _>("event_type").ok().as_deref()
+                        != Some("work_log_updated")
+            })
+            .filter_map(build_history_json)
+            .collect::<Vec<_>>(),
         "attachments": attachment_rows.iter().filter_map(build_attachment_json).collect::<Vec<_>>(),
     }))
     .into_response()

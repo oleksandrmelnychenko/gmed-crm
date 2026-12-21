@@ -1,8 +1,9 @@
 import type { EventInput } from "@fullcalendar/react";
 
-import { isoToBerlinLocalInput } from "@/lib/app-time-zone";
+import { berlinLocalInputToIso, isoToBerlinLocalInput } from "@/lib/app-time-zone";
 
-import type { ConciergeTask } from "./model";
+import { canModifyConciergeTask, type ConciergeTask } from "./model";
+import type { SaveConciergeOperationalItemInput } from "./task-event-dialog";
 
 export const CONCIERGE_TASK_EVENT_PREFIX = "task:";
 
@@ -25,7 +26,7 @@ export function conciergeTaskIdOfEvent(eventId: string | null | undefined): stri
  * and end, a task sits on its deadline. Undated, cancelled and archived work
  * has no place on a day.
  */
-export function conciergeTaskCalendarEvent(task: ConciergeTask): EventInput | null {
+export function conciergeTaskCalendarEvent(task: ConciergeTask, draggable = false): EventInput | null {
   if (task.archived_at || task.status === "cancelled") return null;
   const from = isoToBerlinLocalInput(task.starts_at);
   const due = isoToBerlinLocalInput(task.due_at);
@@ -51,6 +52,8 @@ export function conciergeTaskCalendarEvent(task: ConciergeTask): EventInput | nu
     end: end && end > start ? end : undefined,
     allDay: false,
     editable: false,
+    // He drags a task he may change to another day or hour; its length stays.
+    startEditable: draggable,
     className: task.status === "completed"
       ? "fc-apt-event-task fc-apt-event-task-done"
       : "fc-apt-event-task",
@@ -84,6 +87,54 @@ export function conciergeTaskCalendarEvents(
   filter: ConciergeTaskCalendarFilter = {},
 ): EventInput[] {
   return conciergeCalendarTasks(tasks, userId, filter)
-    .map(conciergeTaskCalendarEvent)
+    .map((task) => conciergeTaskCalendarEvent(task, canMoveConciergeTask(task, userId)))
     .filter((event): event is EventInput => event !== null);
+}
+
+/** A finished task keeps its day; the rest he moves when he may change them. */
+export function canMoveConciergeTask(task: ConciergeTask, userId: string): boolean {
+  return task.status !== "completed"
+    && !task.archived_at
+    && canModifyConciergeTask(task, userId, "concierge");
+}
+
+export type TaskMoveDelta = { years?: number; months?: number; days?: number; milliseconds?: number };
+
+/** Moves an instant by whole days and a time of day on the Berlin clock. */
+export function shiftTaskInstant(iso: string | null, delta: TaskMoveDelta): string | null {
+  const local = isoToBerlinLocalInput(iso);
+  if (!local) return null;
+  const wall = new Date(`${local}:00Z`);
+  wall.setUTCFullYear(wall.getUTCFullYear() + (delta.years ?? 0), wall.getUTCMonth() + (delta.months ?? 0));
+  const moved = wall.getTime() + (delta.days ?? 0) * 86_400_000 + (delta.milliseconds ?? 0);
+  return berlinLocalInputToIso(new Date(moved).toISOString().slice(0, 16));
+}
+
+/** The task as it is, with every date of it moved by the same step. */
+export function rescheduledTaskFields(
+  task: ConciergeTask,
+  delta: TaskMoveDelta,
+): SaveConciergeOperationalItemInput {
+  return {
+    kind: task.kind,
+    title: task.title,
+    note: task.note,
+    concierge_service_id: task.concierge_service_id,
+    due_at: shiftTaskInstant(task.due_at, delta),
+    starts_at: shiftTaskInstant(task.starts_at, delta),
+    ends_at: shiftTaskInstant(task.ends_at, delta),
+    location: task.location,
+    priority: task.priority,
+    status: task.status,
+    assigned_to: task.assigned_to,
+    reminder_at: task.reminder_sent_at ? task.reminder_at : shiftTaskInstant(task.reminder_at, delta),
+    task_audience: task.task_audience,
+    patient_id: task.patient_id,
+    provider_id: task.provider_id,
+    project_id: task.project_id,
+    external_assignee_type: task.external_assignee_type,
+    external_assignee_name: task.external_assignee_name,
+    external_assignee_phone: task.external_assignee_phone,
+    external_assignee_email: task.external_assignee_email,
+  };
 }

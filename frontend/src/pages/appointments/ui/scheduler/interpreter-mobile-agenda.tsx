@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { Fragment, memo, useState, type ReactNode } from "react";
 import {
   CalendarClock,
   CalendarDays,
@@ -45,12 +45,16 @@ import {
   Field,
 } from "@/pages/appointments/ui/shared/workspace-primitives";
 
-type MobileAgendaSection = {
+/** Something else of the day (a concierge's task) in its place by the clock. */
+export type MobileAgendaExtra = { key: string; time: string; node: ReactNode };
+
+export type MobileAgendaSection = {
   date: string;
   label: string;
   itemCount: number;
   pendingResponseCount: number;
   items: AppointmentListItem[];
+  extras?: MobileAgendaExtra[];
 };
 
 type InterpreterMobileAgendaProps = {
@@ -429,7 +433,7 @@ export function InterpreterMobileAgenda({
                 <h2 className="text-[13px] font-semibold tracking-tight text-foreground">
                   <SectionHeading icon={CalendarRange}>{section.label}</SectionHeading>
                 </h2>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-muted-foreground" hidden={section.itemCount === 0 && Boolean(section.extras?.length)}>
                   {formatCount(lang, section.itemCount, APPOINTMENT_COUNT_WORDS)}
                   {section.pendingResponseCount > 0
                     ? ` - ${formatCount(lang, section.pendingResponseCount, PENDING_RESPONSE_WORDS)}`
@@ -437,18 +441,26 @@ export function InterpreterMobileAgenda({
                 </p>
               </div>
               <span className="rounded-full border border-border bg-muted px-2.5 py-1 text-[11px] font-semibold text-muted-foreground">
-                {section.itemCount}
+                {section.itemCount + (section.extras?.length ?? 0)}
               </span>
             </div>
             <div className="space-y-2.5">
-              {section.items.map((item) => (
-                <MobileAgendaCard
-                  key={item.id}
-                  item={item}
-                  day={section.date}
-                  onOpen={() => onOpenDetail(item.id)}
-                />
-              ))}
+              {[
+                ...section.items.map((item) => ({
+                  key: item.id,
+                  time: item.date === section.date ? item.time_start ?? "23:59" : item.time_start ? "00:00" : "23:59",
+                  node: (
+                    <MobileAgendaCard
+                      item={item}
+                      day={section.date}
+                      onOpen={() => onOpenDetail(item.id)}
+                    />
+                  ) as ReactNode,
+                })),
+                ...(section.extras ?? []),
+              ]
+                .sort((left, right) => left.time.localeCompare(right.time))
+                .map((row) => <Fragment key={row.key}>{row.node}</Fragment>)}
             </div>
           </section>
         ))

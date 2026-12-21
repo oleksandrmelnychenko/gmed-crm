@@ -4213,6 +4213,66 @@ async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it
     assert!(cleared["service_details"].is_null(), "{cleared}");
     assert!(cleared["work_summary"].is_null(), "{cleared}");
     assert!(cleared["spent_minutes"].is_null(), "{cleared}");
+
+    // Recorded again and handed to an interpreter: he reads the task, but
+    // neither the record nor that it was written.
+    let (status, recorded) = json_request(&ctx.app, "POST", &path, &concierge, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{recorded}");
+    let interpreter_id = seed_user(&ctx.pool, "interpreter", &format!("worklog-int-{tag}")).await;
+    let interpreter = auth_header_for(interpreter_id, "interpreter");
+    let mut handed = update_body(&recorded, None);
+    handed["assigned_to"] = json!(interpreter_id);
+    let (status, handed) = json_request(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/concierge-operational-items/{task_id}/update"),
+        &ceo,
+        Some(handed),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{handed}");
+    let detail = format!("/api/v1/concierge-operational-items/{task_id}");
+    let wrote_the_record = |detail: &Value| {
+        detail["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["event_type"] == "work_log_updated")
+    };
+    let (status, seen) = json_request(&ctx.app, "GET", &detail, &interpreter, None).await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    for field in [
+        "service_type",
+        "service_details",
+        "work_summary",
+        "spent_minutes",
+        "mileage_km",
+    ] {
+        assert!(seen["item"][field].is_null(), "{field}: {seen}");
+    }
+    assert!(!wrote_the_record(&seen), "{seen}");
+    let (status, listed) = json_request(
+        &ctx.app,
+        "GET",
+        &format!("/api/v1/concierge-operational-items?assigned_to={interpreter_id}"),
+        &interpreter,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let row = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == task_id.as_str())
+        .unwrap();
+    assert!(row["spent_minutes"].is_null(), "{row}");
+    assert!(row["work_summary"].is_null(), "{row}");
+    let (status, managed) = json_request(&ctx.app, "GET", &detail, &ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{managed}");
+    assert_eq!(managed["item"]["spent_minutes"], 135, "{managed}");
+    assert_eq!(managed["item"]["service_type"], "transfer", "{managed}");
+    assert!(wrote_the_record(&managed), "{managed}");
 }
 
 #[tokio::test]

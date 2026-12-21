@@ -151,6 +151,8 @@ export type AppointmentsSchedulerViewProps = {
   onCalendarSelect: NonNullable<DesktopCalendarSurfaceProps["select"]>;
   onCalendarEventClick: DesktopCalendarSurfaceProps["eventClick"];
   onCalendarEventDrop: DesktopCalendarSurfaceProps["eventDrop"];
+  /** A click on an empty day or hour, for a role that plans something other than appointments. */
+  onCalendarDateClick?: DesktopCalendarSurfaceProps["dateClick"];
   onCalendarEventResize: DesktopCalendarSurfaceProps["eventResize"];
   onCalendarEventContent: DesktopCalendarSurfaceProps["eventContent"];
   onCalendarDatesSet: DesktopCalendarSurfaceProps["datesSet"];
@@ -249,6 +251,7 @@ export function AppointmentsSchedulerView({
   onCalendarSelect,
   onCalendarEventClick,
   onCalendarEventDrop,
+  onCalendarDateClick,
   onCalendarEventResize,
   onCalendarEventContent,
   onCalendarDatesSet,
@@ -493,7 +496,7 @@ export function AppointmentsSchedulerView({
           calendarView,
           calendarDate,
           canEditSchedule,
-          dateClick: undefined,
+          dateClick: onCalendarDateClick,
           select: canCreate ? onCalendarSelect : undefined,
           eventClick: onCalendarEventClick,
           eventDrop: onCalendarEventDrop,

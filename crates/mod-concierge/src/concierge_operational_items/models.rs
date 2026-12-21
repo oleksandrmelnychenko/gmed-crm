@@ -556,6 +556,16 @@ pub(super) async fn load_item_in_transaction<R: crate::PatientViewRuleLookup>(
         .and_then(|row| build_item_json(auth, visibility, row)))
 }
 
+/// Who reads what the concierge recorded about his work (what was done, the
+/// time, the kilometres): he himself and those who manage and bill it. The
+/// task card hid it from the others; the server now leaves it out for them.
+pub(super) fn reads_work_log(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Concierge | Role::Ceo | Role::CeoAssistant | Role::PatientManager | Role::Billing
+    )
+}
+
 pub(super) fn build_item_json<R: crate::PatientViewRuleLookup>(
     auth: &AuthUser,
     visibility: &TaskPatientVisibility<R>,
@@ -577,6 +587,7 @@ pub(super) fn build_item_json<R: crate::PatientViewRuleLookup>(
         &assigned_by_role,
         TaskScope::from_row(row),
     );
+    let work_log = reads_work_log(auth.role);
     Some(serde_json::json!({
         "can_manage": can_manage,
         "id": row.try_get::<Uuid, _>("id").ok()?,
@@ -624,11 +635,11 @@ pub(super) fn build_item_json<R: crate::PatientViewRuleLookup>(
         "provider_email": row.try_get::<Option<String>, _>("provider_email").unwrap_or_default(),
         "project_id": row.try_get::<Option<Uuid>, _>("project_id").unwrap_or_default(),
         "project_name": row.try_get::<Option<String>, _>("project_name").unwrap_or_default(),
-        "service_type": row.try_get::<Option<String>, _>("concierge_service_type").unwrap_or_default(),
-        "service_details": row.try_get::<Option<serde_json::Value>, _>("concierge_details").unwrap_or_default(),
-        "work_summary": row.try_get::<Option<String>, _>("work_summary").unwrap_or_default(),
-        "spent_minutes": row.try_get::<Option<i32>, _>("spent_minutes").unwrap_or_default(),
-        "mileage_km": row.try_get::<Option<i32>, _>("mileage_km").unwrap_or_default(),
+        "service_type": row.try_get::<Option<String>, _>("concierge_service_type").unwrap_or_default().filter(|_| work_log),
+        "service_details": row.try_get::<Option<serde_json::Value>, _>("concierge_details").unwrap_or_default().filter(|_| work_log),
+        "work_summary": row.try_get::<Option<String>, _>("work_summary").unwrap_or_default().filter(|_| work_log),
+        "spent_minutes": row.try_get::<Option<i32>, _>("spent_minutes").unwrap_or_default().filter(|_| work_log),
+        "mileage_km": row.try_get::<Option<i32>, _>("mileage_km").unwrap_or_default().filter(|_| work_log),
         "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
         "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
         "lead_id": row.try_get::<Option<Uuid>, _>("lead_id").unwrap_or_default(),

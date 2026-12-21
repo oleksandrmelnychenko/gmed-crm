@@ -4,6 +4,7 @@ import {
   startTransition,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -547,15 +548,27 @@ function useStaffAppointmentsPageContent() {
     setQueueScheduleDraft,
   });
 
+  // His tasks join the phone list under the filters that show his whole day.
+  const conciergeAgendaRange = useMemo(
+    () => (activeOperationalScope === "all" || activeOperationalScope === "concierge_flow"
+      ? { from: filters.dateFrom, to: filters.dateTo }
+      : null),
+    [activeOperationalScope, filters.dateFrom, filters.dateTo],
+  );
   const conciergeCalendar = useConciergeCalendarTasks({
     enabled: user?.role === "concierge",
     userId: user?.id,
     patientId: filters.patientId || undefined,
     orderId: filters.orderId || undefined,
-    showList: isMobile,
+    todayDate,
+    agendaSections: mobileAgendaSections,
+    todayLabel: t.appointments_today,
+    agendaRange: conciergeAgendaRange,
     appointmentEvents: calendarEvents,
     onAppointmentClick: handleEventClick,
+    onAppointmentDrop: handleInlineReschedule,
     renderAppointment: renderCalendarEventContent,
+    onError: setAppointmentsError,
   });
 
   const handleToggleReports = useCallback(() => {
@@ -738,6 +751,8 @@ function useStaffAppointmentsPageContent() {
           />
         </Suspense>
       ) : (
+        <>
+        {conciergeCalendar.addTaskButton}
         <AppointmentsSchedulerView
           canCreate={permissions.canCreate}
           canEditSchedule={permissions.canEditSchedule}
@@ -771,7 +786,7 @@ function useStaffAppointmentsPageContent() {
           todayAppointments={todayAppointments}
           mobileAgendaPendingCount={mobileAgendaPendingCount}
           mobileAgendaWeekCount={mobileAgendaWeekCount}
-          mobileAgendaSections={mobileAgendaSections}
+          mobileAgendaSections={conciergeCalendar.agendaSections}
           filters={filters}
           setFilters={setFilters}
           mineFilterActive={mineFilterActive}
@@ -830,7 +845,8 @@ function useStaffAppointmentsPageContent() {
           onCancelRequest={handleCancelAppointmentRequest}
           onCalendarSelect={handleCalendarSelect}
           onCalendarEventClick={conciergeCalendar.onEventClick}
-          onCalendarEventDrop={handleInlineReschedule}
+          onCalendarEventDrop={conciergeCalendar.onEventDrop}
+          onCalendarDateClick={permissions.canCreate ? undefined : conciergeCalendar.onDateClick}
           onCalendarEventResize={handleInlineReschedule}
           onCalendarEventContent={conciergeCalendar.renderEvent}
           onCalendarDatesSet={handleDatesSet}
@@ -839,6 +855,7 @@ function useStaffAppointmentsPageContent() {
           }
           onOpenQuickActions={openCalendarQuickActionLayer}
         />
+        </>
       )}
 
       <AppointmentsOverlayLayers
@@ -886,8 +903,13 @@ function useStaffAppointmentsPageContent() {
         onCloseQuickCreate={handleCloseQuickCreate}
         onQuickCreateCreated={handleQuickCreateCreated}
         onQuickCreateMore={handleQuickCreateMore}
+        onQuickCreateTask={conciergeCalendar.startTaskAt
+          ? (form) => {
+              setQuickCreate(null);
+              conciergeCalendar.startTaskAt?.(form.date, form.timeStart);
+            }
+          : undefined}
       />
-      {conciergeCalendar.taskList}
       {conciergeCalendar.taskDialog}
     </>
   );

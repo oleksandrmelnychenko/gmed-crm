@@ -91,3 +91,15 @@ describe("concierge work report", () => {
     expect(workReportCsvText("Купил лекарство")).toBe("Купил лекарство");
   });
 });
+
+describe("work report period", () => {
+  it("names the bounds of a month and recognises a whole month", async () => {
+    const { reportMonthBounds, reportPeriodMonth } = await import("./work-report-model");
+    expect(reportMonthBounds("2026-02")).toEqual({ from: "2026-02-01", to: "2026-02-28" });
+    expect(reportMonthBounds("2028-02")).toEqual({ from: "2028-02-01", to: "2028-02-29" });
+    expect(reportMonthBounds("2026-12")).toEqual({ from: "2026-12-01", to: "2026-12-31" });
+    expect(reportPeriodMonth("2026-12-01", "2026-12-31")).toBe("2026-12");
+    expect(reportPeriodMonth("2026-12-01", "2026-12-15")).toBeNull();
+    expect(reportPeriodMonth("2026-11-15", "2026-12-14")).toBeNull();
+  });
+});

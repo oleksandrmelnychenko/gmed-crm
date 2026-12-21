@@ -5,6 +5,7 @@ import { exportCsv } from "@/components/data-table/csv-export";
 import type { ColumnDef } from "@/components/data-table/types";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
 import { apiFetch } from "@/lib/api";
 import { appDateKey, appDateTimeFormat, formatAppDate } from "@/lib/app-time-zone";
@@ -16,12 +17,16 @@ import {
   conciergeOperationalItemsListPath,
   conciergeTaskServiceTypeLabel,
   type ConciergeTask,
+  type ConciergeTaskServiceType,
 } from "./model";
 import { formatSpentMinutes } from "./task-work-log-model";
 import {
+  reportMonthBounds,
+  reportPeriodMonth,
   shiftReportMonth,
   workReportByConcierge,
   workReportByPatient,
+  workReportByServiceType,
   workReportConcierges,
   workReportCsvText,
   workReportRows,
@@ -40,7 +45,11 @@ const copy = {
     download: "CSV herunterladen",
     loading: "Wird geladen…",
     loadFailed: "Der Bericht konnte nicht geladen werden",
-    empty: "Für diesen Monat ist nichts erfasst",
+    empty: "Für diesen Zeitraum ist nichts erfasst",
+    from: "Von",
+    to: "Bis",
+    byServiceType: "Nach Art der Leistung",
+    noServiceType: "Ohne Art",
     tasks: "Aufgaben",
     time: "Zeit",
     mileage: "Kilometer",
@@ -69,7 +78,11 @@ const copy = {
     download: "Скачать CSV",
     loading: "Загрузка…",
     loadFailed: "Не удалось загрузить отчёт",
-    empty: "За этот месяц ничего не записано",
+    empty: "За этот период ничего не записано",
+    from: "С",
+    to: "По",
+    byServiceType: "По типу услуги",
+    noServiceType: "Без типа",
     tasks: "Задач",
     time: "Время",
     mileage: "Километраж",
@@ -177,7 +190,12 @@ export function ConciergeWorkReportDialog({
 }) {
   const labels: Labels = copy[lang];
   const ownOnly = viewer.role === "concierge";
-  const [month, setMonth] = useState(() => appDateKey().slice(0, 7));
+  const [period, setPeriod] = useState(() => reportMonthBounds(appDateKey().slice(0, 7)));
+  // The arrows step whole months from the month the period starts in.
+  const month = reportPeriodMonth(period.from, period.to);
+  const stepMonth = (delta: number) =>
+    setPeriod((current) => reportMonthBounds(shiftReportMonth((current.from || appDateKey()).slice(0, 7), delta)));
+  const periodValid = Boolean(period.from && period.to && period.from <= period.to);
   const [picked, setPicked] = useState<string>(ALL);
   const [tasks, setTasks] = useState<ConciergeTask[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -197,8 +215,8 @@ export function ConciergeWorkReportDialog({
   const concierges = useMemo(() => (ownOnly ? [] : workReportConcierges(tasks ?? [])), [ownOnly, tasks]);
   const conciergeId = ownOnly ? viewer.id : picked === ALL ? null : picked;
   const rows = useMemo(
-    () => workReportRows(tasks ?? [], { month, conciergeId }),
-    [conciergeId, month, tasks],
+    () => (periodValid ? workReportRows(tasks ?? [], { from: period.from, to: period.to, conciergeId }) : []),
+    [conciergeId, period.from, period.to, periodValid, tasks],
   );
   const totals = workReportTotals(rows);
   const showConcierge = !ownOnly && !conciergeId;
@@ -215,7 +233,7 @@ export function ConciergeWorkReportDialog({
       { id: "minutes", label: labels.minutes, accessor: (row) => row.minutes },
       { id: "km", label: labels.mileage, accessor: (row) => row.km },
     ];
-    exportCsv(rows, columns, `${labels.file}-${month}.csv`);
+    exportCsv(rows, columns, `${labels.file}-${month ?? `${period.from}_${period.to}`}.csv`);
   };
 
   return (
@@ -226,13 +244,36 @@ export function ConciergeWorkReportDialog({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1">
-                <Button type="button" variant="outline" size="icon" className="size-9 rounded-lg" aria-label={labels.previous} onClick={() => setMonth((current) => shiftReportMonth(current, -1))}>
+                <Button type="button" variant="outline" size="icon" className="size-9 rounded-lg" aria-label={labels.previous} onClick={() => stepMonth(-1)}>
                   <ChevronLeft />
                 </Button>
-                <span className="min-w-[9.5rem] text-center text-sm font-semibold text-foreground" data-testid="concierge-work-report-month">{monthTitle(month, lang)}</span>
-                <Button type="button" variant="outline" size="icon" className="size-9 rounded-lg" aria-label={labels.next} onClick={() => setMonth((current) => shiftReportMonth(current, 1))}>
+                <span className="min-w-[9.5rem] text-center text-sm font-semibold text-foreground" data-testid="concierge-work-report-month">{month ? monthTitle(month, lang) : "—"}</span>
+                <Button type="button" variant="outline" size="icon" className="size-9 rounded-lg" aria-label={labels.next} onClick={() => stepMonth(1)}>
                   <ChevronRight />
                 </Button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Input
+                  type="date"
+                  className="h-9 w-[9.5rem] rounded-lg"
+                  aria-label={labels.from}
+                  aria-invalid={!periodValid || undefined}
+                  max={period.to || undefined}
+                  value={period.from}
+                  data-testid="concierge-work-report-from"
+                  onChange={(event) => setPeriod((current) => ({ ...current, from: event.target.value }))}
+                />
+                <span className="text-muted-foreground" aria-hidden>–</span>
+                <Input
+                  type="date"
+                  className="h-9 w-[9.5rem] rounded-lg"
+                  aria-label={labels.to}
+                  aria-invalid={!periodValid || undefined}
+                  min={period.from || undefined}
+                  value={period.to}
+                  data-testid="concierge-work-report-to"
+                  onChange={(event) => setPeriod((current) => ({ ...current, to: event.target.value }))}
+                />
               </div>
               {ownOnly ? null : (
                 <SelectField
@@ -275,6 +316,19 @@ export function ConciergeWorkReportDialog({
                       <GroupTable heading={labels.byConcierge} nameLabel={labels.concierge} groups={workReportByConcierge(rows)} emptyName="—" hiddenName="—" labels={labels} lang={lang} testId="concierge-work-report-by-concierge" />
                     ) : null}
                     <GroupTable heading={labels.byPatient} nameLabel={labels.patient} groups={workReportByPatient(rows)} emptyName={labels.noPatient} hiddenName={labels.hiddenPatient} labels={labels} lang={lang} testId="concierge-work-report-by-patient" />
+                    <GroupTable
+                      heading={labels.byServiceType}
+                      nameLabel={labels.serviceType}
+                      groups={workReportByServiceType(rows).map((group) => ({
+                        ...group,
+                        name: group.key ? conciergeTaskServiceTypeLabel(group.key as ConciergeTaskServiceType, lang) : null,
+                      }))}
+                      emptyName={labels.noServiceType}
+                      hiddenName={labels.noServiceType}
+                      labels={labels}
+                      lang={lang}
+                      testId="concierge-work-report-by-type"
+                    />
 
                     <section className="overflow-hidden rounded-xl border border-border/70 bg-card" data-testid="concierge-work-report-rows">
                       <h3 className="border-b border-border/70 px-3 py-2 text-sm font-semibold tracking-tight text-foreground">{labels.work}</h3>

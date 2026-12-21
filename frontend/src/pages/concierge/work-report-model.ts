@@ -65,8 +65,11 @@ export function workReportConcierges(tasks: readonly ConciergeTask[]): { id: str
 
 export function workReportRows(
   tasks: readonly ConciergeTask[],
-  options: { month: string; conciergeId?: string | null },
+  options: { month?: string; from?: string; to?: string; conciergeId?: string | null },
 ): WorkReportRow[] {
+  const bounds = options.month ? reportMonthBounds(options.month) : null;
+  const from = options.from ?? bounds?.from ?? "";
+  const to = options.to ?? bounds?.to ?? "9999-12-31";
   const rows: WorkReportRow[] = [];
   for (const task of tasks) {
     const minutes = whole(task.spent_minutes);
@@ -77,7 +80,7 @@ export function workReportRows(
     const conciergeId = concierge.id;
     if (options.conciergeId && options.conciergeId !== conciergeId) continue;
     const date = workReportDate(task);
-    if (date.slice(0, 7) !== options.month) continue;
+    if (date < from || date > to) continue;
     rows.push({
       taskId: task.id,
       date,
@@ -130,6 +133,25 @@ export function workReportByConcierge(rows: readonly WorkReportRow[]) {
 /** Work without a patient is one group with an empty key. */
 export function workReportByPatient(rows: readonly WorkReportRow[]) {
   return grouped(rows, (row) => row.patientId ?? "", (row) => row.patientName);
+}
+
+/** Work with no type recorded is one group with an empty key. */
+export function workReportByServiceType(rows: readonly WorkReportRow[]) {
+  return grouped(rows, (row) => row.serviceType ?? "", (row) => row.serviceType);
+}
+
+/** First and last day of `2026-12`. */
+export function reportMonthBounds(month: string): { from: string; to: string } {
+  const [year, index] = month.split("-").map(Number);
+  const last = new Date(Date.UTC(year, index, 0)).getUTCDate();
+  return { from: `${month}-01`, to: `${month}-${String(last).padStart(2, "0")}` };
+}
+
+/** The month a period covers exactly, or null for any other period. */
+export function reportPeriodMonth(from: string, to: string): string | null {
+  const month = from.slice(0, 7);
+  const bounds = /^\d{4}-\d{2}$/.test(month) ? reportMonthBounds(month) : null;
+  return bounds && bounds.from === from && bounds.to === to ? month : null;
 }
 
 /** `2026-12` plus or minus whole months. */

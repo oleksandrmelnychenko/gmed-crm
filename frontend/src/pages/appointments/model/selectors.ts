@@ -394,7 +394,7 @@ function localizeKnownTimelineText(
   return title === value ? localizeTaskNote(value, lang) : title;
 }
 
-function formatInterpreterMobileAgendaDateLabel(
+export function formatInterpreterMobileAgendaDateLabel(
   date: string,
   todayDate: string,
   todayLabel = translateCatalog(getLang()).dash_patients_today,

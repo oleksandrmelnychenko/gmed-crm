@@ -35,6 +35,8 @@ type AppointmentQuickCreateProps = {
   onClose: () => void;
   onCreated: (notice: string) => void;
   onMore: (form: AppointmentFormState) => void;
+  /** A role that plans its own tasks on the calendar puts a task on the slot instead. */
+  onTask?: (form: AppointmentFormState) => void;
 };
 
 function patientLabel(patient: PatientSummary) {
@@ -50,6 +52,7 @@ export function AppointmentQuickCreate({
   onClose,
   onCreated,
   onMore,
+  onTask,
 }: AppointmentQuickCreateProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -355,6 +358,16 @@ export function AppointmentQuickCreate({
         >
           {tx("Больше полей…", "Mehr Felder…")}
         </button>
+        {onTask ? (
+          <button
+            type="button"
+            className="inline-flex min-h-10 items-center text-xs font-medium text-orange-600 hover:underline pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+            data-testid="quick-create-task"
+            onClick={() => onTask(form)}
+          >
+            {tx("Задача", "Aufgabe")}
+          </button>
+        ) : null}
         <div className="flex gap-1.5">
           <Button
             type="button"

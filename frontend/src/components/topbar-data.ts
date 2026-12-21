@@ -151,6 +151,8 @@ export function localizedNotificationCopy(
   if (overdueSupplierCopy) return overdueSupplierCopy;
   const interpreterCopy = interpreterWorkNotificationCopy(item, lang);
   if (interpreterCopy) return interpreterCopy;
+  const payoutCopy = conciergePayoutNotificationCopy(item, lang);
+  if (payoutCopy) return payoutCopy;
   const expenseCopy = conciergeExpenseNotificationCopy(item, lang);
   if (expenseCopy) return expenseCopy;
   const serviceRequestCopy = conciergeServiceRequestNotificationCopy(item, lang);
@@ -468,6 +470,31 @@ const CONCIERGE_EXPENSE_TITLES: Record<string, { de: string; ru: string }> = {
     ru: "Расход консьержа сторнирован",
   },
 };
+
+const CONCIERGE_PAYOUT_TITLES: Record<string, { de: string; ru: string }> = {
+  concierge_payout_created: { de: "Auslagen erstattet", ru: "Расходы возмещены" },
+  concierge_payout_reversed: { de: "Erstattung storniert", ru: "Выплата отменена" },
+};
+
+function conciergePayoutNotificationCopy(
+  item: Notification,
+  lang: "ru" | "de",
+): Pick<Notification, "title" | "body"> | null {
+  const titles = CONCIERGE_PAYOUT_TITLES[item.kind];
+  if (!titles) return null;
+  const data = parseNotificationBody<{
+    amount_gross?: string;
+    currency?: string;
+    receipts?: number;
+  }>(item.body);
+  const amount = data?.amount_gross
+    ? formatMoneyAmount(data.amount_gross, data.currency ?? "EUR")
+    : null;
+  const receipts = typeof data?.receipts === "number"
+    ? `${lang === "de" ? "Belege" : "Чеков"}: ${data.receipts}`
+    : null;
+  return { title: titles[lang], body: [amount, receipts].filter(Boolean).join(" · ") };
+}
 
 function conciergeExpenseNotificationCopy(
   item: Notification,
@@ -1025,6 +1052,9 @@ export function notificationHrefForRole(item: Notification, role: string) {
     ].includes(role)
       ? `/task-manager?task=${item.entity_id}`
       : null;
+  }
+  if (item.entity_type === "concierge_expense_payout") {
+    return role === "concierge" ? "/task-manager" : null;
   }
   if (item.entity_type === "concierge_expense") {
     if (role === "ceo" || role === "billing") {

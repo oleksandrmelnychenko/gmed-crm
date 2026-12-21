@@ -106,6 +106,7 @@ export type AppointmentsOverlayLayersProps = {
   onCloseQuickCreate: () => void;
   onQuickCreateCreated: (notice?: string) => void;
   onQuickCreateMore: (form: AppointmentFormState) => void;
+  onQuickCreateTask?: (form: AppointmentFormState) => void;
 };
 
 export function AppointmentsOverlayLayers({
@@ -146,6 +147,7 @@ export function AppointmentsOverlayLayers({
   onCloseQuickCreate,
   onQuickCreateCreated,
   onQuickCreateMore,
+  onQuickCreateTask,
 }: AppointmentsOverlayLayersProps) {
   const { t, lang } = useLang();
   const tr = t as unknown as Record<string, string>;
@@ -256,6 +258,7 @@ export function AppointmentsOverlayLayers({
             onClose={onCloseQuickCreate}
             onCreated={onQuickCreateCreated}
             onMore={onQuickCreateMore}
+            onTask={onQuickCreateTask}
           />
         </Suspense>
       ) : null}

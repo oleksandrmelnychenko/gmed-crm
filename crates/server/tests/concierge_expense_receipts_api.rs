@@ -3758,6 +3758,21 @@ async fn own_pocket_receipts_are_reimbursed_by_one_payout_not_by_the_approval() 
     .await;
     assert_eq!(status, StatusCode::CREATED, "{payout}");
     let payout_id = payout["id"].as_str().unwrap().to_string();
+    // He is told the money was sent: the sum and how many receipts.
+    let notice: String = sqlx::query_scalar(
+        r#"SELECT body FROM user_notifications
+           WHERE user_id = $1 AND kind = 'concierge_payout_created'
+             AND entity_type = 'concierge_expense_payout' AND entity_id = $2"#,
+    )
+    .bind(concierge_id)
+    .bind(Uuid::parse_str(&payout_id).unwrap())
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&notice).unwrap(),
+        json!({ "amount_gross": "238.00", "currency": "EUR", "receipts": 2 }),
+    );
     let bank_lines: Vec<Decimal> = sqlx::query_scalar(
         "SELECT amount FROM company_financial_account_transfers WHERE source_account_id = $1",
     )
@@ -3877,6 +3892,16 @@ async fn own_pocket_receipts_are_reimbursed_by_one_payout_not_by_the_approval() 
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{reversed}");
+    let reversal_notices: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM user_notifications
+           WHERE user_id = $1 AND kind = 'concierge_payout_reversed' AND entity_id = $2"#,
+    )
+    .bind(concierge_id)
+    .bind(Uuid::parse_str(&payout_id).unwrap())
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    assert_eq!(reversal_notices, 1);
     let (status, twice) = json_request(
         &context.app,
         "POST",

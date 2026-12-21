@@ -77,3 +77,38 @@ describe("concierge tasks on the appointments calendar", () => {
     expect(conciergeTaskIdOfEvent("0b1c")).toBeNull();
   });
 });
+
+describe("moving a concierge task on the calendar", () => {
+  it("lets him drag only a task he may change and has not finished", async () => {
+    const { canMoveConciergeTask } = await import("./calendar-tasks-model");
+    const own = task({ due_at: "2026-12-22T09:00:00Z", can_manage: true });
+    expect(canMoveConciergeTask(own, "u1")).toBe(true);
+    expect(conciergeTaskCalendarEvent(own, true)).toMatchObject({ editable: false, startEditable: true });
+    expect(canMoveConciergeTask({ ...own, can_manage: false }, "u1")).toBe(false);
+    expect(canMoveConciergeTask({ ...own, status: "completed" }, "u1")).toBe(false);
+  });
+
+  it("moves every date by the same step on the Berlin clock", async () => {
+    const { rescheduledTaskFields, shiftTaskInstant } = await import("./calendar-tasks-model");
+    // Across the change to winter time a day later is the same hour, not 24 h.
+    expect(shiftTaskInstant("2026-10-24T08:00:00Z", { days: 1 })).toBe("2026-10-25T09:00:00.000Z");
+    expect(shiftTaskInstant("2026-12-22T09:00:00Z", { milliseconds: 90 * 60_000 })).toBe("2026-12-22T10:30:00.000Z");
+    expect(shiftTaskInstant(null, { days: 1 })).toBeNull();
+    const moved = rescheduledTaskFields(
+      task({
+        kind: "event",
+        starts_at: "2026-12-22T13:00:00Z",
+        ends_at: "2026-12-22T14:30:00Z",
+        reminder_at: "2026-12-22T12:00:00Z",
+      }),
+      { days: 2 },
+    );
+    expect(moved).toMatchObject({
+      kind: "event",
+      starts_at: "2026-12-24T13:00:00.000Z",
+      ends_at: "2026-12-24T14:30:00.000Z",
+      reminder_at: "2026-12-24T12:00:00.000Z",
+      due_at: null,
+    });
+  });
+});

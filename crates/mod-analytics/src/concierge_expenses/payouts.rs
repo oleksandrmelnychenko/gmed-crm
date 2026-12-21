@@ -61,6 +61,55 @@ pub(super) struct ReversePayoutRequest {
     reason: String,
 }
 
+/// Tells the concierge that his money was sent (or the payout taken back).
+async fn notify_concierge(
+    transaction: &mut Transaction<'_, Postgres>,
+    payout_id: Uuid,
+    concierge_user_id: Uuid,
+    actor_user_id: Uuid,
+    kind: &str,
+    title: &str,
+    body: Value,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO user_notifications (
+               user_id, kind, title, body, entity_type, entity_id
+           )
+           SELECT target_user.id, $3, $4, $5, 'concierge_expense_payout', $1
+           FROM users target_user
+           WHERE target_user.id = $2
+             AND target_user.id <> $6
+             AND target_user.is_active = true
+           RETURNING id"#,
+    )
+    .bind(payout_id)
+    .bind(concierge_user_id)
+    .bind(kind)
+    .bind(title)
+    .bind(body.to_string())
+    .bind(actor_user_id)
+    .fetch_optional(&mut **transaction)
+    .await
+}
+
+async fn publish_concierge_notice(
+    state: &AppState,
+    concierge_user_id: Uuid,
+    notification_id: Option<Uuid>,
+    payout_id: Uuid,
+) {
+    if let Some(notification_id) = notification_id {
+        realtime::publish_notification_event(
+            state,
+            concierge_user_id,
+            "notification.created",
+            Some(notification_id),
+            json!({ "entity_type": "concierge_expense_payout", "entity_id": payout_id }),
+        )
+        .await;
+    }
+}
+
 fn failed(message: &str) -> Response {
     err(StatusCode::INTERNAL_SERVER_ERROR, message)
 }
@@ -559,6 +608,27 @@ pub(super) async fn create_expense_payout(
             );
         }
     }
+    let notification_id = match notify_concierge(
+        &mut transaction,
+        payout_id,
+        body.concierge_user_id,
+        auth.user_id,
+        "concierge_payout_created",
+        "Concierge reimbursement paid",
+        json!({
+            "amount_gross": gmed_shared::money::cents_string(amount),
+            "currency": currency,
+            "receipts": receipts.len(),
+        }),
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, payout_id = %payout_id, "notify concierge of payout");
+            return failed("Failed to record payout");
+        }
+    };
     if let Err(error) = audit::write_in_transaction(
         &mut transaction,
         &audit::domain_event(
@@ -600,6 +670,7 @@ pub(super) async fn create_expense_payout(
         json!({}),
     )
     .await;
+    publish_concierge_notice(&state, body.concierge_user_id, notification_id, payout_id).await;
     (
         StatusCode::CREATED,
         Json(json!({ "id": payout_id, "idempotent_replay": false })),
@@ -637,7 +708,8 @@ pub(super) async fn reverse_expense_payout(
         }
     };
     let payout = match sqlx::query(
-        r#"SELECT transfer_id, source_account_id, clearing_account_id, amount, currency, paid_on
+        r#"SELECT transfer_id, source_account_id, clearing_account_id, amount, currency, paid_on,
+                  concierge_user_id
            FROM concierge_expense_payouts WHERE id = $1 FOR SHARE"#,
     )
     .bind(payout_id)
@@ -736,6 +808,29 @@ pub(super) async fn reverse_expense_payout(
         tracing::warn!(error = %error, payout_id = %payout_id, "insert concierge payout reversal");
         return err(StatusCode::CONFLICT, "Payout was already reversed");
     }
+    let concierge_user_id = payout
+        .try_get::<Uuid, _>("concierge_user_id")
+        .unwrap_or_default();
+    let notification_id = match notify_concierge(
+        &mut transaction,
+        payout_id,
+        concierge_user_id,
+        auth.user_id,
+        "concierge_payout_reversed",
+        "Concierge reimbursement reversed",
+        json!({
+            "amount_gross": gmed_shared::money::cents_string(amount),
+            "currency": currency,
+        }),
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, payout_id = %payout_id, "notify concierge of payout reversal");
+            return failed("Failed to reverse payout");
+        }
+    };
     if let Err(error) = audit::write_in_transaction(
         &mut transaction,
         &audit::domain_event(
@@ -769,5 +864,6 @@ pub(super) async fn reverse_expense_payout(
         json!({}),
     )
     .await;
+    publish_concierge_notice(&state, concierge_user_id, notification_id, payout_id).await;
     Json(json!({ "id": payout_id, "idempotent_replay": false })).into_response()
 }
