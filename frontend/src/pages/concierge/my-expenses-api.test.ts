@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { myExpenseChips, myExpensePayer, type MyExpenseItem } from "./my-expenses-api";
+import { myExpenseChips, myExpensePayer, myExpensesOfOrder, type MyExpenseItem } from "./my-expenses-api";
 
 function expense(patch: Partial<MyExpenseItem>): MyExpenseItem {
   return {
@@ -38,5 +38,19 @@ describe("my expenses", () => {
   it("names who paid", () => {
     expect(myExpensePayer(expense({}))).toBe("self");
     expect(myExpensePayer(expense({ paid_by: "patient", paid_by_submitter: false }))).toBe("patient");
+  });
+});
+
+describe("receipts of an order page", () => {
+  it("lists the order's receipts and its patient's receipts without an order", () => {
+    const items = [
+      { id: "own", order_id: "o1", patient_id: "p1" },
+      { id: "fresh", order_id: null, patient_id: "p1" },
+      { id: "other-order", order_id: "o2", patient_id: "p1" },
+      { id: "other-patient", order_id: null, patient_id: "p2" },
+      { id: "hidden", order_id: null, patient_id: null },
+    ];
+    expect(myExpensesOfOrder(items, "o1", "p1").map((item) => item.id)).toEqual(["own", "fresh"]);
+    expect(myExpensesOfOrder(items, "o1", null).map((item) => item.id)).toEqual(["own"]);
   });
 });

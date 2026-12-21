@@ -155,6 +155,8 @@ export type QuickExpenseDialogProps = {
   currentUserId: string;
   lang: Lang;
   onSaved?: (taskId: string) => void;
+  /** The card was closed after its task was created but before the receipt was saved. */
+  onDiscarded?: () => void;
   /** Opened from an order: the patient is set and the task joins that order. */
   initialPatientId?: string;
   initialPatientName?: string;
@@ -167,6 +169,7 @@ export function QuickExpenseDialog({
   currentUserId,
   lang,
   onSaved,
+  onDiscarded,
   initialPatientId,
   initialPatientName,
   initialOrderId,
@@ -387,6 +390,7 @@ export function QuickExpenseDialog({
       clearApiCache(`/tasks/${taskId}/expenses`);
       clearApiCache("/concierge-operational-items");
       resetFileInputs();
+      taskIdRef.current = null;
       onSaved?.(taskId);
       onOpenChange(false);
     } catch (saveError) {
@@ -403,9 +407,27 @@ export function QuickExpenseDialog({
     }
   }
 
+  // The task exists only to carry this receipt. Closing the card before the
+  // receipt is saved takes the task away again; the server keeps a task that
+  // already has a receipt, so a save whose answer was lost is never undone.
+  const close = () => {
+    const orphanTaskId = taskIdRef.current;
+    taskIdRef.current = null;
+    onOpenChange(false);
+    if (!orphanTaskId) return;
+    void apiFetch(`/concierge-operational-items/${orphanTaskId}/delete`, { method: "POST" })
+      .catch(() => undefined)
+      .finally(() => {
+        clearApiCache("/concierge-operational-items");
+        onDiscarded?.();
+      });
+  };
+
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => {
-      if (!saving) onOpenChange(nextOpen);
+      if (saving) return;
+      if (nextOpen) onOpenChange(true);
+      else close();
     }}>
       <DialogContent className={cn(conciergeDialogContentClassName, "sm:w-[calc(100vw-2rem)] sm:max-w-md")}>
         <ConciergeDialogHeader icon={Wallet} title={labels.title} />
@@ -620,7 +642,7 @@ export function QuickExpenseDialog({
             ) : null}
           </ConciergeDialogBody>
           <div className="flex flex-col-reverse gap-2 border-t border-border/70 bg-card px-3 pt-2.5 pb-[max(0.625rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:flex-row sm:items-center sm:justify-end">
-            <Button type="button" variant="outline" className="h-12 text-base sm:h-11" disabled={saving} onClick={() => onOpenChange(false)}>{labels.cancel}</Button>
+            <Button type="button" variant="outline" className="h-12 text-base sm:h-11" disabled={saving} onClick={close}>{labels.cancel}</Button>
             <Button type="submit" className="h-12 text-base sm:h-11" disabled={saving}>
               {saving ? <LoaderCircle className="animate-spin" /> : <Save />}{saving ? labels.saving : labels.save}
             </Button>

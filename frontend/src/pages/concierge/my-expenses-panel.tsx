@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 
 import {
   getMyExpenses,
+  myExpensesOfOrder,
   myExpenseChips,
   myExpensePayer,
   type MyExpenseChip,
@@ -21,6 +22,7 @@ import {
 
 const copy = {
   de: {
+    noOrder: "Auftrag nicht gewählt",
     spentOwn: "Selbst ausgelegt",
     reimbursedTotal: "Erstattet",
     outstanding: "Noch offen",
@@ -42,6 +44,7 @@ const copy = {
     reversed: "Storniert",
   },
   ru: {
+    noOrder: "Заказ не выбран",
     spentOwn: "Потрачено своих",
     reimbursedTotal: "Возмещено",
     outstanding: "Ещё не вернули",
@@ -115,11 +118,14 @@ function ExpenseRow({
   labels,
   lang,
   onOpenTask,
+  noOrder = false,
 }: {
   item: MyExpenseItem;
   labels: Labels;
   lang: Lang;
   onOpenTask?: (taskId: string) => void;
+  /** Listed on an order page by its patient: the receipt has no order yet. */
+  noOrder?: boolean;
 }) {
   const taskId = item.task_id;
   const open = taskId && onOpenTask ? () => onOpenTask(taskId) : undefined;
@@ -135,6 +141,9 @@ function ExpenseRow({
               {labels[chip]}
             </Badge>
           ))}
+          {noOrder ? (
+            <Badge variant="outline" className="rounded-full text-[10px]" data-testid="my-expense-no-order">{labels.noOrder}</Badge>
+          ) : null}
         </div>
         <p className="mt-1 break-words text-xs text-muted-foreground">
           {item.expense_date ? formatAppDate(item.expense_date) || item.expense_date : "—"}
@@ -172,11 +181,14 @@ function ExpenseRow({
 export function MyExpensesPanel({
   onOpenTask,
   orderId,
+  patientId,
   reloadToken = 0,
 }: {
   onOpenTask?: (taskId: string) => void;
   /** Only this order's receipts, without the overall totals. */
   orderId?: string;
+  /** With an order: its patient, whose receipts without an order are listed too. */
+  patientId?: string | null;
   reloadToken?: number;
 }) {
   const { lang } = useLang();
@@ -214,7 +226,7 @@ export function MyExpensesPanel({
     };
   }, [reloadToken]);
 
-  const items = (data?.items ?? []).filter((item) => !orderId || item.order_id === orderId);
+  const items = orderId ? myExpensesOfOrder(data?.items ?? [], orderId, patientId) : data?.items ?? [];
 
   return (
     <section
@@ -255,7 +267,7 @@ export function MyExpensesPanel({
       ) : (
         <ul className="divide-y divide-border/60">
           {items.map((item) => (
-            <ExpenseRow key={item.id} item={item} labels={labels} lang={lang} onOpenTask={onOpenTask} />
+            <ExpenseRow key={item.id} item={item} labels={labels} lang={lang} onOpenTask={onOpenTask} noOrder={Boolean(orderId) && !item.order_id} />
           ))}
         </ul>
       )}

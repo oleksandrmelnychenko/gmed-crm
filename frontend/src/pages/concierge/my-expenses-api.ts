@@ -1,5 +1,18 @@
 import { apiFetch } from "@/lib/api";
 
+/**
+ * The receipts an order page lists: the order's own, and those of its patient
+ * that have no order yet, so a fresh receipt does not vanish until it is posted.
+ */
+export function myExpensesOfOrder<T extends Pick<MyExpenseItem, "order_id" | "patient_id">>(
+  items: readonly T[],
+  orderId: string,
+  patientId: string | null | undefined,
+): T[] {
+  return items.filter((item) =>
+    item.order_id === orderId || (!item.order_id && Boolean(patientId) && item.patient_id === patientId));
+}
+
 export type MyExpenseStatus = "pending_review" | "posted" | "rejected" | "reversed";
 export type MyExpensePaidBy = "patient" | "agency" | "unpaid";
 
@@ -10,6 +23,8 @@ export type MyExpenseItem = {
   patient_name: string;
   /** The order the receipt belongs to, while the work is still his. */
   order_id?: string | null;
+  /** The patient of the receipt, while the work is still his. */
+  patient_id?: string | null;
   vendor: string;
   expense_date: string | null;
   amount_gross: string;

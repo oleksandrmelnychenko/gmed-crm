@@ -737,6 +737,8 @@ pub(super) async fn list_my_expenses(
                        THEN trim(concat_ws(' ', patient.first_name, patient.last_name))
                        ELSE '' END AS patient_name,
                   CASE WHEN task.assigned_to = $1 OR service.assigned_concierge_id = $1
+                       THEN submission.patient_id END AS own_patient_id,
+                  CASE WHEN task.assigned_to = $1 OR service.assigned_concierge_id = $1
                        THEN COALESCE(
                            posted_invoice.order_id, submission.order_id,
                            -- the same chain the expense form maps an order by
@@ -853,6 +855,7 @@ pub(super) async fn list_my_expenses(
             "task_title": row.try_get::<String, _>("task_title").unwrap_or_default(),
             "patient_name": row.try_get::<Option<String>, _>("patient_name").unwrap_or_default().unwrap_or_default(),
             "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
+            "patient_id": row.try_get::<Option<Uuid>, _>("own_patient_id").unwrap_or_default(),
             "vendor": row.try_get::<String, _>("vendor_name").unwrap_or_default(),
             "expense_date": row.try_get::<NaiveDate, _>("expense_date").ok(),
             "amount_gross": own_expense_money(amount_gross),

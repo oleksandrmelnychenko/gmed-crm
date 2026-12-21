@@ -561,6 +561,8 @@ export function ConciergeTaskDetailDialog({
   const workLogType = showWorkLog
     ? CONCIERGE_TASK_SERVICE_TYPES.find((type) => type === detail?.item.service_type) ?? null
     : null;
+  // Who does not read the service record does not read that it was changed.
+  const historyEvents = (detail?.history ?? []).filter((event) => showWorkLog || event.event_type !== "work_log_updated");
   const workLogSpent = showWorkLog ? formatSpentMinutes(detail?.item.spent_minutes, lang) : null;
   const checklistDirty = Boolean(editingChecklistId && checklistDraft.trim() !== detail?.checklist.find((item) => item.id === editingChecklistId)?.label);
   const commentDirty = Boolean(editingCommentId && commentDraft.trim() !== detail?.comments.find((item) => item.id === editingCommentId)?.body);
@@ -1423,12 +1425,12 @@ export function ConciergeTaskDetailDialog({
               <summary className="flex min-w-0 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 transition-colors hover:bg-muted/35 [&::-webkit-details-marker]:hidden">
                 <span className="flex min-w-0 items-center gap-2">
                   <SectionHeading icon={History}>{labels.history}</SectionHeading>
-                  <Badge variant="secondary" className="rounded-full">{detail.history.length}</Badge>
+                  <Badge variant="secondary" className="rounded-full">{historyEvents.length}</Badge>
                 </span>
                 <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
               </summary>
               <div className="divide-y divide-border/60 border-t border-border/70">
-                {detail.history.length === 0 ? <p className="px-3 py-3 text-center text-xs text-muted-foreground">{labels.emptyHistory}</p> : detail.history.map((event) => {
+                {historyEvents.length === 0 ? <p className="px-3 py-3 text-center text-xs text-muted-foreground">{labels.emptyHistory}</p> : historyEvents.map((event) => {
                   const change = conciergeTaskHistoryDetail(event, lang, detail.checklist);
                   return <div key={event.id} className="flex items-start justify-between gap-3 px-3 py-2.5 text-xs"><div className="min-w-0"><p className="font-medium">{labels[event.event_type as keyof typeof labels] ?? conciergeTaskHistoryEventLabel(event.event_type, lang) ?? event.event_type}</p>{change ? <p className="mt-0.5 break-words text-foreground" data-testid="task-history-change">{change}</p> : null}<p className="mt-0.5 text-muted-foreground">{event.actor_name ?? "System"}</p></div><time className="shrink-0 text-muted-foreground">{dateTime(event.created_at)}</time></div>;
                 })}

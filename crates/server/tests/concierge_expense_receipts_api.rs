@@ -3303,6 +3303,8 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
     assert_eq!(own_pocket["patient_name"], "Concierge Receipt", "{mine}");
     // No order yet: this service is not tied to one, the reviewer picks it.
     assert!(own_pocket["order_id"].is_null(), "{mine}");
+    // The patient is named, so his order page can list the receipt meanwhile.
+    assert!(own_pocket["patient_id"].is_string(), "{mine}");
     assert_eq!(own_pocket["vendor"], "Berlin Driver GmbH", "{mine}");
     assert_eq!(
         own_pocket["expense_date"],
@@ -3485,6 +3487,7 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
         assert!(item["task_id"].is_null(), "{after}");
         assert_eq!(item["task_title"], "", "{after}");
         assert_eq!(item["patient_name"], "", "{after}");
+        assert!(item["patient_id"].is_null(), "{after}");
         assert!(item["order_id"].is_null(), "{after}");
     }
     assert_eq!(after["totals"][0]["spent_own"], "119.00", "{after}");

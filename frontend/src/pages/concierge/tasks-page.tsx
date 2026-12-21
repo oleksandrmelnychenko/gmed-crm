@@ -745,6 +745,7 @@ export function ConciergeTaskManagerPage() {
             currentUserId={user.id}
             lang={lang}
             onSaved={requestRefresh}
+            onDiscarded={requestRefresh}
           />
           <Dialog open={myExpensesOpen} onOpenChange={setMyExpensesOpen}>
             <DialogContent className={conciergeDialogContentClassName}>

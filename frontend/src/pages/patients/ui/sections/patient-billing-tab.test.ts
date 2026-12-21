@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { hasCyrillicText } from "./patient-billing-tab";
+
 import {
   buildDirectOrderServicesPayload,
   buildExternalInvoiceDescriptions,
@@ -137,5 +139,13 @@ describe("patient-level multi-order open services in patient billing tab", () =>
     const c2 = concierge({ id: "cs-2", order_id: "ord-2", order_number: "AUF-002" });
     expect(conciergeServiceState(c1, { orderId: "", currency: "EUR" })).toBe("selectable");
     expect(conciergeServiceState(c2, { orderId: "", currency: "EUR" })).toBe("selectable");
+  });
+});
+
+describe("re-billing line text", () => {
+  it("notices a line written in Cyrillic", () => {
+    expect(hasCyrillicText("Купил лекарство")).toBe(true);
+    expect(hasCyrillicText("Transfer zum Flughafen, 2 Std.")).toBe(false);
+    expect(hasCyrillicText(null)).toBe(false);
   });
 });

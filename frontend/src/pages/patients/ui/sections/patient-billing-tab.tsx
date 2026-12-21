@@ -199,6 +199,7 @@ const BILLING_COPY_DE = {
   noOrderShort: "Ohne Auftrag",
   lineTexts: "Text der Belegpositionen auf der Rechnung",
   lineText: "Text auf der Rechnung",
+  lineTextCyrillic: "Text in kyrillischer Schrift",
 };
 
 const BILLING_COPY_RU: typeof BILLING_COPY_DE = {
@@ -251,6 +252,7 @@ const BILLING_COPY_RU: typeof BILLING_COPY_DE = {
   noOrderShort: "Без заказа",
   lineTexts: "Текст позиций расходов в счёте",
   lineText: "Текст в счёте",
+  lineTextCyrillic: "Текст кириллицей",
 };
 
 const EMPTY_BILLING_ORDERS: BillingOrder[] = [];
@@ -304,6 +306,11 @@ export function buildDirectOrderServicesPayload(
 }
 
 export const REBILLED_LINE_TEXT_MAX_LENGTH = 500;
+
+/** The invoice is German: a line a concierge wrote in Russian needs Billing's eye. */
+export function hasCyrillicText(value: string | null | undefined): boolean {
+  return /[\u0400-\u04FF]/.test(value ?? "");
+}
 
 export function buildExternalInvoiceDescriptions(
   selectedIds: readonly string[],
@@ -1023,9 +1030,11 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
                 maxLength={REBILLED_LINE_TEXT_MAX_LENGTH}
                 disabled={saving}
                 aria-label={`${copy.lineText}: ${expense.external_invoice_number}`}
+                aria-invalid={hasCyrillicText(expenseTexts[expense.id] ?? expense.line_description) || undefined}
                 value={expenseTexts[expense.id] ?? expense.line_description ?? ""}
                 onChange={event => setExpenseTexts(current => ({ ...current, [expense.id]: event.target.value }))}
               />
+              {hasCyrillicText(expenseTexts[expense.id] ?? expense.line_description) ? <span className="block text-amber-700" data-testid="patient-billing-expense-text-cyrillic">{copy.lineTextCyrillic}</span> : null}
             </label>)}
           </div>
         </section> : null}

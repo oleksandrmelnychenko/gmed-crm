@@ -86,7 +86,7 @@ export function ConciergeOrderWork({
             </Button>
           ) : null}
         </div>
-        <MyExpensesPanel orderId={orderId} reloadToken={savedCount} onOpenTask={setOpenedTaskId} />
+        <MyExpensesPanel orderId={orderId} patientId={patientId} reloadToken={savedCount} onOpenTask={setOpenedTaskId} />
       </section>
       {user ? (
         <QuickExpenseDialog
@@ -98,6 +98,7 @@ export function ConciergeOrderWork({
           initialPatientName={patientName}
           initialOrderId={orderId}
           onSaved={() => setSavedCount((current) => current + 1)}
+          onDiscarded={() => setSavedCount((current) => current + 1)}
         />
       ) : null}
     </WritableScope>
