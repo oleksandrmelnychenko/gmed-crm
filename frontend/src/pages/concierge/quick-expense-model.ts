@@ -1,7 +1,12 @@
 import type { Lang } from "@/lib/i18n";
 import { normalizeMoneyInput } from "@/lib/money";
 
-import { minorUnitsToMoneyString, moneyStringToMinorUnits } from "./expense-receipt-model";
+import {
+  calculateConciergeExpenseNetFromGross,
+  calculateConciergeExpenseVatFromGross,
+  minorUnitsToMoneyString,
+  moneyStringToMinorUnits,
+} from "./expense-receipt-model";
 import { conciergeTaskServiceTypeLabel, type ConciergeTaskServiceType } from "./model";
 
 export const QUICK_EXPENSE_TITLE_MAX = 255;
@@ -25,13 +30,19 @@ export function quickExpenseTaskTitle(
 
 export type QuickExpenseAmounts = { net: string; vat: string; gross: string };
 
-/**
- * One gross field at the cash desk: the VAT split is not known there, so the
- * whole sum goes as net with zero VAT, which satisfies net + vat = gross.
- */
-export function quickExpenseAmounts(grossInput: string): QuickExpenseAmounts | null {
+export const QUICK_EXPENSE_VAT_RATES = ["19", "7", "0"] as const;
+export type QuickExpenseVatRate = (typeof QUICK_EXPENSE_VAT_RATES)[number];
+
+/** One gross field at the cash desk; the receipt's VAT rate splits it. */
+export function quickExpenseAmounts(
+  grossInput: string,
+  vatRate: QuickExpenseVatRate = "19",
+): QuickExpenseAmounts | null {
   const minor = moneyStringToMinorUnits(normalizeMoneyInput(grossInput) ?? "");
   if (minor === null || minor <= 0) return null;
   const gross = minorUnitsToMoneyString(minor);
-  return { net: gross, vat: "0.00", gross };
+  const net = calculateConciergeExpenseNetFromGross(gross, vatRate);
+  const vat = calculateConciergeExpenseVatFromGross(gross, vatRate);
+  if (!net || !vat) return null;
+  return { net, vat, gross };
 }

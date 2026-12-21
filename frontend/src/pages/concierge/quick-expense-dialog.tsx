@@ -36,8 +36,10 @@ import {
 import {
   QUICK_EXPENSE_COMMENT_MAX,
   QUICK_EXPENSE_VENDOR_MAX,
+  QUICK_EXPENSE_VAT_RATES,
   quickExpenseAmounts,
   quickExpenseTaskTitle,
+  type QuickExpenseVatRate,
 } from "./quick-expense-model";
 
 const copy = {
@@ -178,6 +180,7 @@ export function QuickExpenseDialog({ open, onOpenChange, currentUserId, lang, on
   const [documentMissing, setDocumentMissing] = useState(false);
   const [fileError, setFileError] = useState<ReceiptFileValidationError | null>(null);
   const [paidBy, setPaidBy] = useState<PaidBy>("submitter");
+  const [vatRate, setVatRate] = useState<QuickExpenseVatRate>("19");
   const [comment, setComment] = useState("");
   const [orderChoices, setOrderChoices] = useState<QuickExpenseOrder[]>([]);
   const [orderId, setOrderId] = useState("");
@@ -204,6 +207,7 @@ export function QuickExpenseDialog({ open, onOpenChange, currentUserId, lang, on
     setDocumentMissing(false);
     setFileError(null);
     setPaidBy("submitter");
+    setVatRate("19");
     setComment("");
     setOrderChoices([]);
     setOrderId("");
@@ -261,7 +265,7 @@ export function QuickExpenseDialog({ open, onOpenChange, currentUserId, lang, on
   async function save(event: FormEvent) {
     event.preventDefault();
     if (saving) return;
-    const amounts = quickExpenseAmounts(grossInput);
+    const amounts = quickExpenseAmounts(grossInput, vatRate);
     const vendorName = vendor.trim();
     const fileProblem = documentMissing ? null : validateConciergeExpenseReceiptFile(file);
     if (!patientId || !type || !amounts || !vendorName || fileProblem) {
@@ -518,6 +522,24 @@ export function QuickExpenseDialog({ open, onOpenChange, currentUserId, lang, on
               {fileError ? (
                 <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive"><AlertCircle className="mt-0.5 size-3.5 shrink-0" />{fileErrorText(fileError, labels)}</p>
               ) : null}
+            </div>
+
+            <div className="grid gap-1 text-xs text-muted-foreground" role="group" aria-label={lang === "de" ? "MwSt." : "НДС"}>
+              <span className="font-mono font-medium">{lang === "de" ? "MwSt." : "НДС"}</span>
+              <div className="grid grid-cols-3 gap-2">
+                {QUICK_EXPENSE_VAT_RATES.map((rate) => (
+                  <button
+                    key={rate}
+                    type="button"
+                    aria-pressed={vatRate === rate}
+                    disabled={saving}
+                    className={cn(choiceClass, "font-mono", vatRate === rate && choiceActiveClass)}
+                    onClick={() => setVatRate(rate)}
+                  >
+                    {rate} %
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="grid gap-1 text-xs text-muted-foreground" role="group" aria-label={labels.paidBy}>

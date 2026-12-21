@@ -3360,4 +3360,79 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
         }]),
         "{mine}"
     );
+
+    // The concierge picks the order of his receipt, but sees no order positions.
+    let (status, own_context) = json_request(
+        &context.app,
+        "GET",
+        &format!("/api/v1/tasks/{task_id}/expense-context"),
+        &concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{own_context}");
+    let offered = own_context["eligible_orders"].as_array().unwrap();
+    assert!(!offered.is_empty(), "{own_context}");
+    assert!(
+        offered.iter().all(|order| order["leistungen"] == json!([])),
+        "{own_context}"
+    );
+    let mut picked = submission_fields(Uuid::new_v4(), "patient", true, expense_date);
+    picked.push(("document_missing".to_string(), "true".to_string()));
+    picked.push((
+        "order_id".to_string(),
+        offered[0]["id"].as_str().unwrap().to_string(),
+    ));
+    let (status, with_order) = multipart_fields_request(
+        &context.app,
+        &format!("/api/v1/tasks/{task_id}/expenses"),
+        &concierge,
+        &picked,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{with_order}");
+    assert_eq!(
+        with_order["item"]["order_id"], offered[0]["id"],
+        "{with_order}"
+    );
+    let mut foreign = submission_fields(Uuid::new_v4(), "patient", true, expense_date);
+    foreign.push(("document_missing".to_string(), "true".to_string()));
+    foreign.push(("order_id".to_string(), Uuid::new_v4().to_string()));
+    let (status, refused) = multipart_fields_request(
+        &context.app,
+        &format!("/api/v1/tasks/{task_id}/expenses"),
+        &concierge,
+        &foreign,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+
+    // The work passes to a colleague: the sums stay, the names do not.
+    sqlx::query("UPDATE concierge_services SET assigned_concierge_id = $2 WHERE id = $1")
+        .bind(service_id)
+        .bind(other_concierge_id)
+        .execute(&context.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET assigned_to = $2 WHERE id = $1")
+        .bind(task_id)
+        .bind(other_concierge_id)
+        .execute(&context.pool)
+        .await
+        .unwrap();
+    let (status, after) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expenses/mine",
+        &concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    for item in after["items"].as_array().unwrap() {
+        assert!(item["task_id"].is_null(), "{after}");
+        assert_eq!(item["task_title"], "", "{after}");
+        assert_eq!(item["patient_name"], "", "{after}");
+    }
+    assert_eq!(after["totals"][0]["spent_own"], "119.00", "{after}");
 }

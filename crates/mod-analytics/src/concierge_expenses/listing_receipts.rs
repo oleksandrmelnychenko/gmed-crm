@@ -726,9 +726,16 @@ pub(super) async fn list_my_expenses(
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
     let rows = match sqlx::query(
-        r#"SELECT submission.id, submission.task_id,
-                  COALESCE(task.title, service.title, '') AS task_title,
-                  trim(concat_ws(' ', patient.first_name, patient.last_name)) AS patient_name,
+        // The money stays his own record; the task and the patient are named
+        // only while the work is still his.
+        r#"SELECT submission.id,
+                  CASE WHEN task.assigned_to = $1 OR service.assigned_concierge_id = $1
+                       THEN submission.task_id END AS task_id,
+                  CASE WHEN task.assigned_to = $1 OR service.assigned_concierge_id = $1
+                       THEN COALESCE(task.title, service.title, '') ELSE '' END AS task_title,
+                  CASE WHEN task.assigned_to = $1 OR service.assigned_concierge_id = $1
+                       THEN trim(concat_ws(' ', patient.first_name, patient.last_name))
+                       ELSE '' END AS patient_name,
                   submission.vendor_name, submission.expense_date,
                   submission.amount_gross,
                   UPPER(submission.currency) AS currency,

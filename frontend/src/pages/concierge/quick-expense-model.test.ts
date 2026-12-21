@@ -25,10 +25,11 @@ describe("quickExpenseTaskTitle", () => {
 });
 
 describe("quickExpenseAmounts", () => {
-  it("sends the gross as net with zero VAT", () => {
-    expect(quickExpenseAmounts("12,5")).toEqual({ net: "12.50", vat: "0.00", gross: "12.50" });
-    expect(quickExpenseAmounts(" 1.234,56 ")).toEqual({ net: "1234.56", vat: "0.00", gross: "1234.56" });
-    expect(quickExpenseAmounts("7")).toEqual({ net: "7.00", vat: "0.00", gross: "7.00" });
+  it("splits the gross by the receipt's VAT rate", () => {
+    expect(quickExpenseAmounts("119")).toEqual({ net: "100.00", vat: "19.00", gross: "119.00" });
+    expect(quickExpenseAmounts("10,70", "7")).toEqual({ net: "10.00", vat: "0.70", gross: "10.70" });
+    expect(quickExpenseAmounts("12,5", "0")).toEqual({ net: "12.50", vat: "0.00", gross: "12.50" });
+    expect(quickExpenseAmounts(" 1.234,56 ", "0")).toEqual({ net: "1234.56", vat: "0.00", gross: "1234.56" });
   });
 
   it("refuses empty, zero, negative and unreadable input", () => {
