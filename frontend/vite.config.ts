@@ -149,6 +149,9 @@ export default defineConfig(({ mode, command }) => {
                 test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|react-router|react-router-dom)[\\/]/,
                 priority: 40,
               },
+              // Everything the first screen needs anyway, in one file instead of
+              // some thirty small ones. Pages loaded later keep their own chunks.
+              { name: 'app-shell', tags: ['$initial'], priority: 20 },
             ],
           },
         },
