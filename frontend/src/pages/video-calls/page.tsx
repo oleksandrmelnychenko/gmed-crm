@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Film, PhoneCall, PhoneOff, Trash2 } from "lucide-react";
 
 import { Banner, PageHeader, Section } from "@/components/ui-shell";
@@ -19,6 +19,7 @@ import {
   endVideoCall,
   fetchRecentVideoCalls,
   type RecentVideoCall,
+  type RecentVideoCallsPage,
 } from "@/lib/video-call/api";
 import type { VideoCallSnapshot } from "@/lib/video-call/call-store";
 import {
@@ -30,7 +31,9 @@ import {
 import { isInCall, otherPartyLabel, participantOf } from "@/lib/video-call/view-model";
 
 import { VideoCallDetailDialog } from "./call-detail-dialog";
-import { formatCallLength, outcomeWord, videoCallsPageMode } from "./model";
+import {
+  callAgain, formatCallLength, outcomeWord, videoCallsPageMode, withFreshFirstPage, withNextPage,
+} from "./model";
 
 const SEARCH_DEBOUNCE_MS = 250;
 
@@ -66,6 +69,9 @@ export interface VideoCallsPageViewProps {
   onCallAgain?: (call: RecentVideoCall) => void;
   onDeleteCall?: (callId: string) => void;
   deletingCallId?: string | null;
+  /** Set while older calls follow the shown ones. */
+  onShowMore?: () => void;
+  loadingMore?: boolean;
 }
 
 /** «Видеозвонки»: «Новый звонок», the calls running now, filters and full CRUD call history. */
@@ -97,6 +103,8 @@ export function VideoCallsPageView({
   onCallAgain,
   onDeleteCall,
   deletingCallId = null,
+  onShowMore,
+  loadingMore = false,
 }: VideoCallsPageViewProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [endTarget, setEndTarget] = useState<{ id: string; name: string } | null>(null);
@@ -261,7 +269,7 @@ export function VideoCallsPageView({
               </Button>
             </div>
           </Banner>
-        ) : recent === null ? null : recent.length === 0 ? (
+        ) : recent === null || (recent.length === 0 && onShowMore) ? null : recent.length === 0 ? (
           <p className="text-sm text-muted-foreground">{staffTexts.no_calls}</p>
         ) : (
           <ul className="grid gap-2">
@@ -288,6 +296,11 @@ export function VideoCallsPageView({
             ))}
           </ul>
         )}
+        {onShowMore && !recentError ? (
+          <Button type="button" size="sm" variant="outline" className="mt-3" disabled={loadingMore} onClick={onShowMore}>
+            {staffTexts.show_more}
+          </Button>
+        ) : null}
       </Section>
     </div>
   );
@@ -401,7 +414,8 @@ function RecentRow({
 
             {canDelete ? (
               confirmingDelete ? (
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-xs text-destructive">{staffTexts.delete_call_confirm}</span>
                   <Button
                     type="button"
                     size="sm"
@@ -473,7 +487,8 @@ function AccountVideoCallsPage() {
   const mode = videoCallsPageMode(call.enabled);
   const isCeo = user?.role === "ceo";
 
-  const [recent, setRecent] = useState<RecentVideoCall[] | null>(null);
+  const [recent, setRecent] = useState<RecentVideoCallsPage | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [recentFailed, setRecentFailed] = useState(false);
   const [reload, setReload] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -486,10 +501,17 @@ function AccountVideoCallsPage() {
   const [outcomeFilter, setOutcomeFilter] = useState("");
   const [hasRecordingOnly, setHasRecordingOnly] = useState(false);
 
+  const filters = useMemo(() => ({
+    search: debouncedSearch,
+    scope: isCeo ? scope : "mine" as const,
+    outcome: outcomeFilter,
+    hasRecording: hasRecordingOnly,
+  }), [debouncedSearch, isCeo, scope, outcomeFilter, hasRecordingOnly]);
+  const shownFilters = useRef<typeof filters | null>(null);
   const requestSeq = useRef(0);
   // A pre-join room or a CEO history entry may disappear without changing
   // the number of active calls in this tab.
-  const hasOpenHistory = recent?.some((entry) => entry.outcome === "open");
+  const hasOpenHistory = recent?.calls.some((entry) => entry.outcome === "open");
   useEffect(() => {
     if (mode !== "page" || !hasOpenHistory) return;
     const refresh = () => { if (!document.hidden) setReload((n) => n + 1); };
@@ -530,15 +552,13 @@ function AccountVideoCallsPage() {
   useEffect(() => {
     if (mode !== "page") return;
     const seq = ++requestSeq.current;
-    fetchRecentVideoCalls({
-      search: debouncedSearch,
-      scope: isCeo ? scope : "mine",
-      outcome: outcomeFilter,
-      hasRecording: hasRecordingOnly,
-    })
-      .then((calls) => {
+    fetchRecentVideoCalls(filters)
+      .then((first) => {
         if (requestSeq.current !== seq) return;
-        setRecent(calls);
+        // The same list read again keeps the older pages somebody opened.
+        const sameList = shownFilters.current === filters;
+        shownFilters.current = filters;
+        setRecent((shown) => withFreshFirstPage(sameList ? shown : null, first));
         setRecentFailed(false);
       })
       .catch(() => {
@@ -546,16 +566,29 @@ function AccountVideoCallsPage() {
         setRecent(null);
         setRecentFailed(true);
       });
-  }, [mode, reload, debouncedSearch, isCeo, scope, outcomeFilter, hasRecordingOnly]);
+  }, [mode, reload, filters]);
 
   if (mode === "redirect") return null;
   const texts = videoCallTexts(lang);
   const staffTexts = videoCallStaffTexts(lang === "ru" ? "ru" : "de");
 
-  const startAgain = (userIds: string[], patientId: string | null) => {
-    const targets = userIds.filter((id) => id !== call.meId);
-    if (targets.length === 0 || call.snapshot.phase !== "idle") return;
-    void call.actions.startCall({ userIds: targets, patientId }).catch(() => {
+  const showMore = async () => {
+    if (loadingMore || !recent?.next) return;
+    const seq = requestSeq.current;
+    setLoadingMore(true);
+    try {
+      const page = await fetchRecentVideoCalls({ ...filters, after: recent.next });
+      if (requestSeq.current === seq) setRecent((shown) => (shown ? withNextPage(shown, page) : shown));
+    } catch {
+      if (requestSeq.current === seq) toast.error(t.common_error);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const startAgain = (userIds: string[], patientId: string | null, leadId: string | null) => {
+    if (call.snapshot.phase !== "idle") return;
+    void callAgain(call.actions, { userIds: userIds.filter((id) => id !== call.meId), patientId, leadId }).catch(() => {
       toast.error(texts.connect_failed);
     });
   };
@@ -565,7 +598,7 @@ function AccountVideoCallsPage() {
     setDeletingCallId(callId);
     try {
       await deleteVideoCall(callId);
-      setRecent((prev) => (prev ? prev.filter((item) => item.id !== callId) : prev));
+      setRecent((prev) => (prev ? { ...prev, calls: prev.calls.filter((item) => item.id !== callId) } : prev));
       toast.success(staffTexts.call_deleted);
     } catch {
       toast.error(t.common_error);
@@ -579,7 +612,9 @@ function AccountVideoCallsPage() {
       <VideoCallsPageView
         title={t.nav_video_calls}
         snapshot={call.snapshot}
-        recent={recent}
+        recent={recent?.calls ?? null}
+        onShowMore={recent?.next ? () => void showMore() : undefined}
+        loadingMore={loadingMore}
         recentError={recentFailed ? t.common_error : null}
         texts={texts}
         staffTexts={staffTexts}
@@ -612,6 +647,7 @@ function AccountVideoCallsPage() {
           startAgain(
             row.people.map((person) => person.user_id),
             row.patient_id ?? null,
+            row.lead_id ?? null,
           )
         }
         onDeleteCall={(id) => void handleDeleteCall(id)}

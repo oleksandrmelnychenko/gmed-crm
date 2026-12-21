@@ -1,8 +1,9 @@
-import { Maximize2, PhoneOff, Volume2 } from "lucide-react";
+import { Maximize2, Mic, MicOff, PhoneOff, Volume2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { MINI_WINDOW_SIZE } from "@/lib/video-call/mini-window-position";
-import { isInCall, otherPartyLabel, type CallScreen } from "@/lib/video-call/view-model";
+import { isInCall, miniWindowTile, otherPartyLabel, type CallScreen } from "@/lib/video-call/view-model";
 
 import { TrackView } from "./track-view";
 import { useCallScreen } from "./use-call-screen";
@@ -17,7 +18,7 @@ import { useWindowDrag } from "./use-window-drag";
 export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
   const { snapshot, actions, texts } = screen;
   const call = snapshot.call;
-  const tile = snapshot.tiles.find((candidate) => !candidate.isLocal);
+  const tile = miniWindowTile(snapshot);
   const { style, handlers } = useWindowDrag(
     MINI_WINDOW_SIZE, undefined, tile?.kind === "screen" ? () => actions.setView("expanded") : undefined,
   );
@@ -109,6 +110,19 @@ export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
           </Button>
         ) : null}
         <div className="flex justify-end gap-1">
+          {/* From `sm` up the top bar has the microphone. */}
+          <Button
+            type="button"
+            size="xs"
+            variant="secondary"
+            title={snapshot.micOn ? texts.mic : texts.mic_off}
+            aria-label={snapshot.micOn ? texts.mic : texts.mic_off}
+            aria-pressed={snapshot.micOn}
+            onClick={() => void actions.toggleMic()}
+            className={cn("mr-auto size-11 p-0 sm:hidden", !snapshot.micOn && "text-destructive hover:text-destructive")}
+          >
+            {snapshot.micOn ? <Mic aria-hidden="true" className="size-5" /> : <MicOff aria-hidden="true" className="size-5" />}
+          </Button>
           <Button
             type="button"
             size="xs"
@@ -116,9 +130,10 @@ export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
             title={texts.expand}
             aria-label={texts.expand}
             onClick={() => actions.setView("expanded")}
+            className="max-sm:size-11 max-sm:p-0"
           >
-            <Maximize2 aria-hidden="true" />
-            {texts.expand}
+            <Maximize2 aria-hidden="true" className="size-3 max-sm:size-5" />
+            <span className="max-sm:hidden">{texts.expand}</span>
           </Button>
           <Button
             type="button"
@@ -127,10 +142,10 @@ export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
             title={texts.leave}
             aria-label={texts.leave}
             onClick={() => void actions.leave()}
-            className="text-destructive hover:text-destructive"
+            className="text-destructive hover:text-destructive max-sm:size-11 max-sm:p-0"
           >
-            <PhoneOff aria-hidden="true" />
-            {texts.leave}
+            <PhoneOff aria-hidden="true" className="size-3 max-sm:size-5" />
+            <span className="max-sm:hidden">{texts.leave}</span>
           </Button>
         </div>
       </div>

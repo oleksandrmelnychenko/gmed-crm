@@ -79,6 +79,9 @@ function noticeText(
     return notice.name ? fill(texts.declined, { name: notice.name }) : texts.ended;
   }
   if (notice.kind === "appointment_changed") return texts.appointment_changed;
+  if (notice.kind === "device_denied") return texts.device_denied;
+  if (notice.kind === "camera_missing") return texts.camera_missing;
+  if (notice.kind === "ending_soon") return texts.ending_soon;
   if (notice.kind === "recording_saved") return texts.recording_saved;
   if (notice.kind === "recording_limit") return texts.recording_limit;
   if (notice.kind === "recording_consent_failed") return texts.recording_consent_failed;
@@ -226,7 +229,7 @@ export function VideoCallLayer() {
   if (!enabled || !snapshot) return null;
 
   const hasCall = Boolean(snapshot.call);
-  const showIncoming = phase === "idle" && snapshot.incoming.length > 0;
+  const showIncoming = (phase === "idle" || phase === "prejoin") && snapshot.incoming.length > 0;
   const showPrejoin = hasCall && (phase === "prejoin" || phase === "connecting");
   const showInCall = hasCall && (phase === "connected" || phase === "reconnecting");
 
@@ -242,7 +245,7 @@ export function VideoCallLayer() {
     <>
       {showPrejoin ? (
         <Suspense fallback={null}>
-          <VideoCallPrejoin />
+          <VideoCallPrejoin key={snapshot.call?.id} />
         </Suspense>
       ) : null}
       {showInCall ? (

@@ -86,8 +86,9 @@ async fn publish_notice_event(
 /// without names; the UI words the notice from `kind` and `params`. An
 /// invitation is written only while the call is open: the check holds a share
 /// lock on the call row, so a close either waits for the row (and then
-/// removes it) or has committed and nothing is written. `None` when nothing
-/// was written.
+/// removes it) or has committed and nothing is written. A person holds at most
+/// one missed entry per call: [`lock_missed_notices`] must be held for a
+/// `MISSED` row. `None` when nothing was written.
 async fn insert_notice<'e, E>(
     executor: E,
     user_id: Uuid,
@@ -108,10 +109,14 @@ where
         r#"INSERT INTO user_notifications
                (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
            SELECT $1, $2, $3, $4, 'video_call', $5, $6, $7
-           WHERE NOT $8
-              OR EXISTS (SELECT 1 FROM video_calls
-                         WHERE id = $5 AND ended_at IS NULL
-                         FOR SHARE)
+           WHERE (NOT $8
+                  OR EXISTS (SELECT 1 FROM video_calls
+                             WHERE id = $5 AND ended_at IS NULL
+                             FOR SHARE))
+             AND ($2 <> $9
+                  OR NOT EXISTS (SELECT 1 FROM user_notifications
+                                 WHERE user_id = $1 AND entity_type = 'video_call'
+                                   AND entity_id = $5 AND kind = $9))
            RETURNING id"#,
     )
     .bind(user_id)
@@ -122,8 +127,36 @@ where
     .bind(patient_id)
     .bind(params)
     .bind(only_open)
+    .bind(MISSED)
     .fetch_optional(executor)
     .await
+}
+
+/// Lets one writer at a time add missed entries about the call: the busy
+/// notice and the settling of a close can run at once.
+async fn lock_missed_notices(
+    tx: &mut sqlx::PgConnection,
+    call_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("video_call_missed:{call_id}"))
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+async fn write_busy_notice(
+    state: &AppState,
+    call_id: Uuid,
+    user_id: Uuid,
+    patient_id: Option<Uuid>,
+    params: &Value,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let mut tx = state.db.begin().await?;
+    lock_missed_notices(&mut tx, call_id).await?;
+    let written = insert_notice(&mut *tx, user_id, MISSED, call_id, patient_id, params).await?;
+    tx.commit().await?;
+    Ok(written)
 }
 
 /// Whether the bell may hold a notice of a portal login about `patient_id`.
@@ -140,8 +173,8 @@ async fn cabinet_lists_notices(state: &AppState, patient_id: Option<Uuid>) -> bo
 }
 
 /// Sends a one-time `video_call_patient_waiting` bell notification (deduplicated
-/// per `(call_id, user_id)`) to staff targets (`owner_user_id` and non-declined
-/// `interpreter_id`) when a patient opens an online appointment call before any
+/// per `(call_id, user_id)`) to the staff `targets` responsible for the
+/// appointment when a patient opens an online appointment call before any
 /// staff member has joined.
 pub async fn notify_patient_waiting(
     state: &AppState,
@@ -305,7 +338,7 @@ pub async fn busy(state: &AppState, call: &CallRow, caller: Uuid, users: &[Uuid]
         let params =
             json!({"caller_name":row.get::<Option<String>,_>("inviter_name"),"silent":true});
         let patient_id = if portal { call.patient_id } else { None };
-        match insert_notice(&state.db, user_id, MISSED, call.id, patient_id, &params).await {
+        match write_busy_notice(state, call.id, user_id, patient_id, &params).await {
             Ok(Some(id)) => {
                 publish_notice_event(state, "notification.created", call.id, &[(id, user_id)]).await
             }
@@ -723,13 +756,15 @@ pub async fn closed(state: &AppState, call: &CallRow) {
 /// so a second close finds nothing to turn into a notice. Whether a person
 /// missed the call follows the facts, not the end reason (which of two
 /// closes wins a race must not decide it): the call rang, the person never
-/// had a presence row and did not decline. A declined call leaves none.
+/// had a presence row and did not decline. A declined call leaves none, and
+/// somebody who already has the silent entry of a busy ring gets no second one.
 /// `(id, user_id)` of the removed and of the written notices.
 async fn settle_notices(
     state: &AppState,
     call: &CallRow,
 ) -> Result<(Vec<(Uuid, Uuid)>, Vec<(Uuid, Uuid)>), sqlx::Error> {
     let mut tx = state.db.begin().await?;
+    lock_missed_notices(&mut tx, call.id).await?;
     let removed = sqlx::query(
         r#"DELETE FROM user_notifications
            WHERE entity_type = 'video_call' AND entity_id = $1 AND kind IN ($2, $3)

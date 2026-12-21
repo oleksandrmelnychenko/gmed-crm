@@ -1,5 +1,5 @@
 import { livekitUrl, type VideoCall, type VideoCallRecordingConsent } from "./api";
-import { startCallRecorder, type CallRecorderHandle } from "./call-recorder";
+import { startCallRecorder, type CallRecorderHandle, type RecordedCallResult } from "./call-recorder";
 import { clearAllRingLeases } from "./call-sounds";
 import {
   DISCONNECT_REMOVED,
@@ -28,6 +28,11 @@ export const RING_WINDOW_MS = 45_000;
 export const ACTIVITY_INTERVAL_MS = 60_000;
 /** While waiting for staff or ringing, the server is re-read this often (a lost event must not strand anyone). */
 export const POLL_INTERVAL_MS = 10_000;
+/** A failed upload of a recording is sent again after this pause, then after twice as long each time. */
+export const UPLOAD_RETRY_AFTER_MS = 5_000;
+const UPLOAD_RETRY_AT_MOST_MS = 120_000;
+/** The server takes a recording up to 60 minutes after the call. */
+export const UPLOAD_RETRY_FOR_MS = 50 * 60_000;
 /** sessionStorage: the call this tab was connected to (survives a reload; never a token). */
 const CONNECTED_CALL_KEY = "gmed_video_call_connected";
 /**
@@ -46,6 +51,12 @@ const RUNG_CALLS_KEPT = 50;
  * ringable while this tab runs rings anyway.
  */
 export const RING_START_LIMIT_MS = 120_000;
+/** The server closes every call this long after it was created (`max_call_age` in `reconcile.rs`). */
+export const CALL_MAX_AGE_MS = 4 * 60 * 60_000;
+/** The people in the call are told this long before that. */
+export const CALL_LIMIT_WARNING_MS = 5 * 60_000;
+/** Another person must speak this long before the mini window turns to them. */
+export const SPEAKER_SWITCH_MS = 800;
 
 export type VideoCallPhase = "idle" | "prejoin" | "connecting" | "connected" | "reconnecting";
 export type VideoCallView = "panel" | "expanded";
@@ -60,7 +71,7 @@ export type VideoCallError =
   | "appointment_not_online"
   | "lead_no_portal_access";
 export type VideoCallNotice = {
-  kind: "declined" | "ended" | "staff_left" | "appointment_changed" | "recording_saved" | "recording_limit" | "recording_consent_failed" | "recording_failed";
+  kind: "declined" | "ended" | "staff_left" | "appointment_changed" | "device_denied" | "camera_missing" | "ending_soon" | "recording_saved" | "recording_limit" | "recording_consent_failed" | "recording_failed";
   name?: string;
 };
 export type VideoCallRecordingStatus = "idle" | "requesting" | "recording" | "uploading";
@@ -93,6 +104,12 @@ export interface VideoCallSnapshot {
   e2eeActive: boolean;
   recordingStatus: VideoCallRecordingStatus;
   devices: { cameras: CallDevice[]; microphones: CallDevice[] };
+  /** The camera and microphone really in use (or chosen for when they are switched on). */
+  devicesInUse?: { camera?: string; microphone?: string };
+  /** Everybody speaking right now. */
+  speakingIds?: string[];
+  /** The other person who speaks or spoke last; does not change on a short interjection. */
+  speakerId?: string | null;
   tiles: CallTile[];
   connectedAt: number | null;
   error: VideoCallError | null;
@@ -116,7 +133,7 @@ export interface VideoCallApi {
   requestVideoCallRecording?(id: string): Promise<VideoCall>;
   respondVideoCallRecordingConsent?(id: string, consent: VideoCallRecordingConsent, requestedAt?: string | null): Promise<VideoCall>;
   cancelVideoCallRecording?(id: string, requestedAt?: string | null): Promise<VideoCall>;
-  uploadVideoCallRecording?(id: string, blob: Blob, durationSeconds?: number, requestedAt?: string | null): Promise<unknown>;
+  uploadVideoCallRecording?(id: string, blob: Blob, durationSeconds?: number, requestedAt?: string | null, pausedFor?: readonly string[]): Promise<unknown>;
 }
 
 export interface VideoCallStoreDeps {
@@ -171,8 +188,12 @@ export interface VideoCallStore {
   requestRecording(): Promise<void>;
   respondRecordingConsent(consent: VideoCallRecordingConsent): Promise<void>;
   stopRecording(): Promise<void>;
+  /** Whether closing the page now would lose a recording: one is running or not yet on the server. */
+  hasUnsavedRecording?(): boolean;
   leave(): Promise<void>;
   endForAll(): Promise<void>;
+  /** The page is being left (`pagehide`): hang up here; the call stays on offer should the page come back. */
+  pageLeft(): void;
   reset(): void;
 }
 
@@ -184,6 +205,12 @@ export function errorCode(error: unknown): string | null {
   const { body, code } = error as { body?: { code?: unknown } | null; code?: unknown };
   if (typeof body?.code === "string") return body.code;
   return typeof code === "string" ? code : null;
+}
+
+/** Worth sending again: no answer at all, or a fault of the server; never a refusal. */
+function isTemporaryFailure(error: unknown): boolean {
+  const status = errorStatus(error);
+  return status === null ? errorCode(error) !== "aborted" : status === 0 || status >= 500;
 }
 
 function errorStatus(error: unknown): number | null {
@@ -286,6 +313,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     e2eeActive: false,
     recordingStatus: "idle",
     devices: { cameras: [], microphones: [] },
+    devicesInUse: {},
+    speakingIds: [],
+    speakerId: null,
     connectedAt: null,
     error: null,
     notice: null,
@@ -303,6 +333,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     audioBlocked: false,
     e2eeActive: false,
     recordingStatus: "idle",
+    devicesInUse: {},
+    speakingIds: [],
+    speakerId: null,
     connectedAt: null,
   };
 
@@ -339,6 +372,15 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   let recorderRequestedAt: string | null = null;
   let recordingGeneration = 0;
   const finishingRecordings = new Set<string>();
+  /** The calls whose finished file is still on its way to the server. */
+  const uploadingRecordings = new Set<string>();
+  /**
+   * Per recording request (`recordingKey`): who was in the call without an
+   * answer, so the recorder stood still for them (the server saves the file
+   * only with their names), and who ever consented. The recorder runs only
+   * with people of the second kind, so they never become unanswered again.
+   */
+  const answersFor = new Map<string, { unanswered: Set<string>; granted: Set<string> }>();
   let stoppedRequest: string | null = null;
   /** Bumped by everything that makes earlier answers stale. */
   let epoch = 0;
@@ -346,7 +388,12 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   /** Per call id, the `refreshSeq` at which a local mutation (`addParticipant`/`ringAgain`) wrote `answer`. */
   const mutatedAtSeq = new Map<string, number>();
   let entering = false;
-  let joined = false;
+  /** The call the server was told I join; a dropped room keeps it, so leaving that call later is a leave. */
+  let joinedCallId: string | null = null;
+  /** Whether the current room has reported its own microphone and camera. */
+  let localKnown = false;
+  /** The room went away while it was still being entered. */
+  let droppedOnEntry = false;
   let pendingChoice: EnterChoice | null = null;
   const chosen: { camera?: string; microphone?: string } = {};
   const toggling = new Set<"mic" | "cam" | "screen">();
@@ -354,6 +401,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   let ringTimerAt: number | null = null;
   let activityTimer: unknown = null;
   let pollTimer: unknown = null;
+  let limitTimer: unknown = null;
+  let speakerTimer: unknown = null;
+  let nextSpeaker: string | null = null;
 
   // --- storage ---------------------------------------------------------------
   const remembered = (): string | null => {
@@ -443,7 +493,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
 
   const computeIncoming = (): VideoCall[] => {
     const me = deps.me();
-    if (!me || base.phase === "connected" || base.phase === "connecting" || base.phase === "reconnecting") return [];
+    if (!me || entering || (base.phase !== "idle" && base.phase !== "prejoin")) return [];
     return ringingForMe(me.id, deps.now());
   };
 
@@ -550,6 +600,120 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     activityTimer = deps.setTimer(tick, ACTIVITY_INTERVAL_MS);
   };
 
+  const stopLimitWarning = () => {
+    if (limitTimer !== null) deps.clearTimer(limitTimer);
+    limitTimer = null;
+  };
+  const startLimitWarning = (call: VideoCall) => {
+    stopLimitWarning();
+    const left = Date.parse(call.created_at) + CALL_MAX_AGE_MS - deps.now();
+    if (!(left > 0)) return;
+    const warn = () => {
+      limitTimer = null;
+      if (inCall() && base.call?.id === call.id) publish({ notice: { kind: "ending_soon" } });
+    };
+    limitTimer = deps.setTimer(warn, Math.max(0, left - CALL_LIMIT_WARNING_MS));
+  };
+
+  const stopSpeakerTimer = () => {
+    if (speakerTimer !== null) deps.clearTimer(speakerTimer);
+    speakerTimer = null;
+    nextSpeaker = null;
+  };
+  const onSpeakers = (userIds: string[]) => {
+    publish({ speakingIds: [...userIds].sort() });
+    const others = userIds.filter((id) => id !== deps.me()?.id);
+    const shown = base.speakerId ?? null;
+    const candidate = shown !== null && others.includes(shown) ? null : (others[0] ?? null);
+    if (candidate === nextSpeaker) return;
+    stopSpeakerTimer();
+    if (candidate === null) return;
+    if (shown === null) {
+      publish({ speakerId: candidate });
+      return;
+    }
+    nextSpeaker = candidate;
+    speakerTimer = deps.setTimer(() => {
+      stopSpeakerTimer();
+      if (inCall()) publish({ speakerId: candidate });
+    }, SPEAKER_SWITCH_MS);
+  };
+
+  /** Said again after every refused press, so an earlier one is taken back first. */
+  const clearDeviceNotice = () => {
+    if (base.notice?.kind === "device_denied" || base.notice?.kind === "camera_missing") publish({ notice: null });
+  };
+  const deviceRefused = (kind: "camera" | "microphone", error: unknown) => {
+    const missing = kind === "camera" && (error as { name?: unknown } | null)?.name === "NotFoundError";
+    publish({ notice: { kind: missing ? "camera_missing" : "device_denied" } });
+  };
+
+  const recordingKey = (callId: string, requestedAt: string | null | undefined) => `${callId}:${requestedAt ?? ""}`;
+
+  /** Remembers who is in the call with and without a consent to my request of `requestedAt`. */
+  const noteAnswers = (call: VideoCall, requestedAt: string | null | undefined) => {
+    const meId = deps.me()?.id;
+    const key = recordingKey(call.id, requestedAt);
+    const answers = answersFor.get(key) ?? { unanswered: new Set<string>(), granted: new Set<string>() };
+    answersFor.set(key, answers);
+    const waiting = new Set(call.participants
+      .filter((p) => p.state === "present" && !p.recording_consent).map((p) => p.user_id));
+    if (room && base.call?.id === call.id) {
+      const answered = new Set(call.participants.filter((p) => p.recording_consent).map((p) => p.user_id));
+      for (const tile of roomTiles) if (!answered.has(tile.userId)) waiting.add(tile.userId);
+    }
+    // The answers to a colleague's later request say nothing about mine.
+    if (call.recording?.requested_at === requestedAt) {
+      for (const p of call.participants) {
+        if (p.recording_consent !== "granted") continue;
+        answers.granted.add(p.user_id);
+        answers.unanswered.delete(p.user_id);
+      }
+    }
+    for (const id of waiting) if (id !== meId && !answers.granted.has(id)) answers.unanswered.add(id);
+  };
+
+  /** Sends the file until the server has it or refuses it. */
+  const uploadRecording = async (
+    callId: string,
+    result: RecordedCallResult,
+    requestedAt: string | null | undefined,
+    stillSignedIn: () => boolean,
+  ): Promise<boolean> => {
+    const giveUpAt = deps.now() + UPLOAD_RETRY_FOR_MS;
+    const unanswered = () => [...(answersFor.get(recordingKey(callId, requestedAt))?.unanswered ?? [])];
+    // Who came in after the recorder had stopped was not recorded either, also when I am out of the call.
+    const lookAgain = async () => {
+      try {
+        noteAnswers(await deps.api.fetchVideoCall(callId), requestedAt);
+      } catch {
+        /* Still offline: the next attempt says so. */
+      }
+    };
+    let lateArrivalsChecked = false;
+    for (let attempt = 0; stillSignedIn() && deps.api.uploadVideoCallRecording; attempt += 1) {
+      const paused = unanswered();
+      try {
+        await deps.api.uploadVideoCallRecording(callId, result.blob, result.durationSeconds, requestedAt, paused);
+        return true;
+      } catch (error) {
+        // The one refusal worth a second try: somebody came in while the file was on its way.
+        if (errorCode(error) === "video_call_recording_consent_required" && !lateArrivalsChecked) {
+          lateArrivalsChecked = true;
+          await lookAgain();
+          if (unanswered().some((id) => !paused.includes(id))) continue;
+          return false;
+        }
+        if (!isTemporaryFailure(error) || deps.now() >= giveUpAt) return false;
+      }
+      const pause = Math.min(UPLOAD_RETRY_AFTER_MS * 2 ** attempt, UPLOAD_RETRY_AT_MOST_MS);
+      await new Promise<void>((resolve) => void deps.setTimer(resolve, pause));
+      if (!stillSignedIn()) return false;
+      await lookAgain();
+    }
+    return false;
+  };
+
   const stopAndUploadRecording = async (
     callId: string,
     cancelOnServer: boolean,
@@ -569,12 +733,10 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     let saved = false;
     try {
       if (activeRecorder) {
+        uploadingRecordings.add(callId);
         publish({ recordingStatus: "uploading" });
         const result = await activeRecorder.stop();
-        if (result && stillSignedIn() && deps.api.uploadVideoCallRecording) {
-          await deps.api.uploadVideoCallRecording(callId, result.blob, result.durationSeconds, requestedAt);
-          saved = true;
-        }
+        if (result) saved = await uploadRecording(callId, result, requestedAt, stillSignedIn);
       }
     } catch {
       saved = false;
@@ -589,7 +751,11 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
           /* Closed calls and superseded requests cannot be cancelled. */
         }
       }
-      if (generation === recordingGeneration) finishingRecordings.delete(callId);
+      if (generation === recordingGeneration) {
+        finishingRecordings.delete(callId);
+        uploadingRecordings.delete(callId);
+        answersFor.delete(recordingKey(callId, requestedAt));
+      }
       if (stillSignedIn() && (!base.call || base.call.id === callId)) {
         const kind = !saved ? "recording_failed" : reachedLimit ? "recording_limit" : "recording_saved";
         publish(activeRecorder ? { recordingStatus: "idle", notice: { kind } } : { recordingStatus: "idle" });
@@ -602,7 +768,15 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   ) ?? false;
 
   const syncRecorderWithCall = (call: VideoCall | null) => {
-    if (!call || !room || !inCall() || finishingRecordings.has(call.id)) return;
+    if (!call || !room || !inCall()) return;
+    if (call.recording?.requested_at && call.recording.requested_by === deps.me()?.id) {
+      noteAnswers(call, call.recording.requested_at);
+    }
+    if (finishingRecordings.has(call.id)) {
+      // Back in the call while the file is still being sent.
+      if (uploadingRecordings.has(call.id)) publish({ recordingStatus: "uploading" });
+      return;
+    }
     const meId = deps.me()?.id;
     const rec = call.recording;
     const mine = !!meId && rec?.requested_by === meId && !!rec.requested_at;
@@ -660,6 +834,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     roomOff?.();
     roomOff = null;
     roomTiles = [];
+    localKnown = false;
+    stopLimitWarning();
+    stopSpeakerTimer();
     return current ? current.disconnect().catch(() => undefined) : Promise.resolve();
   };
 
@@ -672,7 +849,19 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         publish();
         return;
       case "local":
-        publish({ micOn: event.micOn, camOn: event.camOn, sharing: event.sharing });
+        localKnown = true;
+        publish({
+          micOn: event.micOn,
+          camOn: event.camOn,
+          sharing: event.sharing,
+          devicesInUse: {
+            camera: event.cameraId ?? chosen.camera,
+            microphone: event.microphoneId ?? chosen.microphone,
+          },
+        });
+        return;
+      case "speakers":
+        onSpeakers(event.userIds);
         return;
       case "audio":
         publish({ audioBlocked: event.blocked });
@@ -686,6 +875,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         else if (event.state === "disconnected" && inCall()) {
           if (event.reason === DISCONNECT_TAKEN_OVER || event.reason === DISCONNECT_REMOVED) endedHere();
           else void roomDropped();
+        } else if (event.state === "disconnected" && base.phase === "connecting") {
+          if (event.reason === DISCONNECT_TAKEN_OVER || event.reason === DISCONNECT_REMOVED) endedHere();
+          else droppedOnEntry = true;
         }
         return;
     }
@@ -698,7 +890,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     }
     epoch += 1;
     entering = false;
-    joined = false;
+    joinedCallId = null;
     pendingChoice = null;
     stopActivity();
     void releaseRoom();
@@ -741,7 +933,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     leaving.delete(call.id);
     if (at !== epoch) return;
     if (gone || fresh?.state === "ended") {
-      joined = false;
+      joinedCallId = null;
       forget();
       const meId = deps.me()?.id ?? null;
       handled.add(ringKey(fresh ?? call, meId));
@@ -930,7 +1122,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       let e2eeKey: string | undefined;
       // Set before the answer: a leave while the join is in flight must tell
       // the server, which may already have rung the other side.
-      joined = true;
+      joinedCallId = call.id;
       try {
         const answer = await deps.api.joinVideoCall(call.id);
         if (at !== epoch) return;
@@ -939,7 +1131,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         base = { ...base, call: answer.call };
       } catch (error) {
         if (at !== epoch) return;
-        joined = false;
+        joinedCallId = null;
         void releaseRoom();
         const back: Partial<BaseState> = { phase: "prejoin", micOn: false, camOn: false };
         const code = errorCode(error);
@@ -960,8 +1152,11 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       }
 
       try {
+        localKnown = false;
+        droppedOnEntry = false;
         // Token and E2EE key live only in this call frame (and E2EE worker memory).
         await (e2eeKey ? created.connect(serverUrl(), token, e2eeKey) : created.connect(serverUrl(), token));
+        if (at === epoch && droppedOnEntry) throw new Error("room_dropped");
       } catch (connectError) {
         if (at !== epoch) return;
         void releaseRoom();
@@ -992,10 +1187,25 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       remember(call.id);
       handled.add(ringKey(base.call ?? call, deps.me()?.id ?? null));
       pendingChoice = null;
-      publish({ phase: "connected", connectedAt: deps.now(), waitingForStaff: false, micOn, camOn });
+      // What the room reported wins: a device can be lost while it is published.
+      if (localKnown) ({ micOn, camOn } = base);
+      publish({
+        phase: "connected",
+        connectedAt: deps.now(),
+        waitingForStaff: false,
+        micOn,
+        camOn,
+        // The preview asks for the camera only: a refused microphone was not said yet.
+        notice: choice.mic && !micOn ? { kind: "device_denied" } : null,
+      });
       startActivity();
+      startLimitWarning(base.call ?? call);
     } finally {
-      if (at === epoch) entering = false;
+      if (at === epoch) {
+        entering = false;
+        // Back on the camera check: a call that rings meanwhile shows again.
+        publish();
+      }
     }
   };
 
@@ -1004,7 +1214,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     const call = base.call;
     if (base.phase === "idle" || !call) return;
     if (how === "end" && !call.can_end) return;
-    const wasJoined = joined;
+    const wasJoined = joinedCallId === call.id;
     // Closing the pre-join of a call I was rung for and never entered says
     // no, so the caller is not left ringing. Cancelling my own call that never
     // rang (no staff member entered) is a leave: the server closes it at once.
@@ -1040,7 +1250,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     }
     epoch += 1;
     entering = false;
-    joined = false;
+    joinedCallId = null;
     pendingChoice = null;
     stopActivity();
     const disconnecting = releaseRoom();
@@ -1211,6 +1421,9 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       const waitingForStaff = Boolean(
         me && !me.isStaff && call.kind === "appointment" && call.staff_joined_at === null,
       );
+      // Answered during the camera check of another call: that one is left or
+      // declined first, as if it had been closed.
+      if (base.phase === "prejoin" && base.call && base.call.id !== callId) void finish("leave");
       publish({ phase: "prejoin", call, waitingForStaff, error: null, notice: null });
     },
 
@@ -1251,11 +1464,12 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       if (!current || !inCall() || toggling.has("mic")) return;
       toggling.add("mic");
       const next = !base.micOn;
+      clearDeviceNotice();
       try {
         await current.setMicrophone(next, next ? chosen.microphone : undefined);
         if (room === current) publish({ micOn: next });
-      } catch {
-        /* Refused: stays as it was. */
+      } catch (error) {
+        if (room === current && next) deviceRefused("microphone", error);
       } finally {
         toggling.delete("mic");
       }
@@ -1266,11 +1480,12 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       if (!current || !inCall() || toggling.has("cam")) return;
       toggling.add("cam");
       const next = !base.camOn;
+      clearDeviceNotice();
       try {
         await current.setCamera(next, next ? chosen.camera : undefined);
         if (room === current) publish({ camOn: next });
-      } catch {
-        /* Refused: stays as it was. */
+      } catch (error) {
+        if (room === current && next) deviceRefused("camera", error);
       } finally {
         toggling.delete("cam");
       }
@@ -1300,14 +1515,22 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     },
 
     async switchDevice(kind, deviceId) {
-      chosen[kind] = deviceId;
       const current = room;
-      if (!current || !inCall()) return;
+      if (!current || !inCall()) {
+        chosen[kind] = deviceId;
+        return;
+      }
+      clearDeviceNotice();
       try {
         await current.switchDevice(kind, deviceId);
-      } catch {
-        /* The device went away: the current one stays. */
+      } catch (error) {
+        // The select keeps showing the device in use.
+        if (room === current) deviceRefused(kind, error);
+        return;
       }
+      if (room !== current) return;
+      chosen[kind] = deviceId;
+      publish({ devicesInUse: { ...base.devicesInUse, [kind]: deviceId } });
     },
 
     async enableAudio() {
@@ -1328,11 +1551,16 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     async requestRecording() {
       const call = base.call;
       if (!call || !inCall() || !deps.api.requestVideoCallRecording) return;
+      // A new request would make the server refuse the file of the last one.
+      if (finishingRecordings.has(call.id)) return;
       let answer: VideoCall;
       try {
         answer = await deps.api.requestVideoCallRecording(call.id);
-      } catch {
-        if (base.call?.id === call.id) publish({ notice: { kind: "recording_failed" } });
+      } catch (error) {
+        if (base.call?.id !== call.id) return;
+        publish({ notice: { kind: "recording_failed" } });
+        // A colleague was faster: show whose recording it is.
+        if (errorCode(error) === "video_call_recording_by_other") await refresh();
         return;
       }
       if (base.call?.id !== call.id) return;
@@ -1364,13 +1592,29 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       await stopAndUploadRecording(call.id, true);
     },
 
+    hasUnsavedRecording: () => recorder !== null || uploadingRecordings.size > 0,
+
     leave: () => finish("leave"),
 
     endForAll: () => finish("end"),
 
+    pageLeft() {
+      const call = base.call;
+      if (!call || (!room && !entering)) return;
+      epoch += 1;
+      entering = false;
+      pendingChoice = null;
+      stopActivity();
+      if (recorder && recorderCallId === call.id) void stopAndUploadRecording(call.id, true);
+      void releaseRoom();
+      publish({ ...outOfCall, error: null, notice: null });
+    },
+
     reset() {
       recordingGeneration += 1;
       finishingRecordings.clear();
+      uploadingRecordings.clear();
+      answersFor.clear();
       stoppedRequest = null;
       recorderRequestedAt = null;
       recorder?.abort();
@@ -1381,7 +1625,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       refreshSeq += 1;
       mutatedAtSeq.clear();
       entering = false;
-      joined = false;
+      joinedCallId = null;
       pendingChoice = null;
       stopActivity();
       void releaseRoom();

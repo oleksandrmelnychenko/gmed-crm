@@ -15,7 +15,8 @@ export function IncomingVideoCallView({ screen }: { screen: CallScreen }) {
   const { snapshot, actions, texts } = screen;
   const titleId = useId();
   const callerId = useId();
-  const call = snapshot.phase === "idle" ? snapshot.incoming[0] : undefined;
+  // Also over the camera check of another call; the store offers none while entering or connected.
+  const call = snapshot.phase === "idle" || snapshot.phase === "prejoin" ? snapshot.incoming[0] : undefined;
   if (!call) return null;
 
   const caller = callerOf(call, screen.meId);

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { VideoCallDetails } from "./api";
+import type { VideoCallDetails, addVideoCallClinicalEntry } from "./api";
 import { mergeCallNotes, shiftCursor } from "./call-notes-merge";
 import { NOTES_SAVE_AFTER_MS, createCallNotesStore } from "./call-notes-store";
 
@@ -20,6 +20,7 @@ function setup(initial = "") {
       server.notes = (input.notes ?? "").trim();
       return details();
     }),
+    addVideoCallClinicalEntry: vi.fn<typeof addVideoCallClinicalEntry>(async () => undefined),
   };
   const store = createCallNotesStore({
     api,
@@ -78,6 +79,27 @@ describe("call notes store", () => {
     await store.open(staff);
     store.syncCall(staff);
     expect(store.getSnapshot()?.patientId).toBe(TARGET.patientId);
+  });
+
+  it("repeats a lost record entry under the same id and remembers what was added", async () => {
+    const { api, store } = setup("Husten");
+    await store.open(TARGET);
+    const send = api.addVideoCallClinicalEntry;
+    send.mockRejectedValueOnce(new TypeError("offline"));
+    await expect(store.addToRecord("complaints", "Husten")).rejects.toThrow("offline");
+    expect(store.getSnapshot()?.added).toEqual([]);
+    await store.addToRecord("complaints", "Husten");
+    await store.addToRecord("complaints", "Husten");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    await store.addToRecord("diagnosis", "Husten");
+    expect(send.mock.calls[2][1]).not.toBe(send.mock.calls[0][1]);
+    expect(store.getSnapshot()?.added).toHaveLength(2);
+
+    // Collapsing the window keeps the ticks; closing the notes drops them.
+    store.discard();
+    await store.open(TARGET);
+    expect(store.getSnapshot()?.added).toEqual([]);
   });
 
   it("saves once after a pause in typing", async () => {

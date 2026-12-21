@@ -138,6 +138,10 @@ export function Topbar() {
   const showVideoCallPanel =
     videoCall.enabled &&
     (videoCall.snapshot.phase !== "idle" || videoCall.snapshot.resumable !== null);
+  // During a call the bar makes room: first the online avatars, then the build
+  // badge, and on a portal phone the theme and the language. The logo stays.
+  const releaseTriggerClass = showVideoCallPanel ? "hidden min-[1536px]:flex" : "hidden sm:flex";
+  const appearanceTriggerClass = user?.role === "patient" && !showVideoCallPanel ? undefined : "hidden sm:inline-flex";
   const navDrawerOpen = compactViewport && !navCollapsed;
   const [unread, setUnread] = useState(0);
   const [onlineUsers, setOnlineUsers] = useState<ActiveSession[]>([]);
@@ -502,7 +506,7 @@ export function Topbar() {
         }}
         className={cn(
           "flex min-h-10 items-center gap-1.5 rounded-md bg-[#111111] px-2.5 font-mono text-[10.5px] font-semibold tracking-[0.02em] text-[#789487] transition-colors hover:bg-black hover:text-[#8fa99c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 motion-reduce:transition-none lg:h-7 lg:min-h-0 pointer-coarse:min-h-11",
-          "hidden sm:flex",
+          releaseTriggerClass,
         )}
       >
         <span>{BUILD_RELEASE_CHANNEL_LABEL}</span>
@@ -540,7 +544,7 @@ export function Topbar() {
         isPatientPortal
           ? "inline-flex size-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border-0 bg-transparent px-0 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted lg:h-8 lg:w-auto lg:px-2 pointer-coarse:size-11 lg:pointer-coarse:h-11 lg:pointer-coarse:w-auto lg:pointer-coarse:px-2.5"
           : "inline-flex size-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border-0 bg-transparent px-0 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted lg:h-8 lg:w-auto lg:px-2 pointer-coarse:size-11 lg:pointer-coarse:h-11 lg:pointer-coarse:w-auto lg:pointer-coarse:px-2.5",
-        isPatientPortal ? undefined : "hidden sm:inline-flex",
+        appearanceTriggerClass,
       )}
     >
       <Palette aria-hidden="true" className="size-[18px] lg:size-[17px]" />
@@ -558,7 +562,7 @@ export function Topbar() {
             : "min-h-[calc(3.25rem+var(--safe-area-top))] lg:min-h-[calc(3rem+var(--safe-area-top))] pointer-coarse:min-h-[calc(3.5rem+var(--safe-area-top))]",
         )}
       >
-        <div className="flex min-w-0 items-center gap-1 xl:shrink-0">
+        <div className={cn("flex min-w-0 items-center gap-1 xl:shrink-0", showVideoCallPanel && "shrink-0")}>
           {isPatientPortal ? (
             <button
               type="button"
@@ -597,7 +601,10 @@ export function Topbar() {
             />
             <span
               aria-hidden="true"
-              className="hidden self-end truncate text-[12px] font-semibold leading-none tracking-normal text-foreground sm:inline"
+              className={cn(
+                "hidden self-end truncate text-[12px] font-semibold leading-none tracking-normal text-foreground",
+                showVideoCallPanel ? "xl:inline" : "sm:inline",
+              )}
             >
               {isPatientPortal ? portalName : "CONSOLE"}
             </span>
@@ -626,7 +633,7 @@ export function Topbar() {
                 <BuildReleaseWidget
                   open={releaseOpen && !navDrawerOpen}
                   onOpenChange={setReleaseOpen}
-                  triggerClassName="hidden sm:flex"
+                  triggerClassName={releaseTriggerClass}
                   onOpen={closePanelsForRelease}
                 />
               </Suspense>
@@ -659,7 +666,10 @@ export function Topbar() {
               bar (from xl) they give way, clipped, so the page
               title keeps its room. */}
           {!isPatientPortal && onlineUsersWithSelf.length > 0 && (
-            <div data-topbar-gives-way className="hidden min-w-0 overflow-hidden lg:flex">
+            <div
+              data-topbar-gives-way
+              className={cn("hidden min-w-0 overflow-hidden", showVideoCallPanel ? "xl:flex" : "lg:flex")}
+            >
               <OnlineAvatars
                 users={onlineUsersWithSelf}
                 onToggle={() => {
@@ -750,7 +760,7 @@ export function Topbar() {
                   portalTouch={isPatientPortal}
                   open={appearanceOpen && !navDrawerOpen}
                   onOpenChange={setAppearanceOpen}
-                  triggerClassName={isPatientPortal ? undefined : "hidden sm:inline-flex"}
+                  triggerClassName={appearanceTriggerClass}
                   onOpen={closePanelsForAppearance}
                 />
               </Suspense>
@@ -764,7 +774,10 @@ export function Topbar() {
               role="group"
               aria-label={portalShellCopy.languageSwitcher}
               data-testid="portal-language-switcher"
-              className="inline-flex items-center rounded-lg border border-border/70 bg-muted/40 p-0.5"
+              className={cn(
+                "items-center rounded-lg border border-border/70 bg-muted/40 p-0.5",
+                showVideoCallPanel ? "hidden sm:inline-flex" : "inline-flex",
+              )}
             >
               {PORTAL_LANGUAGES.map((code) => {
                 const active = portalLang === code;
@@ -853,7 +866,7 @@ export function Topbar() {
                     label: releaseTitle,
                     icon: <Info aria-hidden="true" />,
                     detail: BUILD_RELEASE_CHANNEL_LABEL,
-                    className: "sm:hidden",
+                    className: showVideoCallPanel ? undefined : "sm:hidden",
                     onSelect: () => {
                       closeTopbarPanels();
                       setReleaseActivated(true);

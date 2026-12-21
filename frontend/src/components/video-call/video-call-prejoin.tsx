@@ -29,9 +29,16 @@ function deviceOptions(
   return [...(listed.length > 0 ? listed : [{ value: "", label: word }]), { value: OFF, label: offWord }];
 }
 
-/** The device shown as chosen: the default means the first listed one. */
-function shownDevice(choice: string, devices: { id: string }[]): string {
-  return choice === "" && devices[0] ? devices[0].id : choice;
+/** The device shown as chosen: for the default the one the preview got, else the first listed. */
+function shownDevice(choice: string, devices: { id: string }[], inUse?: string): string {
+  if (choice !== "") return choice;
+  return devices.find((device) => device.id === inUse)?.id ?? devices[0]?.id ?? "";
+}
+
+/** A chosen device that was unplugged meanwhile: back to the default. */
+function stillThere(choice: string, devices: { id: string }[]): string {
+  if (choice === "" || choice === OFF || devices.length === 0) return choice;
+  return devices.some((device) => device.id === choice) ? choice : "";
 }
 
 export function enterChoiceOf(choice: PrejoinChoice): EnterChoice {
@@ -54,6 +61,7 @@ export function VideoCallPrejoinView({
   choice,
   previewDenied,
   previewMissing = false,
+  previewDeviceId,
   entering = false,
   previewRef,
   onChoiceChange,
@@ -67,6 +75,8 @@ export function VideoCallPrejoinView({
   previewDenied: boolean;
   /** No camera on this device: not a refusal, the call goes on with the microphone. */
   previewMissing?: boolean;
+  /** The camera the preview shows. */
+  previewDeviceId?: string;
   /** The enter request is out (before the store says «connecting»): devices are fixed. */
   entering?: boolean;
   previewRef: (element: HTMLVideoElement | null) => void;
@@ -151,7 +161,7 @@ export function VideoCallPrejoinView({
             <span className="text-[13px] font-medium text-foreground">{texts.camera}</span>
             <SelectField
               aria-label={texts.camera}
-              value={shownDevice(choice.camera, cameras)}
+              value={shownDevice(choice.camera, cameras, previewDeviceId)}
               options={deviceOptions(cameras, texts.camera, texts.camera_off)}
               disabled={busy}
               onValueChange={(camera) => onChoiceChange({ ...choice, camera })}
@@ -210,6 +220,7 @@ export function VideoCallPrejoinView({
 function useCameraPreview(active: boolean, deviceId: string, attempt: number, onGranted: () => void) {
   const [denied, setDenied] = useState(false);
   const [missing, setMissing] = useState(false);
+  const [usedId, setUsedId] = useState<string | undefined>(undefined);
   const [element, setElement] = useState<HTMLVideoElement | null>(null);
   const previewRef = useRef<{ stop(): void } | null>(null);
   const grantedRef = useRef(onGranted);
@@ -234,6 +245,7 @@ function useCameraPreview(active: boolean, deviceId: string, attempt: number, on
         }
         previewRef.current = preview;
         detach = preview.attach(element);
+        setUsedId(preview.deviceId);
         setDenied(false);
         setMissing(false);
         grantedRef.current();
@@ -254,16 +266,20 @@ function useCameraPreview(active: boolean, deviceId: string, attempt: number, on
     };
   }, [active, attempt, deviceId, element, stop]);
 
-  return { denied, missing, setElement, stop, setDenied };
+  return { denied, missing, usedId, setElement, stop, setDenied };
 }
 
 export function VideoCallPrejoin() {
   const screen = useCallScreen();
-  const [choice, setChoice] = useState<PrejoinChoice>({ camera: "", microphone: "" });
+  const [picked, setChoice] = useState<PrejoinChoice>({ camera: "", microphone: "" });
   const [attempt, setAttempt] = useState(0);
   const [entering, setEntering] = useState(false);
   const snapshot = screen?.snapshot;
   const actions = screen?.actions;
+  const choice: PrejoinChoice = {
+    camera: stillThere(picked.camera, snapshot?.devices.cameras ?? []),
+    microphone: stillThere(picked.microphone, snapshot?.devices.microphones ?? []),
+  };
   const prejoinOpen = snapshot?.phase === "prejoin";
   const waiting = Boolean(snapshot?.waitingForStaff) && !screen?.isStaff;
   const loadDevices = useCallback(() => void actions?.loadDevices(), [actions]);
@@ -296,6 +312,7 @@ export function VideoCallPrejoin() {
       choice={choice}
       previewDenied={preview.denied}
       previewMissing={preview.missing}
+      previewDeviceId={preview.usedId}
       entering={entering}
       previewRef={preview.setElement}
       onChoiceChange={setChoice}

@@ -96,6 +96,7 @@ export function makeActions(): VideoCallStore {
     stopRecording: vi.fn(done),
     leave: vi.fn(done),
     endForAll: vi.fn(done),
+    pageLeft: vi.fn(),
     reset: vi.fn(),
   };
 }

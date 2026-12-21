@@ -187,6 +187,13 @@ describe("recent list details", () => {
     expect(recentListOutdated({ openBefore: 1, openNow: 2, finishedBefore: 0, finishedNow: 0 })).toBe(false);
   });
 
+  it("offers older calls only while there are any", () => {
+    expect(buttonOf(render({ recent: [recent({})] }), "Показать ещё")).toBe("");
+    expect(buttonOf(render({ recent: [recent({})], onShowMore: vi.fn() }), "Показать ещё")).not.toBe("");
+    // A filter that found nothing yet in the newer calls does not say there are none.
+    expect(render({ recent: [], onShowMore: vi.fn() })).not.toContain("Звонков пока нет");
+  });
+
   it("renders_ceo_scope_toggle_filters_badges_and_crud_actions", () => {
     const html = render({
       isCeo: true,

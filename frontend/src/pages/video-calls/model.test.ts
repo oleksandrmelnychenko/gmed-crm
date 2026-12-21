@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import type { CallablePerson, RecentVideoCall } from "@/lib/video-call/api";
+import type { CallablePerson, RecentVideoCall, RecentVideoCallsPage } from "@/lib/video-call/api";
 import { videoCallStaffTexts } from "@/lib/video-call/texts";
 
-import { canPick, formatCallLength, outcomeWord, videoCallsPageMode, type PickedPerson } from "./model";
+import {
+  callAgain, canPick, formatCallLength, outcomeWord, videoCallsPageMode, withFreshFirstPage, withNextPage, type PickedPerson,
+} from "./model";
 
 /** Synthetic people only. */
 const colleague = (id: string): CallablePerson => ({ id, name: `Kollegin ${id}`, role: "billing", is_staff: true });
@@ -63,5 +65,44 @@ describe("video calls page model", () => {
   it("without_video_the_page_redirects_home", () => {
     expect(videoCallsPageMode(false)).toBe("redirect");
     expect(videoCallsPageMode(true)).toBe("page");
+  });
+});
+
+describe("pages of the recent list", () => {
+  const row = (id: string) => ({ id }) as RecentVideoCall;
+  const cursor = (id: string) => ({ before: "2026-12-14T09:05:00Z", before_id: id });
+  const page = (ids: string, next: string | null) => ({ calls: [...ids].map(row), next: next ? cursor(next) : null });
+  const ids = (shown: RecentVideoCallsPage) => shown.calls.map((call) => call.id).join("");
+
+  it("adds the next page without repeating a row", () => {
+    const shown = withNextPage(page("abc", "c"), page("cde", "e"));
+    expect(ids(shown)).toBe("abcde");
+    expect(shown.next?.before_id).toBe("e");
+  });
+
+  it("keeps the older pages when the first one is read again", () => {
+    const shown = withFreshFirstPage(page("abcdef", "f"), page("xab", "b"));
+    expect(ids(shown)).toBe("xabcdef");
+    expect(shown.next?.before_id).toBe("f");
+    expect(ids(withFreshFirstPage(page("abcdef", "f"), page("ab", null)))).toBe("ab");
+    expect(ids(withFreshFirstPage(null, page("ab", "b")))).toBe("ab");
+  });
+});
+
+describe("calling again", () => {
+  it.each([
+    ["a lead without a patient card", null, "lead-1", "lead"],
+    ["a lead who became a patient", "p-1", "lead-1", "people"],
+    ["colleagues", null, null, "people"],
+  ])("%s", async (_who, patientId, leadId, way) => {
+    const actions = { startCall: vi.fn(async () => undefined), startLeadCall: vi.fn(async () => undefined) };
+    await callAgain(actions, { userIds: ["u-2"], patientId, leadId });
+    if (way === "lead") {
+      expect(actions.startLeadCall).toHaveBeenCalledExactlyOnceWith("lead-1");
+      expect(actions.startCall).not.toHaveBeenCalled();
+    } else {
+      expect(actions.startCall).toHaveBeenCalledExactlyOnceWith({ userIds: ["u-2"], patientId });
+      expect(actions.startLeadCall).not.toHaveBeenCalled();
+    }
   });
 });

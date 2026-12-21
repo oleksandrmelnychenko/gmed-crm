@@ -233,6 +233,59 @@ pub async fn purge_expired_calls(
     Ok(deleted)
 }
 
+/// A file without a row younger than this may belong to a running upload.
+const ORPHAN_RECORDING_AFTER: std::time::Duration = std::time::Duration::from_secs(86_400);
+
+/// Removes recording files no row knows: what a crash left between writing a
+/// file and saving its row, or between deleting a row and its file. Nothing is
+/// removed unless the database answered. Returns the number of removed files.
+pub async fn sweep_orphan_recordings(
+    db: &PgPool,
+    now: std::time::SystemTime,
+) -> Result<u64, sqlx::Error> {
+    let mut entries = match tokio::fs::read_dir(RECORDINGS_UPLOAD_DIR).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(sqlx::Error::Io(error)),
+    };
+    let mut old_files: Vec<String> = Vec::new();
+    while let Some(entry) = entries.next_entry().await.map_err(sqlx::Error::Io)? {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !name.ends_with(".enc") && !name.ends_with(".tmp") {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata().await else {
+            continue;
+        };
+        let old = metadata.modified().is_ok_and(|modified| {
+            now.duration_since(modified)
+                .is_ok_and(|age| age > ORPHAN_RECORDING_AFTER)
+        });
+        if metadata.is_file() && old {
+            old_files.push(name);
+        }
+    }
+    if old_files.is_empty() {
+        return Ok(0);
+    }
+    let known: std::collections::HashSet<String> = sqlx::query_scalar(
+        "SELECT storage_key FROM video_call_recordings WHERE storage_key = ANY($1)",
+    )
+    .bind(&old_files)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .collect();
+    let mut removed = 0;
+    for name in old_files.iter().filter(|name| !known.contains(*name)) {
+        remove_recording_blob(name).await;
+        removed += 1;
+    }
+    Ok(removed)
+}
+
 /// Daily retention run. It also runs while video calls are switched off, so
 /// records of an earlier period still expire.
 pub fn spawn_retention(db: PgPool) {
@@ -246,6 +299,11 @@ pub fn spawn_retention(db: PgPool) {
                 Ok(0) => {}
                 Ok(deleted) => tracing::info!(deleted, "expired video call records deleted"),
                 Err(error) => tracing::warn!(%error, "delete expired video call records"),
+            }
+            match sweep_orphan_recordings(&db, std::time::SystemTime::now()).await {
+                Ok(0) => {}
+                Ok(removed) => tracing::info!(removed, "orphan video recording files deleted"),
+                Err(error) => tracing::warn!(%error, "delete orphan video recording files"),
             }
         }
     });

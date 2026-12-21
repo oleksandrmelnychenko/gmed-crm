@@ -35,10 +35,11 @@ function setup(failConstruction = false) {
       return raw;
     }
   });
-  const room = { getMediaStreams: () => ({ audioTracks: [], videoTracks: [] }) } as unknown as CallRoom;
+  const keepVideoFlowing = vi.fn<NonNullable<CallRoom["keepVideoFlowing"]>>();
+  const room = { keepVideoFlowing, getMediaStreams: () => ({ audioTracks: [], videoTracks: [] }) } as unknown as CallRoom;
   const onFinish = vi.fn();
-  const handle = startCallRecorder(room, () => "", () => true, onFinish)!;
-  return { raw, handle, stopTrack, onFinish };
+  const handle = startCallRecorder(room, () => "", (id) => id === "granted", onFinish)!;
+  return { raw, handle, stopTrack, onFinish, keepVideoFlowing };
 }
 
 afterEach(() => {
@@ -62,6 +63,17 @@ describe("call recorder", () => {
     expect(await result?.blob.text()).toBe("firstlast");
     expect(stopTrack).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps only consented pictures coming and gives them back at the end", async () => {
+    const { handle, keepVideoFlowing } = setup();
+    const wanted = () => ["granted", "unanswered"].filter(keepVideoFlowing.mock.lastCall![0]);
+    expect(wanted()).toEqual(["granted"]);
+    const before = keepVideoFlowing.mock.calls.length;
+    vi.advanceTimersByTime(1000);
+    expect(keepVideoFlowing.mock.calls.length).toBe(before + 1);
+    await handle.stop();
+    expect(wanted()).toEqual([]);
   });
 
   it("releases the captured stream when a codec fails to initialize", () => {

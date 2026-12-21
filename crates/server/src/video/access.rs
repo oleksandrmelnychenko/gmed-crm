@@ -65,6 +65,7 @@ pub struct OnlineAppointment {
     pub is_online: bool,
     pub status: String,
     pub owner_user_id: Option<Uuid>,
+    pub created_by: Option<Uuid>,
     pub interpreter_id: Option<Uuid>,
     pub interpreter_response: Option<String>,
     pub portal_released_at: Option<DateTime<Utc>>,
@@ -127,13 +128,13 @@ impl OnlineAppointment {
 
 /// Loads `appointment_id` with patient status/name for online video call checks.
 pub async fn load_online_appointment(
-    db: &sqlx::PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     appointment_id: Uuid,
 ) -> Result<Option<OnlineAppointment>, sqlx::Error> {
     let row = sqlx::query(
         r#"SELECT a.id, a.patient_id, a.appointment_type, a.date, a.end_date,
                   a.time_start, a.time_end, a.all_day, a.is_online, a.status,
-                  a.owner_user_id, a.interpreter_id, a.interpreter_response,
+                  a.owner_user_id, a.created_by, a.interpreter_id, a.interpreter_response,
                   a.portal_released_at,
                   p.is_active AS patient_is_active,
                   p.lifecycle_status AS patient_lifecycle_status,
@@ -158,6 +159,7 @@ pub async fn load_online_appointment(
         is_online: row.get("is_online"),
         status: row.get("status"),
         owner_user_id: row.get("owner_user_id"),
+        created_by: row.get("created_by"),
         interpreter_id: row.get("interpreter_id"),
         interpreter_response: row.get("interpreter_response"),
         portal_released_at: row.get("portal_released_at"),
@@ -520,6 +522,12 @@ async fn person_may_take_part_active(
     }
 
     if let Some(lead_id) = parties.lead_id {
+        if let Some(patient_id) = parties.patient_id {
+            return person_may_take_part_after_conversion(
+                state, parties, patient_id, user_id, role,
+            )
+            .await;
+        }
         if counts_as_staff(role) {
             if !staff_role_may_take_part(role, Role::can) || !role.can(Capability::LeadsView) {
                 return Ok(false);
@@ -573,6 +581,47 @@ async fn person_may_take_part_active(
     Ok(false)
 }
 
+/// The rule of a lead call whose lead became `patient_id` while people were
+/// talking: the lead's own checks no longer apply, the patient's do. A portal
+/// login needs its active link to the patient (several guardians may stay); a
+/// staff member needs the lead right they came with, a role with patient chat
+/// and access to the patient. The restriction of processing and the closed
+/// cabinet apply to both sides.
+async fn person_may_take_part_after_conversion(
+    state: &AppState,
+    parties: &CallParties,
+    patient_id: Uuid,
+    user_id: Uuid,
+    role: Role,
+) -> Result<bool, Response> {
+    if !patient_processing_allows(state, patient_id).await? {
+        return Ok(false);
+    }
+    if !counts_as_staff(role) {
+        if !portal_has_active_patient_access(&state.db, user_id, patient_id)
+            .await
+            .map_err(|error| failed(error, "check portal access after lead conversion"))?
+        {
+            return Ok(false);
+        }
+        let gate = patient_portal_closure::gate_for(state, patient_id).await?;
+        return Ok(!gate.is_closed()
+            || parties
+                .staff
+                .iter()
+                .any(|staff_id| gate.allows_id("chat", *staff_id)));
+    }
+    if !staff_role_may_take_part(role, Role::can)
+        || !role.can(Capability::LeadsView)
+        || !role_can_chat_with_patients(role)
+        || !cabinet_allows_direct_call(state, patient_id, user_id).await?
+    {
+        return Ok(false);
+    }
+    let auth = synthetic_auth(user_id, role, Some(patient_id));
+    patients::has_patient_access(state, &auth, patient_id).await
+}
+
 /// Whether `user_id` is an active account with a live session (an unrevoked
 /// token family holding an unused, unexpired refresh token, as the
 /// `active_sessions` view of migration `20260407000002_auth_tokens` defines
@@ -603,8 +652,8 @@ pub async fn user_has_live_session(state: &AppState, user_id: Uuid) -> Result<bo
     .map_err(|error| failed(error, "check video call participant account"))
 }
 
-/// Same rule as [`participant_may_stay`], using a preloaded result of
-/// [`user_has_live_session`] so multi-call endpoints (`/active`, `/recent`)
+/// Same rule as [`participant_may_stay`], using a preloaded answer whether the
+/// session is live so multi-call endpoints (`/active`, `/recent`)
 /// check caller liveness once per request and skip party/chat/cabinet queries
 /// on staff-only open calls (`patient_id.is_none()`).
 pub async fn participant_may_stay_with_live_session(
@@ -652,6 +701,10 @@ async fn participant_may_stay_with_live_session_at(
         return person_may_take_part_in_appointment_active(state, &appt, user_id, role).await;
     }
     if let Some(lead_id) = call.lead_id {
+        if call.patient_id.is_some() {
+            let parties = load_parties(state, call).await?;
+            return person_may_take_part_active(state, &parties, user_id, role, None).await;
+        }
         if counts_as_staff(role) {
             if !staff_role_may_take_part(role, Role::can) || !role.can(Capability::LeadsView) {
                 return Ok(false);
@@ -711,6 +764,19 @@ pub async fn session_family_is_live(
     .fetch_one(&state.db)
     .await
     .map_err(|error| failed(error, "check video call participant session family"))
+}
+
+/// Whether the caller of a request may take part in `call`: their own session
+/// must be live, then the access rule. The session that joined earlier may
+/// have expired or been signed out in another browser; that decides about the
+/// connection it holds ([`participant_may_stay`]), not about this request.
+pub async fn caller_may_stay(
+    state: &AppState,
+    call: &CallRow,
+    auth: &AuthUser,
+) -> Result<bool, Response> {
+    let live = session_family_is_live(state, auth.user_id, auth.family_id).await?;
+    participant_may_stay_with_live_session(state, call, auth.user_id, auth.role, live).await
 }
 
 /// Whether `user_id` may stay in `call`: verifies the bound `session_family_id`
@@ -828,7 +894,8 @@ pub async fn user_can_read_ended_call(
 
 /// Whether `user_id` may (still) take part in `call`: an active account with
 /// a live bound session, then [`person_may_take_part`] with the person's own
-/// `invited_by`. Runs without a request (the reconciler calls it).
+/// `invited_by`. Judges the connection a join bound, without a request (the
+/// reconciler and the webhook); requests use [`caller_may_stay`].
 pub async fn participant_may_stay(
     state: &AppState,
     call: &CallRow,
@@ -931,6 +998,7 @@ mod tests {
             is_online: true,
             status: "confirmed".into(),
             owner_user_id: None,
+            created_by: None,
             interpreter_id: None,
             interpreter_response: None,
             portal_released_at: Some(Utc::now()),

@@ -408,6 +408,530 @@ async fn a_withdrawal_during_upload_prevents_the_recording_commit() {
     assert_eq!(count, 0);
 }
 
+/// The manager's upload of `payload` with the people the recorder paused for.
+async fn upload_paused_for(
+    test: &VideoTest,
+    call_id: Uuid,
+    bearer: &str,
+    payload: &[u8],
+    paused_for: Value,
+) -> (StatusCode, Value) {
+    let boundary = "----GmedRecPausedBoundary";
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"paused_for\"\r\n\r\n{paused_for}\r\n"
+    )
+    .into_bytes();
+    body.extend(build_recording_multipart(
+        boundary,
+        "call.webm",
+        "video/webm",
+        payload,
+        7,
+    ));
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/video-calls/{call_id}/recordings"))
+        .header(header::AUTHORIZATION, bearer)
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap();
+    let response = test.app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// A colleague invited to the call; `present` puts them into the room.
+async fn seed_call_colleague(
+    test: &VideoTest,
+    call_id: Uuid,
+    patient: Uuid,
+    invited_by: Uuid,
+    present: bool,
+) -> (Uuid, String) {
+    let tag = unique_tag("rec-colleague");
+    let user = seed_user(&test.pool, &tag, "patient_manager").await;
+    seed_patient_assignment(&test.pool, patient, user, test.admin_id).await;
+    sqlx::query(
+        "INSERT INTO video_call_participants (call_id, user_id, invited_by)
+         VALUES ($1, $2, $3)",
+    )
+    .bind(call_id)
+    .bind(user)
+    .bind(invited_by)
+    .execute(&test.pool)
+    .await
+    .unwrap();
+    if present {
+        sqlx::query(
+            "INSERT INTO video_call_presence (call_id, user_id, session_id, joined_at)
+             VALUES ($1, $2, $3, now())",
+        )
+        .bind(call_id)
+        .bind(user)
+        .bind(format!("PA_{}", user.simple()))
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    }
+    (user, sign_in(&test.pool, user, "patient_manager").await)
+}
+
+async fn request_and_grant_recording(
+    test: &VideoTest,
+    call_id: Uuid,
+    requester: &str,
+    others: &[&str],
+) {
+    let path = format!("/{call_id}/recording/request");
+    let (status, body) = call_api(&test.app, "POST", &path, requester, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let path = format!("/{call_id}/recording/consent");
+    for bearer in others {
+        let granted = Some(json!({ "consent": "granted" }));
+        let (status, body) = call_api(&test.app, "POST", &path, bearer, granted, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_newcomer_without_an_answer_is_saved_as_paused_not_as_consenting() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "rec-paused").await;
+    let (call_id, _room) = connected_call(&test, &case).await;
+    let manager = case.manager_bearer.as_str();
+    request_and_grant_recording(&test, call_id, manager, &[&case.portal_bearer]).await;
+    let (newcomer, _) = seed_call_colleague(&test, call_id, case.patient, case.manager, true).await;
+    let webm = synthetic_webm_bytes();
+
+    // Not named, or a list that is no list: refused.
+    let (status, body) = upload_paused_for(&test, call_id, manager, &webm, json!([])).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = upload_paused_for(&test, call_id, manager, &webm, json!("all")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let listed = json!([newcomer]);
+    let (status, saved) = upload_paused_for(&test, call_id, manager, &webm, listed.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert_eq!(saved["consent_count"], 2, "{saved}");
+    let snapshot: Value =
+        sqlx::query_scalar("SELECT consent_snapshot FROM video_call_recordings WHERE call_id = $1")
+            .bind(call_id)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    let entry = snapshot
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["user_id"] == json!(newcomer))
+        .unwrap_or_else(|| panic!("newcomer in {snapshot}"));
+    assert_eq!(entry["paused"], true);
+    assert!(entry["consented_at"].is_null(), "{entry}");
+
+    // The same bytes once more (the first answer got lost) stay one recording.
+    let (status, again) = upload_paused_for(&test, call_id, manager, &webm, listed.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["id"], saved["id"]);
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM video_call_recordings WHERE call_id = $1")
+            .bind(call_id)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 1);
+
+    // A refusal is never overridden by the list.
+    sqlx::query(
+        "UPDATE video_call_participants SET recording_consent = 'declined',
+                recording_consent_at = now()
+         WHERE call_id = $1 AND user_id = $2",
+    )
+    .bind(call_id)
+    .bind(newcomer)
+    .execute(&test.pool)
+    .await
+    .unwrap();
+    let mut other = webm.clone();
+    other.push(0);
+    let (status, body) = upload_paused_for(&test, call_id, manager, &other, listed).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // Up to an hour after the call the file is still accepted, then not.
+    sqlx::query(
+        "UPDATE video_call_participants SET recording_consent = 'granted'
+         WHERE call_id = $1 AND user_id = $2",
+    )
+    .bind(call_id)
+    .bind(newcomer)
+    .execute(&test.pool)
+    .await
+    .unwrap();
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/end"),
+        manager,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for (minutes, expected) in [(70, StatusCode::CONFLICT), (50, StatusCode::CREATED)] {
+        sqlx::query(
+            "UPDATE video_calls SET ended_at = now() - make_interval(mins => $2) WHERE id = $1",
+        )
+        .bind(call_id)
+        .bind(minutes)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+        let (status, body) = upload_paused_for(&test, call_id, manager, &other, json!([])).await;
+        assert_eq!(status, expected, "{minutes}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn only_the_requester_stops_a_recording_while_in_the_call() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "rec-stop").await;
+    let (call_id, _room) = connected_call(&test, &case).await;
+    let (_, present) = seed_call_colleague(&test, call_id, case.patient, case.manager, true).await;
+    let (_, absent) = seed_call_colleague(&test, call_id, case.patient, case.manager, false).await;
+    let request = format!("/{call_id}/recording/request");
+    let cancel = format!("/{call_id}/recording/cancel");
+    let (status, started) = call_api(
+        &test.app,
+        "POST",
+        &request,
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+
+    for path in [&request, &cancel] {
+        let (status, body) = call_api(&test.app, "POST", path, &present, None, None).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{path}: {body}");
+        assert_eq!(body["code"], "video_call_recording_by_other", "{body}");
+    }
+    let requester: Option<Uuid> =
+        sqlx::query_scalar("SELECT recording_requested_by FROM video_calls WHERE id = $1")
+            .bind(call_id)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    assert_eq!(requester, Some(case.manager));
+
+    // The requester is gone: a colleague in the call may stop it, one outside not.
+    sqlx::query(
+        "UPDATE video_call_presence SET left_at = now() WHERE call_id = $1 AND user_id = $2",
+    )
+    .bind(call_id)
+    .bind(case.manager)
+    .execute(&test.pool)
+    .await
+    .unwrap();
+    let (status, body) = call_api(&test.app, "POST", &cancel, &absent, None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call_api(&test.app, "POST", &cancel, &present, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["recording"]["requested_by"].is_null(), "{body}");
+}
+
+#[tokio::test]
+async fn a_pending_file_survives_a_colleagues_stop_but_not_a_withdrawal() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    // Stopped, or replaced by the colleague's own request; then maybe withdrawn.
+    for (action, withdraw) in [
+        ("cancel", false),
+        ("request", false),
+        ("cancel", true),
+        ("request", true),
+    ] {
+        let case = patient_case(&test, "rec-kept").await;
+        let (call_id, _room) = connected_call(&test, &case).await;
+        let (colleague_id, colleague) =
+            seed_call_colleague(&test, call_id, case.patient, case.manager, true).await;
+        let manager = case.manager_bearer.as_str();
+        request_and_grant_recording(&test, call_id, manager, &[&case.portal_bearer, &colleague])
+            .await;
+        let requested_at: chrono::DateTime<Utc> =
+            sqlx::query_scalar("SELECT recording_requested_at FROM video_calls WHERE id = $1")
+                .bind(call_id)
+                .fetch_one(&test.pool)
+                .await
+                .unwrap();
+        let version = requested_at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+        sqlx::query(
+            "UPDATE video_call_presence SET left_at = now() WHERE call_id = $1 AND user_id = $2",
+        )
+        .bind(call_id)
+        .bind(case.manager)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+        let path = format!("/{call_id}/recording/{action}");
+        let (status, body) = call_api(&test.app, "POST", &path, &colleague, None, None).await;
+        assert_eq!(status, StatusCode::OK, "{action}: {body}");
+        if withdraw {
+            // The running request when there is one, else the ended one by its time.
+            let path = if action == "cancel" {
+                format!("/{call_id}/recording/consent?requested_at={version}")
+            } else {
+                format!("/{call_id}/recording/consent")
+            };
+            let declined = Some(json!({ "consent": "declined" }));
+            let (status, body) = call_api(
+                &test.app,
+                "POST",
+                &path,
+                &case.portal_bearer,
+                declined,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{action}: {body}");
+        }
+
+        let boundary = "GmedKeptRequest";
+        let upload = Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/api/v1/video-calls/{call_id}/recordings?requested_at={version}"
+            ))
+            .header(header::AUTHORIZATION, manager)
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(Body::from(build_recording_multipart(
+                boundary,
+                "call.webm",
+                "video/webm",
+                &synthetic_webm_bytes(),
+                5,
+            )))
+            .unwrap();
+        let status = test.app.clone().oneshot(upload).await.unwrap().status();
+        let snapshot: Option<Value> = sqlx::query_scalar(
+            "SELECT consent_snapshot FROM video_call_recordings WHERE call_id = $1",
+        )
+        .bind(call_id)
+        .fetch_optional(&test.pool)
+        .await
+        .unwrap();
+        if withdraw {
+            assert_eq!(status, StatusCode::FORBIDDEN, "{action}");
+            assert!(snapshot.is_none(), "{action}");
+            continue;
+        }
+        assert_eq!(status, StatusCode::CREATED, "{action}");
+        // The consents of the ended request, not what the colleague's stop or request left.
+        let snapshot = snapshot.unwrap();
+        let entries = snapshot.as_array().unwrap();
+        assert_eq!(entries.len(), 3, "{snapshot}");
+        for person in [case.manager, case.portal, colleague_id] {
+            let entry = entries
+                .iter()
+                .find(|entry| entry["user_id"] == json!(person))
+                .unwrap_or_else(|| panic!("{person} in {snapshot}"));
+            assert!(entry["consented_at"].is_string(), "{entry}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn invited_staff_who_never_joined_cannot_open_or_delete_a_recording() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "rec-absent").await;
+    let (call_id, _room) = connected_call(&test, &case).await;
+    let manager = case.manager_bearer.as_str();
+    request_and_grant_recording(&test, call_id, manager, &[&case.portal_bearer]).await;
+    let (status, saved) =
+        upload_paused_for(&test, call_id, manager, &synthetic_webm_bytes(), json!([])).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    let recording = format!("/{call_id}/recordings/{}", saved["id"].as_str().unwrap());
+    let (absent_id, absent) =
+        seed_call_colleague(&test, call_id, case.patient, case.manager, false).await;
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/end"),
+        manager,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let details = format!("/{call_id}/details");
+    let (status, seen) = call_api(&test.app, "GET", &details, &absent, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert_eq!(seen["recordings"], json!([]));
+    assert_eq!(seen["can_delete"], false);
+    let stream = format!("{recording}/stream");
+    let call = format!("/{call_id}");
+    // Also as the initiator: the others' recording does not go with the call.
+    for initiator in [case.manager, absent_id] {
+        sqlx::query("UPDATE video_calls SET created_by = $2 WHERE id = $1")
+            .bind(call_id)
+            .bind(initiator)
+            .execute(&test.pool)
+            .await
+            .unwrap();
+        for (method, path) in [("GET", &stream), ("DELETE", &recording), ("DELETE", &call)] {
+            let (status, body) = call_api(&test.app, method, path, &absent, None, None).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}: {body}");
+        }
+    }
+    let (status, body) = call_api(&test.app, "DELETE", &recording, manager, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    // Without a recording the initiator may delete the call.
+    let (status, body) = call_api(&test.app, "DELETE", &call, &absent, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+#[tokio::test]
+async fn a_repeated_clinical_entry_is_written_once() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "clinical-repeat").await;
+    let (call_id, _room) = connected_call(&test, &case).await;
+    let path = format!("/{call_id}/clinical-entries");
+    let id = Uuid::new_v4();
+    let entry = json!({ "id": id, "target": "complaints", "text": "Husten" });
+    for expected in [StatusCode::CREATED, StatusCode::OK] {
+        let sent = Some(entry.clone());
+        let (status, body) =
+            call_api(&test.app, "POST", &path, &case.manager_bearer, sent, None).await;
+        assert_eq!(status, expected, "{body}");
+        assert_eq!(body["id"], json!(id));
+    }
+    let written: Vec<String> =
+        sqlx::query_scalar("SELECT beschreibung FROM symptome WHERE patient_id = $1")
+            .bind(case.patient)
+            .fetch_all(&test.pool)
+            .await
+            .unwrap();
+    assert_eq!(written, ["Husten"]);
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log
+         WHERE entity_id = $1 AND action = 'video_call_clinical_entry_added'",
+    )
+    .bind(case.patient)
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1);
+
+    // The id of an entry says nothing about another text or another person.
+    let (_, colleague) =
+        seed_call_colleague(&test, call_id, case.patient, case.manager, true).await;
+    let changed = json!({ "id": id, "target": "complaints", "text": "Fieber" });
+    for (bearer, sent) in [(&case.manager_bearer, changed), (&colleague, entry)] {
+        let (status, body) = call_api(&test.app, "POST", &path, bearer, Some(sent), None).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "video_call_clinical_entry_conflict");
+    }
+}
+
+#[tokio::test]
+async fn the_daily_sweep_removes_only_old_recording_files_without_a_row() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "rec-orphan").await;
+    let (call_id, _room) = connected_call(&test, &case).await;
+    let manager = case.manager_bearer.as_str();
+    request_and_grant_recording(&test, call_id, manager, &[&case.portal_bearer]).await;
+    let (status, saved) =
+        upload_paused_for(&test, call_id, manager, &synthetic_webm_bytes(), json!([])).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+
+    let dir = PathBuf::from("uploads/video-recordings");
+    let known = dir.join(format!("{}.enc", saved["id"].as_str().unwrap()));
+    let orphan = dir.join(format!("{}.enc", Uuid::new_v4()));
+    let partial = dir.join(format!("{}.tmp", Uuid::new_v4()));
+    let fresh = dir.join(format!("{}.enc", Uuid::new_v4()));
+    let two_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+    for path in [&orphan, &partial, &fresh] {
+        std::fs::write(path, b"synthetic").unwrap();
+    }
+    for path in [&known, &orphan, &partial] {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(two_days_ago)
+            .unwrap();
+    }
+
+    gmed_server::video::privacy::sweep_orphan_recordings(&test.pool, std::time::SystemTime::now())
+        .await
+        .unwrap();
+    assert!(known.exists());
+    assert!(fresh.exists());
+    assert!(!orphan.exists());
+    assert!(!partial.exists());
+    std::fs::remove_file(&fresh).unwrap();
+}
+
+#[tokio::test]
+async fn a_key_that_video_data_still_needs_is_not_reported_as_safe_to_retire() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-key").await;
+    let (call_id, _room) = connected_call(&test, &case).await;
+    let old_key_id: String =
+        sqlx::query_scalar("SELECT e2ee_key_id FROM video_calls WHERE id = $1")
+            .bind(call_id)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    let rotated = gmed_server::crypto::KeyRegistry::from_pairs(
+        vec![
+            (old_key_id.clone(), [0u8; 32]),
+            ("video-new".to_string(), [7u8; 32]),
+        ],
+        "video-new".to_string(),
+    )
+    .unwrap();
+    let report = gmed_server::routes::key_rotation::collect_key_distribution(&test.pool, &rotated)
+        .await
+        .unwrap();
+    assert!(
+        report["by_store"]["video_calls_media_keys"][&old_key_id].as_i64() >= Some(1),
+        "{report}"
+    );
+    assert!(
+        !report["safe_to_retire_keys"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(old_key_id)),
+        "{report}"
+    );
+}
+
 #[tokio::test]
 async fn consented_encrypted_recording_upload_playback_range_and_delete() {
     let Some(test) = video_test().await else {

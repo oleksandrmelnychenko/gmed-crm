@@ -23,10 +23,17 @@ export interface CallNotesState extends CallNotesTarget {
   text: string;
   load: "loading" | "ready" | "failed";
   save: "saved" | "unsaved" | "saving" | "failed";
+  /** What already went into the medical record (`recordEntryKey`), so it is not added twice. */
+  added: readonly string[];
 }
 
+export const recordEntryKey = (target: videoCallApi.VideoCallRecordTarget, text: string) => `${target}\n${text}`;
+
 export interface CallNotesDeps {
-  api: Pick<typeof videoCallApi, "fetchVideoCallDetails" | "updateVideoCallMetadata">;
+  api: Pick<
+    typeof videoCallApi,
+    "fetchVideoCallDetails" | "updateVideoCallMetadata" | "addVideoCallClinicalEntry"
+  >;
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (handle: unknown) => void;
   now: () => number;
@@ -36,7 +43,7 @@ class UnacknowledgedNotes extends Error {}
 
 /** Saves `text`, which started from `base`; merge concurrent edits from another window of this account. */
 export async function saveCallNotes(
-  api: CallNotesDeps["api"],
+  api: Pick<CallNotesDeps["api"], "fetchVideoCallDetails" | "updateVideoCallMetadata">,
   callId: string,
   base: string,
   text: string,
@@ -84,6 +91,8 @@ export function createCallNotesStore(deps: CallNotesDeps) {
   let session = 0;
   // More than one close/switch can wait on the same network request.
   let intent = 0;
+  /** The entry id of each piece sent to the record: a repeated press after a lost answer sends the same one. */
+  const entryIds = new Map<string, string>();
   const listeners = new Set<() => void>();
 
   const emit = () => {
@@ -173,6 +182,7 @@ export function createCallNotesStore(deps: CallNotesDeps) {
     inflight = null;
     base = "";
     dirtySince = null;
+    entryIds.clear();
     if (!state) return;
     state = null;
     emit();
@@ -199,7 +209,7 @@ export function createCallNotesStore(deps: CallNotesDeps) {
         if (!(await flush()) || request !== intent) return;
       }
       discard();
-      state = { ...target, text: "", load: "loading", save: "saved" };
+      state = { ...target, text: "", load: "loading", save: "saved", added: [] };
       await load();
     },
     // Adding a portal participant can link an ongoing staff call to a patient.
@@ -222,6 +232,17 @@ export function createCallNotesStore(deps: CallNotesDeps) {
       dirtySince ??= deps.now();
       set({ save: "unsaved" });
       schedule(Math.max(0, Math.min(NOTES_SAVE_AFTER_MS, dirtySince + NOTES_SAVE_AT_LATEST_MS - deps.now())));
+    },
+    /** Adds a piece of the notes to the medical record; rejects when it could not be added. */
+    async addToRecord(target: videoCallApi.VideoCallRecordTarget, text: string) {
+      if (!state) return;
+      const key = recordEntryKey(target, text);
+      if (state.added.includes(key)) return;
+      const mySession = session;
+      const id = entryIds.get(key) ?? crypto.randomUUID();
+      entryIds.set(key, id);
+      await deps.api.addVideoCallClinicalEntry(state.callId, id, target, text);
+      if (session === mySession && state) set({ added: [...state.added, key] });
     },
     flush,
     /** `flush`, but hanging up never waits longer than `ms` for it. */

@@ -72,6 +72,7 @@ export function startCallRecorder(
   >();
 
   const syncTracks = () => {
+    room.keepVideoFlowing?.(allowed);
     const media = room.getMediaStreams?.(allowed);
     if (!media) return;
 
@@ -195,6 +196,7 @@ export function startCallRecorder(
   // Only stop tracks created by the mixer. The LiveKit tracks belong to the call.
   const combinedTracks: MediaStreamTrack[] = [];
   const releaseMedia = () => {
+    room.keepVideoFlowing?.(() => false);
     for (const source of connectedAudioSources.values()) {
       try {
         source.disconnect();

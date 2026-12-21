@@ -1,10 +1,28 @@
+import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { VideoCallSnapshot } from "@/lib/video-call/call-store";
+import { miniWindowTile } from "@/lib/video-call/view-model";
 
+import { mountElement } from "./test-react-mount";
 import { VideoCallMiniWindowView } from "./video-call-mini-window";
 import { ME, buttonNames, makeCall, makeScreen, makeTile } from "./video-call-test-fixtures";
+
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  const { wrapReactHooks } = await import("./test-react-mount");
+  return wrapReactHooks(actual);
+});
+
+vi.mock("@base-ui/react/button", () => ({
+  Button: ({ children, ...props }: ComponentProps<"button">) => <button {...props}>{children}</button>,
+}));
+
+vi.mock("lucide-react", () => {
+  const icon = (name: string) => (props: ComponentProps<"svg">) => <svg data-icon={name} {...props} />;
+  return Object.fromEntries(["Maximize2", "Mic", "MicOff", "PhoneOff", "Volume2", "LoaderCircle"].map((name) => [name, icon(name)]));
+});
 
 function mini(snapshot: Partial<VideoCallSnapshot>, lang: "ru" | "de" = "ru") {
   return renderToStaticMarkup(<VideoCallMiniWindowView screen={makeScreen(snapshot, { lang })} />);
@@ -46,6 +64,34 @@ describe("VideoCallMiniWindowView", () => {
     const alone = mini({ tiles: [makeTile({ key: `${ME}:camera`, userId: ME, isLocal: true })] });
     expect(alone).not.toContain("<video");
     expect(alone).toContain("PP");
+  });
+
+  it("has a finger-sized microphone button where the top bar has none", () => {
+    const button = (html: string, name: string) => html.match(new RegExp(`<button\\b[^>]*aria-label="${name}"[^>]*>`))?.[0] ?? "";
+    const on = button(mini({}), "Микрофон");
+    expect(on).toContain('aria-pressed="true"');
+    expect(on).toMatch(/size-11/);
+    expect(on).toContain("sm:hidden");
+    expect(button(mini({ micOn: false }), "Микрофон выключен")).toContain('aria-pressed="false"');
+
+    vi.stubGlobal("window", { innerWidth: 390, innerHeight: 844, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const screen = makeScreen({});
+    const root = mountElement(<VideoCallMiniWindowView screen={screen} />);
+    const press = root.find((el) => el.type === "button" && el.props["aria-label"] === "Микрофон")!;
+    (press.props.onClick as () => void)();
+    expect(screen.actions.toggleMic).toHaveBeenCalledOnce();
+    root.unmount();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows a shared screen first, else the person who speaks", () => {
+    const a = makeTile({ key: "a:camera", userId: "a", name: "Erste Person" });
+    const b = makeTile({ key: "b:camera", userId: "b", name: "Zweite Person" });
+    const screen = makeTile({ key: "a:screen", userId: "a", kind: "screen" });
+    expect(miniWindowTile({ tiles: [a, b] })).toBe(a);
+    expect(miniWindowTile({ tiles: [a, b], speakerId: "b" })).toBe(b);
+    expect(miniWindowTile({ tiles: [a, b, screen], speakerId: "b" })).toBe(screen);
+    expect(miniWindowTile({ tiles: [a, b], speakerId: "gone" })).toBe(a);
   });
 
   it("names a reconnect in words", () => {

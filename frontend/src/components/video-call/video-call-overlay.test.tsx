@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { createElement, type ComponentProps, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -63,6 +63,10 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogDescription: ({ children }: { children?: ReactNode }) => <p>{children}</p>,
 }));
 
+vi.mock("@/components/ui/select-field", () => ({
+  SelectField: (props: Record<string, unknown>) => createElement("select-field", props),
+}));
+
 function overlay(snapshot: Partial<VideoCallSnapshot>, options: { portal?: boolean; canChat?: boolean; lang?: "ru" | "de" | "en" } = {}) {
   return renderToStaticMarkup(
     <VideoCallOverlayView screen={makeScreen({ view: "expanded", ...snapshot }, options)} now={61_000} />,
@@ -107,6 +111,26 @@ describe("VideoCallOverlayView", () => {
     expect(videoOnly).not.toContain("Conference chat");
     expect(videoOnly).toContain("Leave");
     expect(buttonNames(overlay({ call: makeCall() }, { lang: "ru" }))).not.toContain("Чат конференции");
+  });
+
+  it("marks the camera of whoever speaks, not a shared screen", () => {
+    const tiles = [makeTile(), makeTile({ key: `${PEER}:screen`, kind: "screen" }), makeTile({ key: `${ME}:camera`, userId: ME, isLocal: true })];
+    expect(overlay({ tiles }).match(/data-speaking/g)).toBeNull();
+    expect(overlay({ tiles, speakingIds: [PEER] }).match(/data-speaking="true"/g)).toHaveLength(1);
+  });
+
+  it("the device select shows the device in use, also after a refused switch", () => {
+    const devices = { cameras: [{ id: "c1", label: "Front" }, { id: "c2", label: "USB" }], microphones: [] };
+    const screen = makeScreen({ view: "expanded", devices, devicesInUse: { camera: "c2" } });
+    const root = mountElement(<VideoCallOverlayView screen={screen} now={61_000} />);
+    const open = root.find((el) => el.type === "button" && el.props.title === "Устройства")!;
+    (open.props.onClick as () => void)();
+    const select = () => root.find((el) => el.type === "select-field" && el.props["aria-label"] === "Камера")!;
+    expect(select().props.value).toBe("c2");
+    (select().props.onValueChange as (id: string) => void)("c1");
+    expect(screen.actions.switchDevice).toHaveBeenCalledWith("camera", "c1");
+    expect(select().props.value).toBe("c2");
+    root.unmount();
   });
 
   it("shows extra controls without disconnecting and closes them on collapse", () => {

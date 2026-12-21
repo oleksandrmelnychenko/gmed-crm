@@ -1,7 +1,7 @@
 import { formatRoleLabel } from "@/lib/role-labels";
 
 import type { CallablePerson, VideoCall, VideoCallParticipant } from "./api";
-import { RING_START_LIMIT_MS, ringStartedAt, type VideoCallSnapshot, type VideoCallStore } from "./call-store";
+import { RING_START_LIMIT_MS, ringStartedAt, type CallTile, type VideoCallSnapshot, type VideoCallStore } from "./call-store";
 import type { VideoCallLang, VideoCallStaffTexts, VideoCallTexts } from "./texts";
 
 /**
@@ -32,6 +32,16 @@ export type InCallPhase = "connecting" | "connected" | "reconnecting";
 
 export function isInCall(snapshot: Pick<VideoCallSnapshot, "phase">): boolean {
   return snapshot.phase === "connected" || snapshot.phase === "reconnecting";
+}
+
+/** The picture of the mini window: a shared screen, else the other person who speaks or spoke last. */
+export function miniWindowTile(snapshot: Pick<VideoCallSnapshot, "tiles" | "speakerId">): CallTile | undefined {
+  const others = snapshot.tiles.filter((tile) => !tile.isLocal);
+  return (
+    others.find((tile) => tile.kind === "screen") ??
+    others.find((tile) => tile.userId === snapshot.speakerId) ??
+    others[0]
+  );
 }
 
 const ACTIVE = (p: VideoCallParticipant) => p.state !== "declined" && p.state !== "left";

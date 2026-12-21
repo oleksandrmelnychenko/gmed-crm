@@ -148,7 +148,7 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
                 label={texts.screen}
                 icon={<MonitorUp aria-hidden="true" />}
                 onClick={() => void actions.toggleScreenShare()}
-                className="hidden sm:inline-flex"
+                className="hidden md:inline-flex"
               />
             )
           ) : null}
@@ -158,7 +158,7 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
               icon={<NotebookPen aria-hidden="true" />}
               variant={screen.notesOpen ? "default" : "ghost"}
               onClick={screen.toggleNotes}
-              className="hidden sm:inline-flex"
+              className="hidden md:inline-flex"
             />
           ) : null}
           {snapshot.audioBlocked ? (

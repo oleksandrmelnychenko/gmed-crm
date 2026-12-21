@@ -104,6 +104,15 @@ impl VideoService {
         true
     }
 
+    /// Lets LiveKit's retry of `event_id` be handled again after its handling
+    /// failed.
+    pub fn forget_webhook_event(&self, event_id: &str) {
+        self.seen_webhook_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(event_id);
+    }
+
     async fn execute_twirp(&self, request: TwirpRequest) -> Result<TwirpAnswer, LiveKitError> {
         let mut response = self
             .client

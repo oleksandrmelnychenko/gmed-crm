@@ -67,7 +67,6 @@ async function expectBarFits(
   width: number,
   idle: BarMetrics | undefined,
   label: string,
-  { leftGroup = true }: { leftGroup?: boolean } = {},
 ) {
   await page.setViewportSize({ width, height: DESKTOP.height });
   await expect(panel(page)).toBeVisible();
@@ -75,10 +74,8 @@ async function expectBarFits(
   await shot(page, `bar-${label.replace(/\W+/g, "-")}-${width}.png`);
   const idleSqueeze = idle ? Math.max(0, idle.leftScrollWidth - idle.leftClientWidth) : 0;
   expect(metrics.scrollWidth, `${label} at ${width}: no overflow`).toBeLessThanOrEqual(metrics.clientWidth + 1);
-  if (leftGroup) {
-    expect(metrics.leftScrollWidth - metrics.leftClientWidth, `${label} at ${width}: menu button and logo squeezed no more than idle`).toBeLessThanOrEqual(idleSqueeze + 1);
-    expect(metrics.leftContentRight, `${label} at ${width}: menu button and logo left of the panel`).toBeLessThanOrEqual(metrics.panelLeft ?? Infinity);
-  }
+  expect(metrics.leftScrollWidth - metrics.leftClientWidth, `${label} at ${width}: menu button and logo squeezed no more than idle`).toBeLessThanOrEqual(idleSqueeze + 1);
+  expect(metrics.leftContentRight, `${label} at ${width}: menu button and logo left of the panel`).toBeLessThanOrEqual(metrics.panelLeft ?? Infinity);
   expect(metrics.height, `${label} at ${width}: same height as idle`).toBe(idle?.height);
   expect(metrics.panelLeft ?? -1, `${label} at ${width}: panel inside the window`).toBeGreaterThanOrEqual(0);
   expect(metrics.panelRight ?? Infinity, `${label} at ${width}: panel inside the window`).toBeLessThanOrEqual(metrics.viewport);
@@ -313,8 +310,7 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
       await expectBarFits(pm, width, idleBars.get(width), "manager bar");
     }
     await pm.setViewportSize(DESKTOP);
-    // The portal's logo at 360 px is the open case of the fixme test at the end.
-    await expectBarFits(pt, 360, patientIdle, "patient bar", { leftGroup: false });
+    await expectBarFits(pt, 360, patientIdle, "patient bar");
     await pt.setViewportSize(DESKTOP);
 
     // 6. (b) With a form dialog of the app open, the mini window's «Выйти» still works.
@@ -346,9 +342,8 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
   }
 });
 
-// Open: next to a full row of online colleagues the call panel squeezes the
-// staff logo away at 1024/1280 px (topbar.tsx, outside the video-call files).
-test.fixme("the staff top bar still fits a call when eight colleagues are online", async ({ browser }) => {
+// The online avatars give way first, then the build badge; the logo never does.
+test("the staff top bar still fits a call when eight colleagues are online", async ({ browser }) => {
   test.setTimeout(240_000);
   requireLocalStack();
   const others = STAFF_EMAILS.split(",").filter(Boolean);
@@ -385,6 +380,9 @@ test.fixme("the staff top bar still fits a call when eight colleagues are online
       expect
         .soft(metrics.leftScrollWidth - metrics.leftClientWidth, `crowded manager bar at ${width}: logo squeezed no more than idle`)
         .toBeLessThanOrEqual(idleSqueeze + 1);
+      expect
+        .soft(metrics.leftContentRight, `crowded manager bar at ${width}: logo left of the panel`)
+        .toBeLessThanOrEqual(metrics.panelLeft ?? Infinity);
     }
   } finally {
     await endOpenCalls(manager);
@@ -394,9 +392,8 @@ test.fixme("the staff top bar still fits a call when eight colleagues are online
   }
 });
 
-// Open: at 360 px the portal top bar (bell, theme, DE/RU/EN/ES) leaves no room for
-// the logo next to the call panel (portal top bar, outside the video-call files).
-test.fixme("the portal top bar keeps its logo next to a call at 360 px", async ({ browser }) => {
+// On a phone the theme and the language step aside during a call.
+test("the portal top bar keeps its logo next to a call at 360 px", async ({ browser }) => {
   test.setTimeout(240_000);
   requireLocalStack();
   const manager = await signIn(browser, PM_EMAIL);

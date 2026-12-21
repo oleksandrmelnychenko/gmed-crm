@@ -21,13 +21,19 @@
 //!    started 2 min ago or more in which no staff member was ever connected
 //!    (took a token, never entered) → `missed`, and deleting the room
 //!    disconnects whoever waits there; (4b) a call that has rung 2 min or
-//!    more (from the first staff join) in which fewer than two different
+//!    more (from the first staff join or a later invitation that was not
+//!    declined, 10 min in all) in which fewer than two different
 //!    people ever had a presence row, and LiveKit lists fewer than two
 //!    participants now → `missed`: nobody answered;
 //! 5. a connected participant who may no longer take part is disconnected,
 //!    their presence closed and `video_call_participant_removed` written;
 //! 6. started, no staff member connected and the last one left 60 s ago or
 //!    more → `staff_left`.
+//!
+//! Every close but the 4 h limit is decided again under the call row's lock,
+//! from the presence rows as they are then: somebody may have connected since
+//! the tick read them. While a person holds a fresh join token the close waits
+//! ([`lifecycle::close_waits_for_joining`]), 3 min at most.
 //!
 //! A call that was closed skips the later steps; a failure in one call is
 //! logged with its id and the other calls go on. Last, every `gmed-` room
@@ -41,7 +47,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use sqlx::{Connection as _, Row};
+use sqlx::{Connection as _, PgConnection, Row};
 use uuid::Uuid;
 
 use super::access::{self, counts_as_staff};
@@ -57,7 +63,7 @@ const FIRST_TICK_AFTER: Duration = Duration::from_secs(30);
 const TICK_EVERY: Duration = Duration::from_secs(60);
 const ROOM_PREFIX: &str = "gmed-";
 /// Audit reason of a participant the reconciler disconnected.
-const REMOVAL_REASON: &str = "access_lost";
+pub(super) const REMOVAL_REASON: &str = "access_lost";
 
 fn max_call_age() -> chrono::Duration {
     chrono::Duration::hours(4)
@@ -77,10 +83,15 @@ fn staff_grace() -> chrono::Duration {
     chrono::Duration::seconds(60)
 }
 
-/// How long a call rings, from the first staff join, before nobody
-/// answering closes it as `missed`.
+/// How long a call rings, from the first staff join or the newest invitation,
+/// before nobody answering closes it as `missed`.
 fn no_answer_limit() -> chrono::Duration {
     chrono::Duration::minutes(2)
+}
+
+/// How long a call may ring in all, however often people are invited again.
+fn total_ring_limit() -> chrono::Duration {
+    chrono::Duration::minutes(10)
 }
 
 /// What one tick did.
@@ -278,7 +289,7 @@ enum AppointmentValidity {
 }
 
 async fn check_appointment_call(
-    state: &AppState,
+    db: impl sqlx::PgExecutor<'_>,
     call: &CallRow,
     now: DateTime<Utc>,
 ) -> Result<AppointmentValidity, CallError> {
@@ -288,7 +299,7 @@ async fn check_appointment_call(
     let Some(appointment_id) = call.appointment_id else {
         return Ok(AppointmentValidity::Invalid);
     };
-    let Some(appt) = access::load_online_appointment(&state.db, appointment_id).await? else {
+    let Some(appt) = access::load_online_appointment(db, appointment_id).await? else {
         return Ok(AppointmentValidity::Invalid);
     };
     if !appt.is_callable_online() || !appt.is_within_join_window(now) {
@@ -329,13 +340,13 @@ async fn database_rules(
     now: DateTime<Utc>,
 ) -> Result<Option<EndReason>, CallError> {
     if matches!(
-        check_appointment_call(state, call, now).await?,
+        check_appointment_call(&state.db, call, now).await?,
         AppointmentValidity::Invalid
     ) {
-        return close(state, call.id, EndReason::AppointmentChanged).await;
+        return close_changed_appointment(state, call.id, now).await;
     }
     match age_rule(call, now) {
-        Some(reason) => close(state, call.id, reason).await,
+        Some(reason) => close_by_age(state, call, reason, now).await,
         None => Ok(None),
     }
 }
@@ -349,22 +360,22 @@ async fn reconcile_call(
     now: DateTime<Utc>,
     outcome: &mut ReconcileOutcome,
 ) -> Result<Option<EndReason>, CallError> {
-    let appointment_start_utc = match check_appointment_call(state, call, now).await? {
+    let appointment_start_utc = match check_appointment_call(&state.db, call, now).await? {
         AppointmentValidity::Invalid => {
-            return close(state, call.id, EndReason::AppointmentChanged).await;
+            return close_changed_appointment(state, call.id, now).await;
         }
         AppointmentValidity::Valid { start_utc } => Some(start_utc),
         AppointmentValidity::NotAppointment => None,
     };
     if let Some(reason) = age_rule(call, now) {
-        return close(state, call.id, reason).await;
+        return close_by_age(state, call, reason, now).await;
     }
     // (3) The room is gone and the `room_finished` webhook did not come.
     if let Some(staff_joined_at) = call.staff_joined_at
         && !room_listed
         && now - staff_joined_at > room_grace()
     {
-        let closed = lifecycle::close_finished_call(state, call.id).await?;
+        let closed = lifecycle::close_finished_call(state, call.id, now).await?;
         return Ok(closed.and_then(|closed| closed.end_reason));
     }
 
@@ -434,28 +445,34 @@ fn staff_never_entered(
     trusted && now - staff_joined_at >= room_grace() && !staff.ever
 }
 
-/// Rule (4b): the call has rung for at least 2 min before `now` and nobody
-/// answered: fewer than two different people ever had a presence row, and
+/// Rule (4b): the call has rung for at least 2 min before `now` (since
+/// `ring_since`) and nobody answered: fewer than two different people ever had a presence row, and
 /// LiveKit lists fewer than two participants right now (`listed_people`, 0
 /// when it was not asked), so a second person whose presence write failed
 /// keeps the call open.
 fn ring_unanswered(
-    staff_joined_at: DateTime<Utc>,
+    ring_since: DateTime<Utc>,
     now: DateTime<Utc>,
     people_ever: i64,
     listed_people: usize,
 ) -> bool {
-    now - staff_joined_at >= no_answer_limit() && people_ever < 2 && listed_people < 2
+    now - ring_since >= no_answer_limit() && people_ever < 2 && listed_people < 2
 }
 
 /// Reference timestamp for rule (4b) (`ring_unanswered`): for online
 /// appointments, never earlier than `appointment_start_utc` so staff joining
-/// early does not close the call before the appointment begins + 2 min.
+/// early does not close the call before the appointment begins + 2 min. A
+/// later invitation (`newest_invitation`, of people who have not declined)
+/// rings its full time, but the call as a whole not longer than
+/// [`total_ring_limit`].
 fn effective_ring_since(
     staff_joined_at: DateTime<Utc>,
     appointment_start_utc: Option<DateTime<Utc>>,
+    newest_invitation: Option<DateTime<Utc>>,
 ) -> DateTime<Utc> {
-    appointment_start_utc.map_or(staff_joined_at, |start| staff_joined_at.max(start))
+    let first = appointment_start_utc.map_or(staff_joined_at, |start| staff_joined_at.max(start));
+    let latest = first + (total_ring_limit() - no_answer_limit());
+    newest_invitation.map_or(first, |invited| invited.clamp(first, latest))
 }
 
 /// Rule (6): staff were in the call, none is connected and the last one left
@@ -556,33 +573,24 @@ async fn sync_call(
         }
     }
 
+    let room = RoomView {
+        trusted: staff_rows_are_trusted(listed_staff, progress.sync_failed),
+        listed_people: connected.len(),
+        appointment_start_utc,
+    };
+
     // (4a) A staff member took a token but never connected: whoever waits in
     // the room would wait for nobody until the 4 h limit.
-    let trusted = staff_rows_are_trusted(listed_staff, progress.sync_failed);
-    if let Some(staff_joined_at) = call.staff_joined_at
-        && trusted
-        && staff_never_entered(
-            staff_joined_at,
-            now,
-            trusted,
-            &staff_presence(state, call.id).await?,
-        )
+    if let Some(reason) =
+        close_if_due(state, call, CloseRule::StaffNeverEntered, &room, now).await?
     {
-        return close(state, call.id, EndReason::Missed).await;
+        return Ok(Some(reason));
     }
 
     // (4b) Nobody answered the ring: the caller would wait until the 4 h
     // limit. `connected` holds the participants LiveKit lists right now.
-    if let Some(staff_joined_at) = call.staff_joined_at
-        && connected.len() < 2
-        && ring_unanswered(
-            effective_ring_since(staff_joined_at, appointment_start_utc),
-            now,
-            people_ever(state, call.id).await?,
-            connected.len(),
-        )
-    {
-        return close(state, call.id, EndReason::Missed).await;
+    if let Some(reason) = close_if_due(state, call, CloseRule::RingUnanswered, &room, now).await? {
+        return Ok(Some(reason));
     }
 
     // (5) Everybody connected must still have the right to the call. A
@@ -629,13 +637,169 @@ async fn sync_call(
     }
 
     // (6) The last staff member left and did not come back.
-    if call.staff_joined_at.is_some()
-        && trusted
-        && staff_left_for_good(now, trusted, &staff_presence(state, call.id).await?)
-    {
-        return close(state, call.id, EndReason::StaffLeft).await;
+    close_if_due(state, call, CloseRule::StaffLeft, &room, now).await
+}
+
+/// The closes that depend on who entered the call and when.
+#[derive(Debug, Clone, Copy)]
+enum CloseRule {
+    /// Rule (2).
+    NeverStarted,
+    /// Rule (4a).
+    StaffNeverEntered,
+    /// Rule (4b).
+    RingUnanswered,
+    /// Rule (6).
+    StaffLeft,
+}
+
+impl CloseRule {
+    fn reason(self) -> EndReason {
+        match self {
+            Self::NeverStarted | Self::StaffNeverEntered | Self::RingUnanswered => {
+                EndReason::Missed
+            }
+            Self::StaffLeft => EndReason::StaffLeft,
+        }
     }
-    Ok(None)
+}
+
+/// What the tick knows besides the database.
+struct RoomView {
+    /// [`staff_rows_are_trusted`].
+    trusted: bool,
+    /// Participants of the call LiveKit listed.
+    listed_people: usize,
+    appointment_start_utc: Option<DateTime<Utc>>,
+}
+
+/// Since when `rule` asks to close `call`; `None` when it does not.
+async fn close_due_since(
+    conn: &mut PgConnection,
+    call: &CallRow,
+    rule: CloseRule,
+    room: &RoomView,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+    if matches!(rule, CloseRule::NeverStarted) {
+        return Ok((age_rule(call, now) == Some(EndReason::Missed))
+            .then(|| call.created_at + unentered_limit()));
+    }
+    let Some(staff_joined_at) = call.staff_joined_at else {
+        return Ok(None);
+    };
+    Ok(match rule {
+        CloseRule::NeverStarted => None,
+        CloseRule::StaffNeverEntered => {
+            let staff = staff_presence(conn, call.id).await?;
+            staff_never_entered(staff_joined_at, now, room.trusted, &staff)
+                .then(|| staff_joined_at + room_grace())
+        }
+        CloseRule::RingUnanswered => {
+            let (people_ever, newest_invitation) = ring_facts(conn, call.id).await?;
+            let since = effective_ring_since(
+                staff_joined_at,
+                room.appointment_start_utc,
+                newest_invitation,
+            );
+            ring_unanswered(since, now, people_ever, room.listed_people)
+                .then(|| since + no_answer_limit())
+        }
+        CloseRule::StaffLeft => {
+            let staff = staff_presence(conn, call.id).await?;
+            staff_left_for_good(now, room.trusted, &staff)
+                .then(|| staff.last_left.unwrap_or(now) + staff_grace())
+        }
+    })
+}
+
+/// Closes the call when `rule` still asks for it under the call row's lock and
+/// nobody is just joining. The first look without the lock keeps the tick from
+/// locking every open call.
+async fn close_if_due(
+    state: &AppState,
+    call: &CallRow,
+    rule: CloseRule,
+    room: &RoomView,
+    now: DateTime<Utc>,
+) -> Result<Option<EndReason>, CallError> {
+    let mut conn = state.db.acquire().await?;
+    let due = close_due_since(&mut conn, call, rule, room, now).await?;
+    drop(conn);
+    if due.is_none() {
+        return Ok(None);
+    }
+
+    let mut tx = state.db.begin().await?;
+    let Some(locked) = lifecycle::lock_call(&mut tx, call.id)
+        .await?
+        .filter(CallRow::is_open)
+    else {
+        return Ok(None);
+    };
+    let Some(due_since) = close_due_since(&mut tx, &locked, rule, room, now).await? else {
+        return Ok(None);
+    };
+    if lifecycle::close_waits_for_joining(&mut tx, call.id, due_since, now).await? {
+        return Ok(None);
+    }
+    let reason = rule.reason();
+    let closed = lifecycle::close_call_in_tx(&mut tx, call.id, reason, None).await?;
+    tx.commit().await?;
+    let Some(closed) = closed else {
+        return Ok(None);
+    };
+    lifecycle::after_close(state, &closed).await;
+    Ok(Some(reason))
+}
+
+/// Rules (1) and (2): the 4 h limit closes whatever happens in the call, a
+/// call nobody started only when still nobody did.
+async fn close_by_age(
+    state: &AppState,
+    call: &CallRow,
+    reason: EndReason,
+    now: DateTime<Utc>,
+) -> Result<Option<EndReason>, CallError> {
+    if reason == EndReason::Timeout {
+        return close(state, call.id, reason).await;
+    }
+    let room = RoomView {
+        trusted: false,
+        listed_people: 0,
+        appointment_start_utc: None,
+    };
+    close_if_due(state, call, CloseRule::NeverStarted, &room, now).await
+}
+
+/// Closes a call whose online appointment no longer allows it, unless the
+/// appointment does again under the call row's lock.
+async fn close_changed_appointment(
+    state: &AppState,
+    call_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<Option<EndReason>, CallError> {
+    let mut tx = state.db.begin().await?;
+    let Some(locked) = lifecycle::lock_call(&mut tx, call_id)
+        .await?
+        .filter(CallRow::is_open)
+    else {
+        return Ok(None);
+    };
+    if !matches!(
+        check_appointment_call(&mut *tx, &locked, now).await?,
+        AppointmentValidity::Invalid
+    ) {
+        return Ok(None);
+    }
+    let reason = EndReason::AppointmentChanged;
+    let closed = lifecycle::close_call_in_tx(&mut tx, call_id, reason, None).await?;
+    tx.commit().await?;
+    let Some(closed) = closed else {
+        return Ok(None);
+    };
+    lifecycle::after_close(state, &closed).await;
+    Ok(Some(reason))
 }
 
 async fn close(
@@ -704,12 +868,20 @@ async fn open_presence(
     .await
 }
 
-/// How many different people ever had a presence row in the call.
-async fn people_ever(state: &AppState, call_id: Uuid) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(DISTINCT user_id) FROM video_call_presence WHERE call_id = $1")
-        .bind(call_id)
-        .fetch_one(&state.db)
-        .await
+/// How many different people ever had a presence row in the call, and the
+/// newest invitation of somebody who has not declined.
+async fn ring_facts(
+    conn: &mut PgConnection,
+    call_id: Uuid,
+) -> Result<(i64, Option<DateTime<Utc>>), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT (SELECT count(DISTINCT user_id) FROM video_call_presence WHERE call_id = $1),
+                (SELECT max(invited_at) FROM video_call_participants
+                 WHERE call_id = $1 AND declined_at IS NULL)",
+    )
+    .bind(call_id)
+    .fetch_one(conn)
+    .await
 }
 
 /// The staff side of a call's presence rows.
@@ -734,7 +906,10 @@ impl StaffPresence {
     }
 }
 
-async fn staff_presence(state: &AppState, call_id: Uuid) -> Result<StaffPresence, sqlx::Error> {
+async fn staff_presence(
+    conn: &mut PgConnection,
+    call_id: Uuid,
+) -> Result<StaffPresence, sqlx::Error> {
     let rows: Vec<(String, Option<DateTime<Utc>>)> = sqlx::query_as(
         r#"SELECT u.role, pr.left_at
            FROM video_call_presence pr
@@ -742,7 +917,7 @@ async fn staff_presence(state: &AppState, call_id: Uuid) -> Result<StaffPresence
            WHERE pr.call_id = $1"#,
     )
     .bind(call_id)
-    .fetch_all(&state.db)
+    .fetch_all(conn)
     .await?;
     let mut staff = StaffPresence {
         ever: false,
@@ -922,6 +1097,20 @@ mod tests {
     }
 
     #[test]
+    fn a_later_invitation_rings_its_full_time_within_the_total_limit() {
+        let first = Utc::now();
+        let after = |seconds| first + chrono::Duration::seconds(seconds);
+        let since = |invited| effective_ring_since(first, None, invited);
+        assert_eq!(since(None), first);
+        // Invited while the caller was still checking the camera.
+        assert_eq!(since(Some(after(-90))), first);
+        assert_eq!(since(Some(after(100))), after(100));
+        // 8 min + the 2 min of the last ring = 10 min in all.
+        assert_eq!(since(Some(after(3600))), after(480));
+        assert!(ring_unanswered(since(Some(after(3600))), after(600), 1, 1));
+    }
+
+    #[test]
     fn appointment_calls_skip_unentered_limit_and_wait_for_start_plus_two_minutes() {
         let now = Utc::now();
         let make_call = |kind: &str, created_at: DateTime<Utc>| CallRow {
@@ -949,7 +1138,7 @@ mod tests {
         // Staff joined 10 min before appointment start -> not unanswered until start + 2 min.
         let appt_start = now + chrono::Duration::minutes(5);
         let staff_joined = now - chrono::Duration::minutes(5);
-        let ring_since = effective_ring_since(staff_joined, Some(appt_start));
+        let ring_since = effective_ring_since(staff_joined, Some(appt_start), None);
         assert_eq!(ring_since, appt_start);
         assert!(!ring_unanswered(ring_since, now, 1, 1));
         assert!(!ring_unanswered(

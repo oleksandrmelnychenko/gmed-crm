@@ -23,6 +23,34 @@ use gmed_shared::crypto::{BlobState, Domain, KeyRegistry, LEGACY_KEY_ID, blob_ke
 
 const DOCUMENTS_UPLOAD_DIR: &str = "uploads/documents";
 
+/// Every key id video call data was sealed with. This data is not re-encrypted
+/// by a rewrap: it expires with its call after twelve months, and until then
+/// its key must stay in the registry.
+const VIDEO_CALL_KEY_ROWS: &str = r#"
+    SELECT 'video_calls_media_keys' AS store, e2ee_key_id AS key_id
+    FROM video_calls WHERE e2ee_key_id IS NOT NULL
+    UNION ALL
+    SELECT 'video_calls_titles', title_key_id
+    FROM video_calls WHERE title_key_id IS NOT NULL
+    UNION ALL
+    SELECT 'video_calls_shared_notes', notes_key_id
+    FROM video_calls WHERE notes_key_id IS NOT NULL
+    UNION ALL
+    SELECT 'video_call_personal_notes', notes_key_id
+    FROM video_call_personal_notes
+    UNION ALL
+    SELECT 'video_call_clinical_entries', text_key_id
+    FROM video_call_clinical_entries
+    UNION ALL
+    SELECT 'video_call_chat_messages', key_id
+    FROM video_call_chat_messages
+    UNION ALL
+    SELECT 'video_call_chat_attachments', attachment_key_id
+    FROM video_call_chat_messages WHERE attachment_key_id IS NOT NULL
+    UNION ALL
+    SELECT 'video_call_recordings', encryption_key_id
+    FROM video_call_recordings"#;
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -1188,6 +1216,12 @@ pub async fn rewrap_messages(
     .bind(&active)
     .fetch_one(pool)
     .await?;
+    let remaining_video_rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*)::BIGINT FROM ({VIDEO_CALL_KEY_ROWS}) video WHERE key_id <> $1"
+    )))
+    .bind(&active)
+    .fetch_one(pool)
+    .await?;
 
     Ok(RewrapReport {
         active_key_id: active,
@@ -1197,7 +1231,7 @@ pub async fn rewrap_messages(
         documents_sealed_plaintext: 0,
         documents_rewrapped: 0,
         documents_failed: 0,
-        remaining_old_rows,
+        remaining_old_rows: remaining_old_rows + remaining_video_rows,
     })
 }
 
@@ -1337,10 +1371,19 @@ pub async fn collect_key_distribution(
     .fetch_all(pool)
     .await?;
 
+    let video_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT store, key_id, COUNT(*)::BIGINT AS row_count
+         FROM ({VIDEO_CALL_KEY_ROWS}) video
+         GROUP BY store, key_id
+         ORDER BY store, key_id"
+    )))
+    .fetch_all(pool)
+    .await?;
+
     let mut aggregate: HashMap<String, i64> = HashMap::new();
     let mut by_store: HashMap<String, serde_json::Map<String, serde_json::Value>> = HashMap::new();
 
-    for r in rows {
+    for r in rows.into_iter().chain(video_rows) {
         let store: String = r.try_get("store").unwrap_or_default();
         let key_id: String = r
             .try_get::<Option<String>, _>("key_id")

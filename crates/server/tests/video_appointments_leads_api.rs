@@ -2109,3 +2109,232 @@ async fn appointment_call_route_answers_503_when_video_is_not_configured() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(body["code"], "video_not_configured");
 }
+
+// ===========================================================================
+// Lifecycle fixes of 2026-12-22
+// ===========================================================================
+
+/// The people told that the patient waits, and those of them who can open the
+/// call from the notice (its participants).
+async fn told_about_waiting(test: &VideoTest, call_id: Uuid) -> Vec<Uuid> {
+    let mut told: Vec<Uuid> = call_notices(&test.pool, call_id)
+        .await
+        .into_iter()
+        .filter(|notice| notice.kind == "video_call_patient_waiting")
+        .map(|notice| notice.user_id)
+        .collect();
+    told.sort();
+    let invited: Vec<Uuid> =
+        sqlx::query_scalar("SELECT user_id FROM video_call_participants WHERE call_id = $1")
+            .bind(call_id)
+            .fetch_all(&test.pool)
+            .await
+            .unwrap();
+    assert!(told.iter().all(|user| invited.contains(user)), "{told:?}");
+    told
+}
+
+async fn open_waiting_room(test: &VideoTest, bearer: &str, apt_id: Uuid) -> Uuid {
+    let path = format!("/appointments/{apt_id}");
+    let (status, call) = call_api(&test.app, "POST", &path, bearer, None, None).await;
+    assert!(status.is_success(), "{status} {call}");
+    call_id_of(&call)
+}
+
+#[tokio::test]
+async fn a_waiting_patient_without_owner_reaches_the_author_or_the_managers() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "wait-no-owner").await;
+    let (author, _) = colleague(&test, "wait-no-owner", "patient_manager").await;
+    seed_patient_assignment(&test.pool, case.patient, author, test.admin_id).await;
+    // Assigned, but no role that talks with patients.
+    let (billing, _) = colleague(&test, "wait-no-owner", "billing").await;
+    seed_patient_assignment(&test.pool, case.patient, billing, test.admin_id).await;
+    let mut appointments = Vec::new();
+    for slot in [berlin_slot(2, 4), berlin_slot(5, 7), berlin_slot(8, 10)] {
+        let (status, apt) = create_appointment_via_api(
+            &test.app,
+            &case.manager_bearer,
+            case.patient,
+            "non_medical",
+            Some(&slot),
+            false,
+            true,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{apt}");
+        appointments.push(uuid_of(&apt, "id"));
+    }
+    // As a series booking leaves them: no owner, only the author.
+    for (apt_id, created_by) in [
+        (appointments[0], author),
+        (appointments[1], billing),
+        (appointments[2], author),
+    ] {
+        sqlx::query(
+            "UPDATE appointments SET owner_user_id = NULL, interpreter_id = NULL, created_by = $2
+             WHERE id = $1",
+        )
+        .bind(apt_id)
+        .bind(created_by)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    }
+
+    let call_id = open_waiting_room(&test, &case.portal_bearer, appointments[0]).await;
+    assert_eq!(told_about_waiting(&test, call_id).await, vec![author]);
+
+    // The author may not take part: every assigned manager is told.
+    let mut managers = vec![author, case.manager];
+    managers.sort();
+    let call_id = open_waiting_room(&test, &case.portal_bearer, appointments[1]).await;
+    assert_eq!(told_about_waiting(&test, call_id).await, managers);
+
+    // The author's account is off; later the appointment gets an owner, and
+    // opening the same waiting room again reaches them too.
+    sqlx::query("UPDATE users SET is_active = false WHERE id = $1")
+        .bind(author)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    let call_id = open_waiting_room(&test, &case.portal_bearer, appointments[2]).await;
+    assert_eq!(told_about_waiting(&test, call_id).await, vec![case.manager]);
+    let (owner, _) = colleague(&test, "wait-no-owner", "concierge").await;
+    sqlx::query("UPDATE appointments SET owner_user_id = $2 WHERE id = $1")
+        .bind(appointments[2])
+        .bind(owner)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        open_waiting_room(&test, &case.portal_bearer, appointments[2]).await,
+        call_id
+    );
+    let mut told = vec![case.manager, owner];
+    told.sort();
+    assert_eq!(told_about_waiting(&test, call_id).await, told);
+}
+
+#[tokio::test]
+async fn converting_the_lead_during_the_call_switches_to_the_patients_rules() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (pm, pm_bearer) = colleague(&test, "lead-live", "patient_manager").await;
+    let (sales, sales_bearer) = colleague(&test, "lead-live", "sales").await;
+    let (lead_id, lead_user, lead_bearer) =
+        seed_adult_lead_with_login(&test, &pm_bearer, "lead-live").await;
+    let (status, created) = call_api(
+        &test.app,
+        "POST",
+        "",
+        &pm_bearer,
+        Some(json!({ "lead_id": lead_id, "user_ids": [lead_user, sales] })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    let room = room_name(&test.pool, call_id).await;
+    let people = [
+        (pm, &pm_bearer, "PA_live_pm"),
+        (sales, &sales_bearer, "PA_live_sales"),
+        (lead_user, &lead_bearer, "PA_live_lead"),
+    ];
+    for (user, bearer, session) in people {
+        let (status, body) = join(&test.app, bearer, call_id).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        lifecycle::record_join(&test.state, call_id, user, session, Utc::now())
+            .await
+            .unwrap();
+    }
+    test.livekit.set_room(
+        &room,
+        &[
+            (pm, "PA_live_pm"),
+            (sales, "PA_live_sales"),
+            (lead_user, "PA_live_lead"),
+        ],
+    );
+
+    seed_complete_lead_onboarding_for_conversion(&test.pool, lead_id, pm).await;
+    let (status, converted) = api_json(
+        &test.app,
+        "POST",
+        &format!("/api/v1/leads/{lead_id}/convert"),
+        &pm_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{converted}");
+    let patient_id = uuid_of(&converted, "patient_id");
+    // A second guardian of the same patient is in the call as well.
+    let (guardian, guardian_bearer) = colleague(&test, "lead-live", "patient").await;
+    sqlx::query(
+        "INSERT INTO video_call_participants (call_id, user_id, invited_by) VALUES ($1, $2, $3)",
+    )
+    .bind(call_id)
+    .bind(guardian)
+    .bind(pm)
+    .execute(&test.pool)
+    .await
+    .unwrap();
+
+    let read = |bearer: String| {
+        let app = test.app.clone();
+        async move {
+            call_api(&app, "GET", &format!("/{call_id}"), &bearer, None, None)
+                .await
+                .0
+        }
+    };
+    assert_eq!(read(pm_bearer.clone()).await, StatusCode::OK);
+    assert_eq!(read(lead_bearer.clone()).await, StatusCode::OK);
+    // No link to the patient, no call; a link opens it.
+    assert_eq!(read(guardian_bearer.clone()).await, StatusCode::NOT_FOUND);
+    seed_patient_assignment(&test.pool, patient_id, guardian, pm).await;
+    assert_eq!(read(guardian_bearer.clone()).await, StatusCode::OK);
+    // Sales saw the lead, not the patient.
+    assert_eq!(read(sales_bearer.clone()).await, StatusCode::NOT_FOUND);
+
+    let outcome = reconcile::reconcile_open_calls(&test.state, Utc::now()).await;
+    assert_eq!(outcome.participants_removed, 1, "{outcome:?}");
+    let present: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT user_id FROM video_call_presence WHERE call_id = $1 AND left_at IS NULL",
+    )
+    .bind(call_id)
+    .fetch_all(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(users(&present), users(&[pm, lead_user]));
+
+    // An interpreter with patient access but no right to leads had no access
+    // to this call before and gets none by the conversion.
+    let (interpreter, _) = colleague(&test, "lead-live", "interpreter").await;
+    seed_patient_assignment(&test.pool, patient_id, interpreter, pm).await;
+    let (status, refused) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/participants"),
+        &pm_bearer,
+        Some(json!({ "user_id": interpreter })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+
+    // A closed cabinet ends it for both sides.
+    sqlx::query("INSERT INTO patient_portal_closures (patient_id, closed_by) VALUES ($1, $2)")
+        .bind(patient_id)
+        .bind(pm)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    assert_eq!(read(pm_bearer).await, StatusCode::NOT_FOUND);
+    assert_eq!(read(lead_bearer).await, StatusCode::NOT_FOUND);
+}

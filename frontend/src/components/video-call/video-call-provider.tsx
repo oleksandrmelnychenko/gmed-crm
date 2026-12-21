@@ -29,6 +29,7 @@ import {
   type CallRoom,
 } from "@/lib/video-call/livekit-room";
 import { createTabClaim } from "@/lib/video-call/tab-claim";
+import { holdScreenAwake } from "@/lib/video-call/wake-lock";
 
 /**
  * The one call store of the app. It lives at the root, outside every page and
@@ -104,6 +105,7 @@ const NOOP_ACTIONS: VideoCallStore = {
   stopRecording: done,
   leave: done,
   endForAll: done,
+  pageLeft: () => undefined,
   reset: () => undefined,
 };
 
@@ -204,8 +206,52 @@ export function VideoCallProvider({ children }: { children: ReactNode }) {
   // reload would disconnect the media, even with the call collapsed in the header.
   useEffect(() => {
     if (!store || !enabled) return;
-    return blockStaleChunkReloadWhile(() => store.getSnapshot().phase !== "idle");
+    return blockStaleChunkReloadWhile(
+      () => store.getSnapshot().phase !== "idle" || Boolean(store.hasUnsavedRecording?.()),
+    );
   }, [enabled, store]);
+
+  // A recording lives in this page until the server has it, also after the hang-up.
+  useEffect(() => {
+    if (!store || !enabled) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!store.hasUnsavedRecording?.()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [enabled, store]);
+
+  // Leaving the page hangs up here (`pagehide`, never `beforeunload`: that one
+  // also fires when the person then stays). Back from the browser's page cache
+  // the call is over in this tab and the server says whether it can be resumed.
+  useEffect(() => {
+    if (!store || !enabled) return;
+    const onPageHide = () => store.pageLeft();
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void store.refresh();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [enabled, store]);
+
+  // A headset or camera plugged in or out during a call flow: the lists follow.
+  const callOpen = enabled && live.phase !== "idle";
+  useEffect(() => {
+    const media = typeof navigator === "undefined" ? undefined : navigator.mediaDevices;
+    if (!store || !callOpen || !media?.addEventListener) return;
+    const onDeviceChange = () => void store.loadDevices();
+    media.addEventListener("devicechange", onDeviceChange);
+    return () => media.removeEventListener("devicechange", onDeviceChange);
+  }, [callOpen, store]);
+
+  const talking = enabled && (live.phase === "connected" || live.phase === "reconnecting");
+  useEffect(() => (talking ? holdScreenAwake() : undefined), [talking]);
 
   // Sign-in, account change and sign-out. Never while the session is still
   // being restored: `reset()` forgets the call a reload may return to.

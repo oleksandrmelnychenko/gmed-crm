@@ -296,20 +296,110 @@ pub async fn after_close(state: &AppState, call: &CallRow) {
     notify::closed(state, call).await;
 }
 
+/// How long a close that is due waits for a person who holds a fresh join
+/// token. Counted from the moment the close became due, so asking for one
+/// token after another does not keep a call open.
+pub(super) fn joining_hold() -> chrono::Duration {
+    chrono::Duration::minutes(3)
+}
+
+/// Whether a close due since `due_since` still waits at `now`: somebody got a
+/// join token that LiveKit has not confirmed yet and [`joining_hold`] is not
+/// over. Called under the call row's lock.
+pub(super) async fn close_waits_for_joining(
+    conn: &mut PgConnection,
+    call_id: Uuid,
+    due_since: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    if now - due_since >= joining_hold() {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM video_call_participants
+                        WHERE call_id = $1 AND joining_until > $2)",
+    )
+    .bind(call_id)
+    .bind(now)
+    .fetch_one(conn)
+    .await
+}
+
+async fn open_session_ids(
+    conn: &mut PgConnection,
+    call_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT session_id FROM video_call_presence WHERE call_id = $1 AND left_at IS NULL",
+    )
+    .bind(call_id)
+    .fetch_all(conn)
+    .await
+}
+
 /// Closes a call whose media room is gone (LiveKit's `room_finished`, or the
 /// reconciler finding no room): `completed` when at least two different
 /// people were ever connected, otherwise `missed`. No actor. Runs
-/// [`after_close`] after the commit. The closed row; `None` when the call
-/// was already closed or does not exist.
+/// [`after_close`] after the commit. The report may be older than a new entry
+/// into a room of the same name, so LiveKit is asked first who is in it, and
+/// under the call row's lock the call stays open when somebody connected
+/// meanwhile or is just joining ([`close_waits_for_joining`]). The closed row;
+/// `None` when nothing was closed (the reconciler looks again).
 pub async fn close_finished_call(
     state: &AppState,
     call_id: Uuid,
+    now: DateTime<Utc>,
 ) -> Result<Option<CallRow>, sqlx::Error> {
-    let mut tx = state.db.begin().await?;
-    let open = lock_call(&mut tx, call_id)
+    let mut conn = state.db.acquire().await?;
+    let Some(call) = load_call(&mut conn, call_id)
         .await?
-        .is_some_and(|call| call.is_open());
-    if !open {
+        .filter(CallRow::is_open)
+    else {
+        return Ok(None);
+    };
+    let known_sessions = open_session_ids(&mut conn, call_id).await?;
+    drop(conn);
+    if let Some(video) = state.video.as_ref() {
+        match video.list_participants(&call.room_name).await {
+            Ok(listed) if listed.is_empty() => {}
+            Ok(_) => return Ok(None),
+            Err(error) => {
+                tracing::warn!(%call_id, %error, "ask LiveKit who is in a finished room");
+                return Ok(None);
+            }
+        }
+    }
+
+    let mut tx = state.db.begin().await?;
+    let Some(call) = lock_call(&mut tx, call_id).await?.filter(CallRow::is_open) else {
+        return Ok(None);
+    };
+    if open_session_ids(&mut tx, call_id)
+        .await?
+        .iter()
+        .any(|session| !known_sessions.contains(session))
+    {
+        return Ok(None);
+    }
+    // Nobody is in the room: connections still open here end now.
+    sqlx::query(
+        "UPDATE video_call_presence SET left_at = GREATEST($2, joined_at)
+         WHERE call_id = $1 AND left_at IS NULL",
+    )
+    .bind(call_id)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    let last_left: Option<DateTime<Utc>> =
+        sqlx::query_scalar("SELECT max(left_at) FROM video_call_presence WHERE call_id = $1")
+            .bind(call_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let due_since = last_left
+        .max(call.staff_joined_at)
+        .unwrap_or(call.created_at);
+    if close_waits_for_joining(&mut tx, call_id, due_since, now).await? {
+        tx.commit().await?;
         return Ok(None);
     }
     let people: i64 = sqlx::query_scalar(
@@ -601,7 +691,9 @@ pub async fn record_leave(
     }
     let (anyone_present, others_ever_present) =
         presence_after_leave(&mut tx, call_id, user_id).await?;
-    if anyone_present {
+    // Somebody else may just be joining; if they never arrive, the reconciler
+    // closes the call.
+    if anyone_present || close_waits_for_joining(&mut tx, call_id, at, at).await? {
         tx.commit().await?;
         return Ok(LeaveOutcome::StillOpen);
     }

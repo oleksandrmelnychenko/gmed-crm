@@ -1,6 +1,6 @@
 //! `/api/v1/video-calls`: direct calls and conferences of up to six people
 //! (`group`). Only staff start or end a call; every token is issued only
-//! after the access rule was checked again ([`access::participant_may_stay`]).
+//! after the access rule was checked again ([`access::caller_may_stay`]).
 //! A person who is not a participant gets the same 404 as for an unknown
 //! call. The room name never leaves the server except inside the token.
 
@@ -747,12 +747,122 @@ fn appointment_not_found() -> Response {
     coded(StatusCode::NOT_FOUND, "not_found", "Appointment not found")
 }
 
+/// Whether `user_id` is an active staff member who may take part in the call of
+/// `appt`.
+async fn staff_may_take_appointment(
+    state: &AppState,
+    appt: &access::OnlineAppointment,
+    user_id: Uuid,
+) -> Result<bool, Response> {
+    match messages::load_active_peer(state, user_id).await? {
+        Some((_, role)) if counts_as_staff(role) => {
+            access::person_may_take_part_in_appointment_active(state, appt, user_id, role).await
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Who is told that the patient waits when neither the owner nor the
+/// interpreter can be: the person who made the appointment, otherwise the
+/// patient's assigned managers, at most `places` of them. Appointments booked
+/// as a series have no owner.
+async fn stand_in_staff(
+    state: &AppState,
+    appt: &access::OnlineAppointment,
+    places: usize,
+) -> Result<Vec<Uuid>, Response> {
+    if let Some(author) = appt.created_by
+        && staff_may_take_appointment(state, appt, author).await?
+    {
+        return Ok(vec![author]);
+    }
+    let managers: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT pa.user_id FROM patient_assignments pa
+         JOIN users u ON u.id = pa.user_id
+         WHERE pa.patient_id = $1 AND pa.revoked_at IS NULL
+           AND u.is_active AND u.role = $2
+         ORDER BY pa.assigned_at, pa.user_id",
+    )
+    .bind(appt.patient_id)
+    .bind(Role::PatientManager.as_str())
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load the managers of a waiting patient"))?;
+    let mut allowed = Vec::new();
+    for manager in managers {
+        if allowed.len() < places && staff_may_take_appointment(state, appt, manager).await? {
+            allowed.push(manager);
+        }
+    }
+    Ok(allowed)
+}
+
+/// Invites the staff who are told about a waiting patient into the call that is
+/// already open (the owner may have changed since), as far as there is room.
+/// The people of `targets` who are in the call's list afterwards.
+async fn invite_waiting_staff(
+    tx: &mut sqlx::PgConnection,
+    call: &CallRow,
+    appointment_id: Uuid,
+    actor: Uuid,
+    targets: &[Uuid],
+) -> Result<Vec<Uuid>, Response> {
+    let added: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO video_call_participants (call_id, user_id, invited_by)
+         SELECT $1, person.id, $2
+         FROM unnest($3::uuid[]) WITH ORDINALITY AS person(id, position)
+         WHERE NOT EXISTS (SELECT 1 FROM video_call_participants
+                           WHERE call_id = $1 AND user_id = person.id)
+         ORDER BY person.position
+         LIMIT GREATEST(0, $4 - (SELECT count(*) FROM video_call_participants
+                                 WHERE call_id = $1 AND declined_at IS NULL))
+         ON CONFLICT (call_id, user_id) DO NOTHING
+         RETURNING user_id",
+    )
+    .bind(call.id)
+    .bind(actor)
+    .bind(targets)
+    .bind(access::MAX_PEOPLE_PER_CALL as i64)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "invite staff to a waiting patient"))?;
+    for user_id in &added {
+        audit::write_in_transaction(
+            &mut *tx,
+            &audit::domain_event(
+                "video_call_participant_added",
+                Some(actor),
+                "video_call",
+                Some(call.id),
+                json!({
+                    "call_id": call.id,
+                    "user_id": user_id,
+                    "patient_id": call.patient_id,
+                    "appointment_id": appointment_id,
+                }),
+            ),
+        )
+        .await
+        .map_err(|error| failed(error, "audit staff invited to a waiting patient"))?;
+    }
+    sqlx::query_scalar(
+        "SELECT user_id FROM video_call_participants
+         WHERE call_id = $1 AND user_id = ANY($2) AND declined_at IS NULL",
+    )
+    .bind(call.id)
+    .bind(targets)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|error| failed(error, "load staff told about a waiting patient"))
+}
+
 /// `POST /video-calls/appointments/{appointment_id}`: gets or creates the one
 /// open online-appointment video call for `appointment_id` (accessible to both
 /// eligible staff and eligible portal logins inside the Berlin `[-15m, +60m]`
 /// join window). When a patient opens the call before staff joins, a one-time
 /// `video_call_patient_waiting` bell notification is sent to the appointment's
-/// owner and non-declined interpreter.
+/// owner and non-declined interpreter, or, when neither may take part, to
+/// whoever stands in for them ([`stand_in_staff`]).
 async fn open_appointment_call(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -789,12 +899,8 @@ async fn open_appointment_call(
         .into_iter()
         .flatten()
     {
-        if staff_targets.contains(&candidate) {
-            continue;
-        }
-        if let Some((_, role)) = messages::load_active_peer(&state, candidate).await?
-            && access::person_may_take_part_in_appointment_active(&state, &appt, candidate, role)
-                .await?
+        if !staff_targets.contains(&candidate)
+            && staff_may_take_appointment(&state, &appt, candidate).await?
         {
             staff_targets.push(candidate);
         }
@@ -806,6 +912,15 @@ async fn open_appointment_call(
     } else {
         Vec::new()
     };
+
+    if staff_targets.is_empty() && !counts_as_staff(auth.role) {
+        let others = portal_targets
+            .iter()
+            .filter(|id| **id != auth.user_id)
+            .count();
+        let places = access::MAX_INVITEES.saturating_sub(others).max(1);
+        staff_targets = stand_in_staff(&state, &appt, places).await?;
+    }
 
     let mut initial_participants = Vec::with_capacity(access::MAX_PEOPLE_PER_CALL);
     let mut seen = HashSet::new();
@@ -906,16 +1021,26 @@ async fn open_appointment_call(
             .map_err(|error| failed(error, "audit appointment video call participant added"))?;
             added_self = true;
         }
+        let patient_waits = !counts_as_staff(auth.role) && call.staff_joined_at.is_none();
+        let waiting_targets = if patient_waits {
+            invite_waiting_staff(
+                &mut tx,
+                &call,
+                appointment_id,
+                auth.user_id,
+                &waiting_targets,
+            )
+            .await?
+        } else {
+            Vec::new()
+        };
         tx.commit()
             .await
             .map_err(|error| failed(error, "commit appointment video call lookup"))?;
         if added_self {
             spawn_changed(&state, call.id);
         }
-        if !counts_as_staff(auth.role)
-            && call.staff_joined_at.is_none()
-            && !waiting_targets.is_empty()
-        {
+        if !waiting_targets.is_empty() {
             notify::notify_patient_waiting(
                 &state,
                 &call,
@@ -1082,7 +1207,9 @@ async fn active_calls(
     .await
     .map_err(|error| failed(error, "load active video calls"))?;
     let mut calls = Vec::with_capacity(rows.len());
-    if !rows.is_empty() && access::user_has_live_session(&state, auth.user_id).await? {
+    if !rows.is_empty()
+        && access::session_family_is_live(&state, auth.user_id, auth.family_id).await?
+    {
         for row in &rows {
             let call = call_from_row(row);
             if access::participant_may_stay_with_live_session(
@@ -1138,6 +1265,8 @@ pub fn recent_outcome(facts: &RecentFacts) -> &'static str {
 /// Default and maximum rows `GET /video-calls/recent` returns.
 const RECENT_CALLS: i64 = 30;
 const RECENT_CALLS_MAX: i64 = 100;
+/// How many rows one request looks through for the filters.
+const RECENT_SCAN_MAX: i64 = 2_000;
 
 #[derive(Debug, Default, Deserialize)]
 struct RecentCallsQuery {
@@ -1152,6 +1281,11 @@ struct RecentCallsQuery {
     has_recording: Option<bool>,
     #[serde(default)]
     limit: Option<i64>,
+    /// The `next` of the previous page: continue after this call.
+    #[serde(default)]
+    before: Option<DateTime<Utc>>,
+    #[serde(default)]
+    before_id: Option<Uuid>,
 }
 
 /// [`CALL_COLUMNS`] qualified with the table alias `alias` (for a join).
@@ -1197,6 +1331,10 @@ struct RecentCall {
 /// `scope=all`), newest first, with optional filtering by search/outcome/
 /// recording presence. Open calls the caller no longer reads and ended calls
 /// whose patient access was revoked are excluded.
+///
+/// The page is filled after those checks and filters; `next` continues it and
+/// is `null` at the end. A page may be short with a `next` when a rare filter
+/// match would need more than [`RECENT_SCAN_MAX`] rows in one request.
 async fn recent_calls(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1237,16 +1375,33 @@ async fn recent_calls(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     let has_recording_filter = query.has_recording.unwrap_or(false);
+    let page = usize::try_from(limit).unwrap_or(RECENT_CALLS as usize);
+    // One more than the page, to know whether anything follows it.
     let fetch_limit = if !search_filter.is_empty() || outcome_filter.is_some() {
-        (limit * 4).min(200)
+        200
     } else {
-        limit
+        limit + 1
+    };
+    let mut cursor = match (query.before, query.before_id) {
+        (Some(at), Some(id)) => Some((at, id)),
+        (None, None) => None,
+        _ => {
+            return Err(coded(
+                StatusCode::BAD_REQUEST,
+                "invalid_cursor",
+                "before and before_id belong together",
+            ));
+        }
     };
 
     let columns = qualified_call_columns("c");
-    let rows = if scope_all {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {columns},
+    let mut live_session: Option<bool> = None;
+    let mut scanned = 0_i64;
+    let mut calls: Vec<RecentCall> = Vec::new();
+    let next = loop {
+        let rows = if scope_all {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SELECT {columns},
                     COALESCE(me.declined_at IS NOT NULL, false) AS i_declined,
                     EXISTS (SELECT 1 FROM video_call_presence pr
                             WHERE pr.call_id = c.id AND pr.user_id = $1) AS i_entered,
@@ -1275,18 +1430,22 @@ async fn recent_calls(
                     OR c.ended_at IS NULL
                     OR EXISTS (SELECT 1 FROM video_call_presence pr WHERE pr.call_id = c.id))
                AND (NOT $3 OR EXISTS (SELECT 1 FROM video_call_recordings r WHERE r.call_id = c.id))
+               AND ($4::timestamptz IS NULL OR c.created_at < $4
+                    OR (c.created_at = $4 AND c.id > $5::uuid))
              ORDER BY c.created_at DESC, c.id
              LIMIT $2"
-        )))
-        .bind(auth.user_id)
-        .bind(fetch_limit)
-        .bind(has_recording_filter)
-        .fetch_all(&state.db)
-        .await
-        .map_err(|error| failed(error, "load all recent video calls"))?
-    } else {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {columns},
+            )))
+            .bind(auth.user_id)
+            .bind(fetch_limit)
+            .bind(has_recording_filter)
+            .bind(cursor.map(|(at, _)| at))
+            .bind(cursor.map(|(_, id)| id))
+            .fetch_all(&state.db)
+            .await
+            .map_err(|error| failed(error, "load all recent video calls"))?
+        } else {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SELECT {columns},
                     me.declined_at IS NOT NULL AS i_declined,
                     EXISTS (SELECT 1 FROM video_call_presence pr
                             WHERE pr.call_id = c.id AND pr.user_id = $1) AS i_entered,
@@ -1316,95 +1475,97 @@ async fn recent_calls(
                     OR EXISTS (SELECT 1 FROM video_call_presence pr
                                WHERE pr.call_id = c.id AND pr.user_id = $1))
                AND (NOT $3 OR EXISTS (SELECT 1 FROM video_call_recordings r WHERE r.call_id = c.id))
+               AND ($4::timestamptz IS NULL OR c.created_at < $4
+                    OR (c.created_at = $4 AND c.id > $5::uuid))
              ORDER BY c.created_at DESC, c.id
              LIMIT $2"
-        )))
-        .bind(auth.user_id)
-        .bind(fetch_limit)
-        .bind(has_recording_filter)
-        .fetch_all(&state.db)
-        .await
-        .map_err(|error| failed(error, "load recent video calls"))?
-    };
+            )))
+            .bind(auth.user_id)
+            .bind(fetch_limit)
+            .bind(has_recording_filter)
+            .bind(cursor.map(|(at, _)| at))
+            .bind(cursor.map(|(_, id)| id))
+            .fetch_all(&state.db)
+            .await
+            .map_err(|error| failed(error, "load recent video calls"))?
+        };
 
-    let mut live_session: Option<bool> = None;
-    let mut listed = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let call = call_from_row(row);
-        if scope_all {
-            listed.push((call, row));
-            continue;
-        }
-        if !call.is_open() {
-            if access::user_can_read_ended_call(&state, &call, &auth).await? {
+        let mut listed = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let call = call_from_row(row);
+            if scope_all {
+                listed.push((call, row));
+                continue;
+            }
+            if !call.is_open() {
+                if access::user_can_read_ended_call(&state, &call, &auth).await? {
+                    listed.push((call, row));
+                }
+                continue;
+            }
+            let has_live_session = match live_session {
+                Some(live) => live,
+                None => {
+                    let live = access::session_family_is_live(&state, auth.user_id, auth.family_id)
+                        .await?;
+                    live_session = Some(live);
+                    live
+                }
+            };
+            if access::participant_may_stay_with_live_session(
+                &state,
+                &call,
+                auth.user_id,
+                auth.role,
+                has_live_session,
+            )
+            .await?
+            {
                 listed.push((call, row));
             }
-            continue;
         }
-        let has_live_session = match live_session {
-            Some(live) => live,
-            None => {
-                let live = access::user_has_live_session(&state, auth.user_id).await?;
-                live_session = Some(live);
-                live
-            }
-        };
-        if access::participant_may_stay_with_live_session(
-            &state,
-            &call,
-            auth.user_id,
-            auth.role,
-            has_live_session,
-        )
-        .await?
-        {
-            listed.push((call, row));
-        }
-    }
-    let call_ids: Vec<Uuid> = listed.iter().map(|(call, _)| call.id).collect();
-    let people_rows = if scope_all {
-        sqlx::query(
-            r#"SELECT p.call_id, p.user_id, u.name, u.role
+        let call_ids: Vec<Uuid> = listed.iter().map(|(call, _)| call.id).collect();
+        let people_rows = if scope_all {
+            sqlx::query(
+                r#"SELECT p.call_id, p.user_id, u.name, u.role
                FROM video_call_participants p
                JOIN users u ON u.id = p.user_id
                WHERE p.call_id = ANY($1)
                ORDER BY p.call_id, p.invited_at, p.user_id"#,
-        )
-        .bind(&call_ids)
-        .fetch_all(&state.db)
-        .await
-        .map_err(|error| failed(error, "load all recent video call people"))?
-    } else {
-        sqlx::query(
-            r#"SELECT p.call_id, p.user_id, u.name, u.role
+            )
+            .bind(&call_ids)
+            .fetch_all(&state.db)
+            .await
+            .map_err(|error| failed(error, "load all recent video call people"))?
+        } else {
+            sqlx::query(
+                r#"SELECT p.call_id, p.user_id, u.name, u.role
                FROM video_call_participants p
                JOIN users u ON u.id = p.user_id
                WHERE p.call_id = ANY($1) AND p.user_id <> $2
                ORDER BY p.call_id, p.invited_at, p.user_id"#,
-        )
-        .bind(&call_ids)
-        .bind(auth.user_id)
-        .fetch_all(&state.db)
-        .await
-        .map_err(|error| failed(error, "load recent video call people"))?
-    };
-    let mut people: HashMap<Uuid, Vec<RecentPerson>> = HashMap::new();
-    for row in &people_rows {
-        let role: String = row.get("role");
-        people
-            .entry(row.get("call_id"))
-            .or_default()
-            .push(RecentPerson {
-                user_id: row.get("user_id"),
-                name: row.get("name"),
-                is_staff: Role::parse(&role).is_some_and(counts_as_staff),
-                role,
-            });
-    }
+            )
+            .bind(&call_ids)
+            .bind(auth.user_id)
+            .fetch_all(&state.db)
+            .await
+            .map_err(|error| failed(error, "load recent video call people"))?
+        };
+        let mut people: HashMap<Uuid, Vec<RecentPerson>> = HashMap::new();
+        for row in &people_rows {
+            let role: String = row.get("role");
+            people
+                .entry(row.get("call_id"))
+                .or_default()
+                .push(RecentPerson {
+                    user_id: row.get("user_id"),
+                    name: row.get("name"),
+                    is_staff: Role::parse(&role).is_some_and(counts_as_staff),
+                    role,
+                });
+        }
 
-    let mut calls: Vec<RecentCall> = listed
-        .into_iter()
-        .filter_map(|(call, row)| {
+        calls.extend(listed.into_iter().filter_map(|(call, row)| {
             let facts = RecentFacts {
                 open: call.is_open(),
                 i_created: call.created_by == Some(auth.user_id),
@@ -1449,6 +1610,7 @@ async fn recent_calls(
                     return None;
                 }
             }
+            let recording_count: i64 = row.get("recording_count");
             Some(RecentCall {
                 id: call.id,
                 kind: call.kind,
@@ -1465,17 +1627,38 @@ async fn recent_calls(
                 people: call_people,
                 title,
                 has_notes: row.get("has_notes"),
-                recording_count: row.get("recording_count"),
+                recording_count,
                 appointment_id: call.appointment_id,
                 patient_id: call.patient_id,
                 lead_id: call.lead_id,
                 can_edit: true,
-                can_delete: !facts.open,
+                can_delete: !facts.open
+                    && recordings::may_delete_call(
+                        auth.role,
+                        facts.i_entered,
+                        facts.i_created,
+                        recording_count > 0,
+                    ),
             })
-        })
-        .collect();
-    calls.truncate(usize::try_from(limit).unwrap_or(RECENT_CALLS as usize));
-    Ok(Json(json!({ "calls": calls })).into_response())
+        }));
+        if calls.len() > page {
+            calls.truncate(page);
+            break calls.last().map(|call| (call.created_at, call.id));
+        }
+        let fetched = i64::try_from(rows.len()).unwrap_or(fetch_limit);
+        if fetched < fetch_limit {
+            break None;
+        }
+        cursor = rows
+            .last()
+            .map(|row| (row.get("created_at"), row.get("id")));
+        scanned += fetched;
+        if scanned >= RECENT_SCAN_MAX {
+            break cursor;
+        }
+    };
+    let next = next.map(|(before, before_id)| json!({ "before": before, "before_id": before_id }));
+    Ok(Json(json!({ "calls": calls, "next": next })).into_response())
 }
 
 /// How many people `GET /video-calls/callable` returns at most.
@@ -1635,7 +1818,7 @@ async fn callable_people(
 }
 
 /// Whether `auth` still reads `call`: an open call requires the live access
-/// rule (`participant_may_stay`); an ended call requires `user_can_read_ended_call`
+/// rule (`caller_may_stay`); an ended call requires `user_can_read_ended_call`
 /// so revoked patient access / explicit DENY cannot still leak patient metadata.
 async fn reads_open_call(
     state: &AppState,
@@ -1645,7 +1828,7 @@ async fn reads_open_call(
     if !call.is_open() {
         return access::user_can_read_ended_call(state, call, auth).await;
     }
-    access::participant_may_stay(state, call, auth.user_id, auth.role).await
+    access::caller_may_stay(state, call, auth).await
 }
 
 /// `GET /video-calls/{id}`.
@@ -1707,6 +1890,68 @@ async fn mark_busy(tx: &mut sqlx::PgConnection, id: Uuid, busy: &[Uuid]) -> Resu
     Ok(())
 }
 
+/// Whether the caller is (or is just getting) in the call from a browser with
+/// another session than this request's.
+async fn holds_connection_of_another_session(
+    state: &AppState,
+    call_id: Uuid,
+    auth: &AuthUser,
+) -> Result<bool, Response> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM video_call_participants p
+            WHERE p.call_id = $1 AND p.user_id = $2 AND p.session_family_id <> $3
+              AND (p.joining_until > clock_timestamp() OR EXISTS (
+                SELECT 1 FROM video_call_presence pr WHERE pr.call_id = p.call_id
+                AND pr.user_id = p.user_id AND pr.left_at IS NULL)))",
+    )
+    .bind(call_id)
+    .bind(auth.user_id)
+    .bind(auth.family_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| failed(error, "check the session holding the video call"))
+}
+
+/// Locks the open call for a join whose access rule was checked against
+/// `call`. When a patient was added or the lead was converted since, the rule
+/// is checked again: who left a call of colleagues does not come back into one
+/// with a patient they may not talk to.
+async fn lock_call_still_allowed(
+    state: &AppState,
+    mut call: CallRow,
+    auth: &AuthUser,
+) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, CallRow), Response> {
+    for _ in 0..MAX_CALL_MUTATION_RETRIES {
+        let mut tx = state
+            .db
+            .begin()
+            .await
+            .map_err(|error| failed(error, "begin video call join"))?;
+        let locked = lock_call(&mut tx, call.id)
+            .await
+            .map_err(|error| failed(error, "lock video call"))?;
+        let Some(locked) = locked.filter(CallRow::is_open) else {
+            return Err(call_ended());
+        };
+        if locked.patient_id == call.patient_id
+            && locked.lead_id == call.lead_id
+            && locked.appointment_id == call.appointment_id
+        {
+            return Ok((tx, locked));
+        }
+        let _ = tx.rollback().await;
+        if !access::caller_may_stay(state, &locked, auth).await? {
+            return Err(not_allowed());
+        }
+        call = locked;
+    }
+    Err(coded(
+        StatusCode::CONFLICT,
+        "video_call_changed",
+        "The video call changed while joining",
+    ))
+}
+
 /// `POST /video-calls/{id}/join`: creates the LiveKit room explicitly (for
 /// `room.auto_create: false`), binds the participant's `session_family_id`,
 /// ensures the per-call E2EE media key, and returns a short-lived 45s join
@@ -1722,7 +1967,7 @@ async fn join_call(
     if !call.is_open() {
         return Err(call_ended());
     }
-    if !access::participant_may_stay(&state, &call, auth.user_id, auth.role).await? {
+    if !access::caller_may_stay(&state, &call, &auth).await? {
         return Err(not_allowed());
     }
     let is_staff = counts_as_staff(auth.role);
@@ -1764,17 +2009,22 @@ async fn join_call(
         ));
     }
 
-    let mut tx = state
-        .db
-        .begin()
-        .await
-        .map_err(|error| failed(error, "begin video call join"))?;
-    let locked = lock_call(&mut tx, call.id)
-        .await
-        .map_err(|error| failed(error, "lock video call"))?;
-    let Some(call) = locked.filter(CallRow::is_open) else {
-        return Err(call_ended());
-    };
+    // From here on the call is bound to this browser's session. A connection
+    // another browser still holds would then outlive its own logout.
+    if holds_connection_of_another_session(&state, call.id, &auth).await?
+        && let Err(error) = video
+            .remove_participant(&call.room_name, auth.user_id)
+            .await
+    {
+        tracing::warn!(call_id = %call.id, %error, "disconnect the other browser before join");
+        return Err(coded(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "video_unavailable",
+            "Video server is temporarily unavailable",
+        ));
+    }
+
+    let (mut tx, call) = lock_call_still_allowed(&state, call, &auth).await?;
     let (present_others_locked, was_declined, active_slots): (i64, bool, i64) = sqlx::query_as(
         r#"SELECT
                (SELECT count(DISTINCT user_id) FROM video_call_presence
@@ -1906,10 +2156,12 @@ struct AddParticipant {
     patient_id: Option<Uuid>,
 }
 
-/// The active staff participants of the call with their roles, in
-/// invitation order (a disabled account cannot come back: join checks it).
-async fn staff_participants(
-    state: &AppState,
+/// The active staff members who are in the call, just joining or still invited,
+/// with their roles, in invitation order. Who declined or left is not among
+/// them: coming back passes the access rule again (join, ring again), and so
+/// does a disabled account.
+async fn staff_in_or_invited(
+    executor: impl sqlx::PgExecutor<'_>,
     call_id: Uuid,
 ) -> Result<Vec<(Uuid, Role)>, Response> {
     let rows = sqlx::query(
@@ -1917,10 +2169,19 @@ async fn staff_participants(
            FROM video_call_participants p
            JOIN users u ON u.id = p.user_id
            WHERE p.call_id = $1 AND u.is_active
+             AND (p.joining_until > clock_timestamp()
+                  OR EXISTS (SELECT 1 FROM video_call_presence pr
+                             WHERE pr.call_id = p.call_id AND pr.user_id = p.user_id
+                               AND pr.left_at IS NULL)
+                  OR (p.declined_at IS NULL
+                      AND (p.return_invited
+                           OR NOT EXISTS (SELECT 1 FROM video_call_presence pr
+                                          WHERE pr.call_id = p.call_id
+                                            AND pr.user_id = p.user_id))))
            ORDER BY p.invited_at, p.user_id"#,
     )
     .bind(call_id)
-    .fetch_all(&state.db)
+    .fetch_all(executor)
     .await
     .map_err(|error| failed(error, "load video call staff"))?;
     Ok(rows
@@ -1939,14 +2200,15 @@ async fn staff_participants(
 /// adder's to call); a second one the adder may call is 422
 /// `video_call_one_patient_only`; otherwise the chat's 422/423 pass through,
 /// the resolved patient becomes the call's, and the new login plus every
-/// staff participant must pass the rule against it. One 403 lists the added
-/// person and the staff participants who fail.
+/// member of `staff` ([`staff_in_or_invited`]) must pass the rule against it.
+/// One 403 lists the added person and the staff members who fail.
 async fn check_added(
     state: &AppState,
     auth: &AuthUser,
     call: &CallRow,
     user_id: Uuid,
     requested_patient: Option<Uuid>,
+    staff: &[(Uuid, Role)],
 ) -> Result<Option<Uuid>, Response> {
     let mut parties = access::load_parties(state, call).await?;
     let Some((_, role)) = messages::load_active_peer(state, user_id).await? else {
@@ -1996,7 +2258,7 @@ async fn check_added(
     if !access::person_may_take_part(state, &parties, user_id, role, Some(auth.user_id)).await? {
         refused.push(user_id);
     }
-    for (staff_id, staff_role) in staff_participants(state, call.id).await? {
+    for &(staff_id, staff_role) in staff {
         if !access::person_may_take_part(state, &parties, staff_id, staff_role, None).await? {
             refused.push(staff_id);
         }
@@ -2112,7 +2374,9 @@ async fn add_participant(
         let snapshot_participants =
             check_add_participant_invariants(&state.db, call.id, auth.user_id, body.user_id)
                 .await?;
-        let patient_id = check_added(&state, &auth, &call, body.user_id, body.patient_id).await?;
+        let staff = staff_in_or_invited(&state.db, call.id).await?;
+        let patient_id =
+            check_added(&state, &auth, &call, body.user_id, body.patient_id, &staff).await?;
 
         let mut tx = state
             .db
@@ -2128,10 +2392,13 @@ async fn add_participant(
         let current_participants =
             check_add_participant_invariants(&mut *tx, locked_call.id, auth.user_id, body.user_id)
                 .await?;
+        // Somebody who left may have come back since the check.
+        let brings_patient = call.patient_id.is_none() && patient_id.is_some();
         if locked_call.patient_id != call.patient_id
             || locked_call.lead_id != call.lead_id
             || locked_call.appointment_id != call.appointment_id
             || current_participants != snapshot_participants
+            || (brings_patient && staff_in_or_invited(&mut *tx, call.id).await? != staff)
         {
             let _ = tx.rollback().await;
             call = locked_call;
@@ -2439,6 +2706,31 @@ async fn ring_again(
     Ok(Json(view).into_response())
 }
 
+/// Whether the call moved on to another live session of the caller: the
+/// browser that was disconnected for it must not end the new connection.
+async fn left_from_replaced_browser(
+    state: &AppState,
+    call_id: Uuid,
+    auth: &AuthUser,
+) -> Result<bool, Response> {
+    let bound: Option<Uuid> = sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT session_family_id FROM video_call_participants
+         WHERE call_id = $1 AND user_id = $2",
+    )
+    .bind(call_id)
+    .bind(auth.user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| failed(error, "load the session holding the video call"))?
+    .flatten();
+    match bound {
+        Some(family) if family != auth.family_id => {
+            access::session_family_is_live(state, auth.user_id, family).await
+        }
+        _ => Ok(false),
+    }
+}
+
 /// `POST /video-calls/{id}/leave`: closes my connections. When I was in the
 /// call (direct or conference), nobody is connected any more and LiveKit
 /// lists nobody else in the room, it closes at once; the initiator of a call
@@ -2453,7 +2745,7 @@ async fn leave_call(
     configured(&state)?;
     ensure_role_may_take_part(&auth)?;
     let call = participant_call(&state, &auth, call_id).await?;
-    if call.is_open() {
+    if call.is_open() && !left_from_replaced_browser(&state, call.id, &auth).await? {
         let outcome = lifecycle::record_leave(&state, call.id, auth.user_id, None, Utc::now())
             .await
             .map_err(|error| failed(error, "leave video call"))?;

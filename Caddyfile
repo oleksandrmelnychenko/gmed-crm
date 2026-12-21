@@ -136,9 +136,10 @@
 			header_up -Forwarded
 			transport http {
 				# A long-running upload or download must not be killed by a
-				# default 30s read timeout on the upstream.
-				read_timeout 10m
-				write_timeout 10m
+				# default 30s read timeout on the upstream. Above the 15 min the
+				# browser waits for the upload of a call recording.
+				read_timeout 16m
+				write_timeout 16m
 			}
 		}
 	}

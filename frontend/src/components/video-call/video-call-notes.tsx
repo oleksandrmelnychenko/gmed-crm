@@ -10,11 +10,10 @@ import { useAuth } from "@/lib/auth";
 import { hasCapability } from "@/lib/permissions";
 import {
   VIDEO_CALL_RECORD_TARGETS,
-  addVideoCallClinicalEntry,
   type VideoCallRecordTarget,
 } from "@/lib/video-call/api";
 import { shiftCursor } from "@/lib/video-call/call-notes-merge";
-import { callNotes, type CallNotesState } from "@/lib/video-call/call-notes-store";
+import { callNotes, recordEntryKey, type CallNotesState } from "@/lib/video-call/call-notes-store";
 import { fillVideoCallText, type VideoCallStaffTexts, type VideoCallTexts } from "@/lib/video-call/texts";
 
 import { useCallScreen } from "./use-call-screen";
@@ -32,18 +31,16 @@ type NotesTexts = { texts: VideoCallTexts; staffTexts: VideoCallStaffTexts };
 function RecordTargets({
   field,
   selected,
-  callId,
+  added,
   staffTexts,
 }: {
   field: RefObject<HTMLTextAreaElement | null>;
   /** The selected words; empty without a selection. */
   selected: string;
-  callId: string;
+  added: CallNotesState["added"];
   staffTexts: VideoCallStaffTexts;
 }) {
   const busy = useRef(false);
-  /** What went into the record from which words, so a second press does not add them twice. */
-  const [added, setAdded] = useState<{ text: string; targets: VideoCallRecordTarget[] }>({ text: "", targets: [] });
 
   const add = async (target: VideoCallRecordTarget) => {
     const element = field.current;
@@ -52,8 +49,7 @@ function RecordTargets({
     if (!text || busy.current) return;
     busy.current = true;
     try {
-      await addVideoCallClinicalEntry(callId, target, text);
-      setAdded((before) => ({ text, targets: before.text === text ? [...before.targets, target] : [target] }));
+      await callNotes.addToRecord(target, text);
       toast.success(fillVideoCallText(staffTexts.record_added, { section: staffTexts[`record_${target}`] }));
     } catch {
       toast.error(staffTexts.record_failed);
@@ -67,7 +63,7 @@ function RecordTargets({
       <span className="hidden w-full text-[12px] text-muted-foreground sm:block">{staffTexts.record_to}</span>
       {VIDEO_CALL_RECORD_TARGETS.map((target) => {
         const section = staffTexts[`record_${target}`];
-        const done = selected !== "" && added.text === selected && added.targets.includes(target);
+        const done = selected !== "" && added.includes(recordEntryKey(target, selected));
         return (
           // Around the button, so a press on a disabled one leaves the selection alone too.
           <span key={target} className="relative shrink-0" onMouseDown={(event) => event.preventDefault()}>
@@ -199,7 +195,7 @@ function VideoCallNotesForm({
         className="min-h-0 flex-1 cursor-text touch-auto resize-none bg-background px-3 py-2 text-base text-foreground select-text placeholder:text-muted-foreground focus-visible:outline-none sm:text-sm"
       />
       {mayEditRecord ? (
-        <RecordTargets field={field} selected={ready ? selected : ""} callId={notes.callId} staffTexts={staffTexts} />
+        <RecordTargets field={field} selected={ready ? selected : ""} added={notes.added} staffTexts={staffTexts} />
       ) : null}
       <div
         role="status"

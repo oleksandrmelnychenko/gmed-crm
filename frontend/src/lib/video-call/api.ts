@@ -154,21 +154,38 @@ export interface FetchRecentVideoCallsParams {
   outcome?: string;
   hasRecording?: boolean;
   limit?: number;
+  /** The `next` of the page before. */
+  after?: RecentVideoCallsCursor;
 }
 
-export async function fetchRecentVideoCalls(params?: FetchRecentVideoCallsParams): Promise<RecentVideoCall[]> {
+export interface RecentVideoCallsCursor {
+  before: string;
+  before_id: string;
+}
+
+export interface RecentVideoCallsPage {
+  calls: RecentVideoCall[];
+  /** Where the next page starts; `null` at the end of the list. */
+  next: RecentVideoCallsCursor | null;
+}
+
+export async function fetchRecentVideoCalls(params?: FetchRecentVideoCallsParams): Promise<RecentVideoCallsPage> {
   const query = new URLSearchParams();
   if (params?.search?.trim()) query.set("search", params.search.trim());
   if (params?.scope === "all") query.set("scope", "all");
   if (params?.outcome?.trim()) query.set("outcome", params.outcome.trim());
   if (params?.hasRecording) query.set("has_recording", "true");
   if (params?.limit) query.set("limit", String(params.limit));
+  if (params?.after) {
+    query.set("before", params.after.before);
+    query.set("before_id", params.after.before_id);
+  }
   const suffix = query.toString();
-  const body = await apiFetch<{ calls: RecentVideoCall[] }>(
+  const body = await apiFetch<{ calls: RecentVideoCall[]; next?: RecentVideoCallsCursor | null }>(
     suffix ? `/video-calls/recent?${suffix}` : "/video-calls/recent",
     FRESH,
   );
-  return body.calls;
+  return { calls: body.calls, next: body.next ?? null };
 }
 
 export interface VideoCallPresenceSession {
@@ -253,11 +270,19 @@ export function updateVideoCallMetadata(
   });
 }
 
-/** Adds `text` to the medical record of the call's patient (the server takes the patient from the call). */
-export async function addVideoCallClinicalEntry(id: string, target: VideoCallRecordTarget, text: string): Promise<void> {
+/**
+ * Adds `text` to the medical record of the call's patient (the server takes the patient from the call).
+ * Sending the same `entryId` again writes nothing twice.
+ */
+export async function addVideoCallClinicalEntry(
+  id: string,
+  entryId: string,
+  target: VideoCallRecordTarget,
+  text: string,
+): Promise<void> {
   await apiFetch(`/video-calls/${encodeURIComponent(id)}/clinical-entries`, {
     method: "POST",
-    body: JSON.stringify({ target, text }),
+    body: JSON.stringify({ id: entryId, target, text }),
   });
 }
 
@@ -295,6 +320,8 @@ export function uploadVideoCallRecording(
   blob: Blob,
   durationSeconds?: number,
   requestedAt?: string | null,
+  /** The people the recorder stood still for: in the call without an answer to the request. */
+  pausedFor: readonly string[] = [],
 ): Promise<VideoCallRecording> {
   const form = new FormData();
   const ext = blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm";
@@ -302,10 +329,11 @@ export function uploadVideoCallRecording(
   if (typeof durationSeconds === "number" && Number.isFinite(durationSeconds) && durationSeconds >= 0) {
     form.append("duration_seconds", String(Math.round(durationSeconds)));
   }
+  if (pausedFor.length) form.append("paused_for", JSON.stringify(pausedFor));
   return apiFetch<VideoCallRecording>(`/video-calls/${encodeURIComponent(id)}/recordings${recordingVersion(requestedAt)}`, {
     method: "POST",
     body: form,
-    timeoutMs: 300_000,
+    timeoutMs: 900_000,
   });
 }
 

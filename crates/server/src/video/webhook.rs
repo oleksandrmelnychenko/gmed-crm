@@ -11,6 +11,7 @@
 //! Neither the body, the header nor the room name is logged.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use axum::{
     Extension, Router,
@@ -27,9 +28,12 @@ use uuid::Uuid;
 
 use super::calls::spawn_changed;
 use super::lifecycle::{self, LeaveOutcome};
+use super::reconcile::REMOVAL_REASON;
+use super::{VideoService, access};
 use crate::mail::coded;
 use crate::rate_limit;
 use crate::state::AppState;
+use gmed_domain::role::Role;
 
 const MAX_BODY_BYTES: usize = 64 * 1024;
 
@@ -118,13 +122,24 @@ async fn receive(
     let Ok(event) = serde_json::from_slice::<Event>(&body) else {
         return StatusCode::OK.into_response();
     };
-    if let Some(event_id) = event.id.as_deref()
-        && !video.remember_webhook_event(event_id, now)
-    {
-        return StatusCode::OK.into_response();
+    let mut remembered = None;
+    if let Some(event_id) = event.id.clone() {
+        if !video.remember_webhook_event(&event_id, now) {
+            return StatusCode::OK.into_response();
+        }
+        remembered = Some(RememberedEvent {
+            video: video.clone(),
+            event_id,
+            handled: false,
+        });
     }
-    match handle(&state, event).await {
-        Ok(()) => StatusCode::OK.into_response(),
+    match handle(&state, &video, event).await {
+        Ok(()) => {
+            if let Some(remembered) = remembered.as_mut() {
+                remembered.handled = true;
+            }
+            StatusCode::OK.into_response()
+        }
         Err(error) => {
             tracing::error!(%error, "handle a LiveKit webhook");
             coded(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Failed")
@@ -132,7 +147,23 @@ async fn receive(
     }
 }
 
-async fn handle(state: &AppState, event: Event) -> Result<(), sqlx::Error> {
+/// An event counts as seen only once it was handled: after a failure, or when
+/// LiveKit gave up waiting and the request was dropped, its retry must run.
+struct RememberedEvent {
+    video: Arc<VideoService>,
+    event_id: String,
+    handled: bool,
+}
+
+impl Drop for RememberedEvent {
+    fn drop(&mut self) {
+        if !self.handled {
+            self.video.forget_webhook_event(&self.event_id);
+        }
+    }
+}
+
+async fn handle(state: &AppState, video: &VideoService, event: Event) -> Result<(), sqlx::Error> {
     let Some(room) = event
         .room
         .and_then(|room| room.name)
@@ -151,6 +182,7 @@ async fn handle(state: &AppState, event: Event) -> Result<(), sqlx::Error> {
             };
             // Nothing is written for somebody who is not a participant.
             if lifecycle::record_join(state, call_id, user_id, &session_id, at).await? {
+                remove_if_refused(state, video, call_id, user_id).await?;
                 spawn_changed(state, call_id);
             }
         }
@@ -168,9 +200,50 @@ async fn handle(state: &AppState, event: Event) -> Result<(), sqlx::Error> {
             }
         }
         "room_finished" => {
-            lifecycle::close_finished_call(state, call_id).await?;
+            lifecycle::close_finished_call(state, call_id, Utc::now()).await?;
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// A browser that lost its connection comes back with LiveKit's own token,
+/// without a new `/join`. Whoever may no longer take part (a patient was added
+/// meanwhile, an access was revoked) is disconnected at once instead of at the
+/// next reconcile tick. What fails here is left to that tick.
+async fn remove_if_refused(
+    state: &AppState,
+    video: &VideoService,
+    call_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let mut conn = state.db.acquire().await?;
+    let Some(call) = lifecycle::load_call(&mut conn, call_id).await? else {
+        return Ok(());
+    };
+    let role: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    drop(conn);
+    let may_stay = match role.as_deref().and_then(Role::parse) {
+        Some(role) => access::participant_may_stay(state, &call, user_id, role).await,
+        None => Ok(false),
+    };
+    match may_stay {
+        Ok(true) => {}
+        Ok(false) => match video.remove_participant(&call.room_name, user_id).await {
+            Ok(()) => {
+                lifecycle::record_removal(state, call_id, user_id, REMOVAL_REASON, Utc::now())
+                    .await?;
+            }
+            Err(error) => {
+                tracing::warn!(%call_id, %error, "disconnect a refused video call participant");
+            }
+        },
+        Err(_) => {
+            tracing::warn!(%call_id, "video call access check failed after a join");
+        }
     }
     Ok(())
 }

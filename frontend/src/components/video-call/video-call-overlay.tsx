@@ -143,7 +143,10 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
     screen.isStaff &&
     snapshot.phase === "connected" &&
     meParticipant?.state === "present" &&
-    !isRecordingUploading;
+    !isRecordingUploading &&
+    // The file is in the requester's browser: others stop only once that person is gone.
+    (!recordingRequestedBy || recordingRequestedBy === screen.meId ||
+      participantOf(call, recordingRequestedBy)?.state !== "present");
 
   const toggleDevices = () => {
     if (!devicesOpen) void actions.loadDevices();
@@ -320,11 +323,13 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
             <DeviceSelect
               label={texts.camera}
               devices={snapshot.devices.cameras}
+              inUse={snapshot.devicesInUse?.camera}
               onChange={(id) => void actions.switchDevice("camera", id)}
             />
             <DeviceSelect
               label={texts.mic}
               devices={snapshot.devices.microphones}
+              inUse={snapshot.devicesInUse?.microphone}
               onChange={(id) => void actions.switchDevice("microphone", id)}
             />
             <CallNoiseSelect texts={texts} />
@@ -535,6 +540,7 @@ function CallTileView({ tile, screen, mode, onSelect }: {
       data-tile-mode={mode}
       data-tile-kind={tile.kind}
       data-local={tile.isLocal ? "true" : undefined}
+      data-speaking={camera && tile.micOn && snapshot.speakingIds?.includes(tile.userId) ? "true" : undefined}
       className={cn(
         "relative m-0 overflow-hidden rounded-lg border border-border bg-muted",
         large ? "min-h-0 min-w-0 flex-1 bg-black" : mode === "thumbnail"
@@ -594,18 +600,20 @@ function CallTileView({ tile, screen, mode, onSelect }: {
   );
 }
 
+/** Shows the device really in use: a refused switch leaves it where it was. */
 function DeviceSelect({
   label,
   devices,
+  inUse,
   onChange,
 }: {
   label: string;
   devices: { id: string; label: string }[];
+  inUse: string | undefined;
   onChange: (id: string) => void;
 }) {
-  const [value, setValue] = useState("");
   const options = devices.map((device, index) => ({ value: device.id, label: device.label || `${label} ${index + 1}` }));
-  const current = value || options[0]?.value || "";
+  const current = inUse || options[0]?.value || "";
   return (
     <div className="grid gap-1.5">
       <span className="text-[13px] font-medium text-foreground">{label}</span>
@@ -614,10 +622,7 @@ function DeviceSelect({
         value={current}
         options={options.length > 0 ? options : [{ value: "", label, disabled: true }]}
         disabled={options.length === 0}
-        onValueChange={(next) => {
-          setValue(next);
-          onChange(next);
-        }}
+        onValueChange={onChange}
       />
     </div>
   );

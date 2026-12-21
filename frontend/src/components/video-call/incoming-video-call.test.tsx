@@ -43,4 +43,9 @@ describe("IncomingVideoCallView", () => {
     expect(renderToStaticMarkup(<IncomingVideoCallView screen={makeScreen({ phase: "idle", call: null, incoming: [] })} />)).toBe("");
     expect(renderToStaticMarkup(<IncomingVideoCallView screen={makeScreen({ incoming: [RINGING] })} />)).toBe("");
   });
+
+  it("is shown over the camera check of another call", () => {
+    const html = renderToStaticMarkup(<IncomingVideoCallView screen={makeScreen({ phase: "prejoin", incoming: [RINGING] })} />);
+    expect([...buttonNames(html)].sort()).toEqual(["Ответить", "Отклонить"]);
+  });
 });

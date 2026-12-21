@@ -168,13 +168,13 @@ describe("callSoundFor", () => {
     expect(callSoundFor(makeSnapshot({ phase: "idle", call: null }))).toBeNull();
   });
 
-  it("never_plays_incoming_ringtone_when_phase_is_not_idle", () => {
+  it("never_plays_the_incoming_ringtone_while_entering_or_in_a_call", () => {
     const card = makeCall({ id: "incoming-2" });
     const activeCall = makeCall({ id: "active-1", state: "active" });
     const ringingMine = makeCall({ id: "mine", state: "ringing" });
 
-    // Incoming card is hidden whenever phase !== "idle", so incoming ringtone stays silent.
-    expect(callSoundFor(makeSnapshot({ phase: "prejoin", call: activeCall, incoming: [card] }))).toBeNull();
+    // The camera check of another call still rings; from entering on the card is hidden and silent.
+    expect(callSoundFor(makeSnapshot({ phase: "prejoin", call: activeCall, incoming: [card] }))).toEqual({ kind: "ring", key: "incoming-2" });
     expect(callSoundFor(makeSnapshot({ phase: "connecting", call: activeCall, incoming: [card] }))).toBeNull();
     expect(callSoundFor(makeSnapshot({ phase: "connected", call: activeCall, incoming: [card] }))).toBeNull();
     expect(callSoundFor(makeSnapshot({ phase: "reconnecting", call: activeCall, incoming: [card] }))).toBeNull();

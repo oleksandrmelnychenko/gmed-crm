@@ -324,7 +324,7 @@ describe("local recording lifetime", () => {
     await done;
     await flush();
     expect(upload).toHaveBeenCalledTimes(1);
-    expect(upload).toHaveBeenCalledWith("call-1", expect.any(Blob), 4, "2026-12-13T10:01:00Z");
+    expect(upload).toHaveBeenCalledWith("call-1", expect.any(Blob), 4, "2026-12-13T10:01:00Z", []);
     expect(store.getSnapshot().notice?.kind).toBe("recording_saved");
   });
 
@@ -345,6 +345,95 @@ describe("local recording lifetime", () => {
     expect(handle.setPaused).toHaveBeenCalledWith(true);
     await store.refresh();
     expect(store.getSnapshot().recordingStatus).not.toBe("recording");
+  });
+
+  it("names the people it stood still for in the upload", async () => {
+    const { room, store, handle, upload, server } = await recording();
+    const [approved] = server.active;
+    // A newcomer is first a tile, then a participant who never answers and leaves.
+    room.emit({ type: "tracks", tiles: [{
+      userId: COLLEAGUE.id, key: COLLEAGUE.id + ":camera", isLocal: false, kind: "camera", micOn: true, camOn: true,
+    }] });
+    for (const state of ["present", "left"] as const) {
+      server.active = [{
+        ...approved,
+        participants: [...approved.participants, person(COLLEAGUE, true, state), person(INTERPRETER, true, "invited")],
+        recording: { ...approved.recording!, all_present_consented: state === "left" },
+      }];
+      room.emit({ type: "tracks", tiles: [] });
+      await store.refresh();
+    }
+    expect(handle.setPaused).toHaveBeenLastCalledWith(false);
+    await store.stopRecording();
+    expect(upload.mock.calls[0][4]).toEqual([COLLEAGUE.id]);
+  });
+
+  it("sends the file again after a lost connection and frees the request only then", async () => {
+    const { store, deps, upload, clock } = await recording();
+    upload
+      .mockRejectedValueOnce(new ApiRequestError("offline", { code: "network" }))
+      .mockRejectedValueOnce(new ApiRequestError("slow", { code: "timeout" }))
+      .mockRejectedValueOnce(apiError(502, "bad_gateway"));
+    const done = store.stopRecording();
+    await flush();
+    for (const [index, pause] of [5_000, 10_000, 20_000].entries()) {
+      expect(upload).toHaveBeenCalledTimes(index + 1);
+      expect(store.getSnapshot().recordingStatus).toBe("uploading");
+      expect(store.hasUnsavedRecording?.()).toBe(true);
+      expect(deps.api.cancelVideoCallRecording).not.toHaveBeenCalled();
+      clock.advance(pause - 1);
+      await flush();
+      expect(upload).toHaveBeenCalledTimes(index + 1);
+      clock.advance(1);
+      await flush();
+    }
+    await done;
+    expect(upload).toHaveBeenCalledTimes(4);
+    expect(deps.api.cancelVideoCallRecording).toHaveBeenCalledTimes(1);
+    expect(store.hasUnsavedRecording?.()).toBe(false);
+    expect(store.getSnapshot()).toMatchObject({ recordingStatus: "idle", notice: { kind: "recording_saved" } });
+  });
+
+  it("does not repeat a refused upload", async () => {
+    const { store, deps, upload } = await recording();
+    upload.mockRejectedValue(apiError(403, "video_call_recording_consent_required"));
+    await store.stopRecording();
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(deps.api.cancelVideoCallRecording).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().notice?.kind).toBe("recording_failed");
+  });
+
+  it("names a person who came in during the upload and tries that refusal once more", async () => {
+    const { store, server, upload } = await recording();
+    const [approved] = server.active;
+    // The consent of the other person is gone too: that one was recorded and is never named.
+    server.active = [{
+      ...approved,
+      participants: [
+        person(STAFF_ME, true, "left"),
+        person(STAFF_CALLER, true, "present"),
+        person(COLLEAGUE, true, "present"),
+        { ...person(INTERPRETER, true, "present"), recording_consent: "declined" },
+      ],
+    }];
+    upload.mockRejectedValue(apiError(403, "video_call_recording_consent_required"));
+    await store.leave();
+    await flush();
+    expect(upload.mock.calls.map((call) => call[4])).toEqual([[], [COLLEAGUE.id]]);
+    expect(store.getSnapshot().notice?.kind).toBe("recording_failed");
+  });
+
+  it("drops a pending upload on sign-out", async () => {
+    const { store, deps, upload, clock } = await recording();
+    upload.mockRejectedValue(new ApiRequestError("offline", { code: "network" }));
+    const done = store.stopRecording();
+    await flush();
+    store.reset();
+    clock.advance(60_000);
+    await done;
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(deps.api.cancelVideoCallRecording).not.toHaveBeenCalled();
+    expect(store.hasUnsavedRecording?.()).toBe(false);
   });
 
   it("does not submit media after the consent request was withdrawn", async () => {
@@ -1987,6 +2076,166 @@ describe("video call store", () => {
 
     expect(context.store.getSnapshot().phase).toBe("idle");
     expect(context.store.getSnapshot().notice).toEqual({ kind: "appointment_changed" });
+  });
+});
+
+describe("two calls, devices and page leave", () => {
+  const other = () => makeCall({ id: "call-2", initiator_user_id: COLLEAGUE.id,
+    participants: [person(COLLEAGUE, true, "present"), person(STAFF_ME, true, "invited")] });
+
+  it("a call rings during the camera check of another, and answering it declines the first", async () => {
+    const context = setup({ active: [makeCall()] });
+    await context.store.refresh();
+    await context.store.openPrejoin("call-1");
+    context.server.active = [makeCall(), other()];
+    await context.store.refresh();
+    expect(context.store.getSnapshot()).toMatchObject({ phase: "prejoin", call: { id: "call-1" }, incoming: [{ id: "call-2" }] });
+
+    await context.store.openPrejoin("call-2");
+    await flush();
+    expect(context.store.getSnapshot()).toMatchObject({ phase: "prejoin", call: { id: "call-2" }, incoming: [] });
+    expect(context.api.declineVideoCall.mock.calls).toEqual([["call-1"]]);
+    expect(context.api.leaveVideoCall).not.toHaveBeenCalled();
+  });
+
+  it("dismissing the second call keeps the camera check", async () => {
+    const context = setup({ active: [makeCall(), other()] });
+    await context.store.refresh();
+    await context.store.openPrejoin("call-1");
+    await context.store.decline("call-2");
+    expect(context.store.getSnapshot()).toMatchObject({ phase: "prejoin", call: { id: "call-1" }, incoming: [] });
+    expect(context.api.declineVideoCall.mock.calls).toEqual([["call-2"]]);
+  });
+
+  it("nothing rings while entering, and it rings again when the entry fails", async () => {
+    const opened = deferred<undefined>();
+    const context = setup({
+      active: [makeCall()],
+      onRoom: (room) => room.setMicrophone.mockImplementation(() => opened.promise),
+    });
+    await context.store.openPrejoin("call-1");
+    const entering = context.store.enter({ mic: true, cam: false });
+    await flush();
+    context.server.active = [makeCall(), other()];
+    await context.store.refresh();
+    expect(context.store.getSnapshot()).toMatchObject({ phase: "prejoin", incoming: [] });
+    opened.reject(new DOMException("denied", "NotAllowedError"));
+    await entering;
+    expect(context.store.getSnapshot()).toMatchObject({ error: "device_denied", incoming: [{ id: "call-2" }] });
+  });
+
+  it("after a dropped call the camera check of another call is declined, not left", async () => {
+    const context = setup({ active: [makeCall()] });
+    const room = await connected(context);
+    context.server.active = [makeCall({ state: "active" }), other()];
+    room.emit({ type: "connection", state: "disconnected", reason: "SIGNAL_CLOSE" });
+    await flush();
+    await flush();
+    await context.store.openPrejoin("call-2");
+    await context.store.leave();
+    expect(context.api.declineVideoCall.mock.calls).toEqual([["call-2"]]);
+    expect(context.api.leaveVideoCall).not.toHaveBeenCalled();
+  });
+
+  it("shows the microphone and camera the room reports after joining", async () => {
+    const context = setup({
+      active: [makeCall()],
+      onRoom: (room) => room.connect.mockImplementation(async () => {
+        room.emit({ type: "local", micOn: false, camOn: true, sharing: false, cameraId: "cam-2" });
+      }),
+    });
+    await connected(context);
+    expect(context.store.getSnapshot()).toMatchObject({
+      micOn: false, camOn: true, devicesInUse: { camera: "cam-2" }, notice: { kind: "device_denied" },
+    });
+  });
+
+  it("a drop while connecting is no connected call", async () => {
+    const context = setup({
+      active: [makeCall()],
+      onRoom: (room) => room.connect.mockImplementation(async () => {
+        room.emit({ type: "connection", state: "disconnected", reason: "SIGNAL_CLOSE" });
+      }),
+    });
+    await context.store.openPrejoin("call-1");
+    await context.store.enter({ mic: true, cam: true });
+    expect(context.store.getSnapshot()).toMatchObject({ phase: "prejoin", error: "connect_failed", micOn: false });
+    expect(context.rooms[0].disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("a refused switch keeps the device in use and is said every time", async () => {
+    const context = setup({ active: [makeCall()] });
+    const room = await connected(context);
+    await context.store.switchDevice("camera", "cam-1");
+    expect(context.store.getSnapshot().devicesInUse?.camera).toBe("cam-1");
+    room.switchDevice.mockRejectedValue(new DOMException("busy", "NotReadableError"));
+    const notices = new Set<unknown>();
+    for (let press = 0; press < 2; press += 1) {
+      await context.store.switchDevice("camera", "cam-2");
+      notices.add(context.store.getSnapshot().notice);
+    }
+    expect([...notices]).toEqual([{ kind: "device_denied" }, { kind: "device_denied" }]);
+    expect(context.store.getSnapshot().devicesInUse?.camera).toBe("cam-1");
+    await context.store.toggleCam();
+    await context.store.toggleCam();
+    expect(room.setCamera).toHaveBeenLastCalledWith(true, "cam-1");
+  });
+
+  it("says when the browser refuses the microphone during a call, not when it is switched off", async () => {
+    const context = setup({ active: [makeCall()] });
+    await context.store.openPrejoin("call-1");
+    await context.store.enter({ mic: false, cam: false });
+    expect(context.store.getSnapshot().notice).toBeNull();
+    context.rooms[0].setMicrophone.mockRejectedValueOnce(new DOMException("denied", "NotAllowedError"));
+    await context.store.toggleMic();
+    expect(context.store.getSnapshot()).toMatchObject({ micOn: false, notice: { kind: "device_denied" } });
+  });
+
+  it("leaving the page hangs up here and a page brought back offers the call again", async () => {
+    const context = setup({ active: [makeCall()] });
+    const room = await connected(context);
+    context.store.pageLeft();
+    expect(room.disconnect).toHaveBeenCalledTimes(1);
+    expect(context.store.getSnapshot()).toMatchObject({ phase: "idle", call: null, micOn: false, camOn: false });
+    expect(context.api.leaveVideoCall).not.toHaveBeenCalled();
+    context.server.active = [makeCall({ state: "active" })];
+    await context.store.refresh();
+    expect(context.store.getSnapshot().resumable?.id).toBe("call-1");
+  });
+
+  it("leaving the page keeps a camera check that has no room yet", async () => {
+    const context = setup({ active: [makeCall()] });
+    await context.store.openPrejoin("call-1");
+    context.store.pageLeft();
+    expect(context.store.getSnapshot().phase).toBe("prejoin");
+  });
+
+  it("the shown speaker changes only after somebody else really speaks", async () => {
+    const context = setup({ active: [makeCall()] });
+    const room = await connected(context);
+    const speaker = () => context.store.getSnapshot().speakerId;
+    room.emit({ type: "speakers", userIds: [STAFF_ME.id, "a"] });
+    expect(speaker()).toBe("a");
+    expect(context.store.getSnapshot().speakingIds).toEqual(["a", STAFF_ME.id]);
+    room.emit({ type: "speakers", userIds: ["b"] });
+    context.clock.advance(400);
+    room.emit({ type: "speakers", userIds: ["a"] });
+    context.clock.advance(2_000);
+    expect(speaker()).toBe("a");
+    room.emit({ type: "speakers", userIds: ["b"] });
+    context.clock.advance(800);
+    expect(speaker()).toBe("b");
+    room.emit({ type: "speakers", userIds: [] });
+    expect(speaker()).toBe("b");
+  });
+
+  it("warns five minutes before the server's four hours are over", async () => {
+    const context = setup({ active: [makeCall({ created_at: new Date(1_000_000).toISOString() })] });
+    await connected(context);
+    context.clock.advance(4 * 60 * 60_000 - 5 * 60_000 - 1);
+    expect(context.store.getSnapshot().notice).toBeNull();
+    context.clock.advance(1);
+    expect(context.store.getSnapshot().notice).toEqual({ kind: "ending_soon" });
   });
 });
 

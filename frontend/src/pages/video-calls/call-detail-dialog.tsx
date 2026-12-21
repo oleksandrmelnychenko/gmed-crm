@@ -43,7 +43,7 @@ export interface VideoCallDetailDialogProps {
   callId: string | null;
   onClose: () => void;
   onChanged: () => void;
-  onCallAgain?: (userIds: string[], patientId: string | null) => void;
+  onCallAgain?: (userIds: string[], patientId: string | null, leadId: string | null) => void;
   canCallAgain: boolean;
   meId: string | null;
   lang: "ru" | "de";
@@ -590,7 +590,7 @@ export function VideoCallDetailDialog({
                   onClick={() => {
                     const start = () => {
                       onClose();
-                      onCallAgain(otherUserIds, details.patient_id);
+                      onCallAgain(otherUserIds, details.patient_id, details.lead_id ?? null);
                     };
                     if (dirty) void handleSaveMetadata(start);
                     else start();

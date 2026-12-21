@@ -1,11 +1,14 @@
 import type {
   ExternalE2EEKeyProvider,
   LocalAudioTrack,
+  LocalTrack,
   LocalVideoTrack,
   Participant,
   RemoteTrack,
+  RemoteVideoTrack,
   Room,
   Track,
+  TrackPublishOptions,
 } from "livekit-client";
 
 import { createMicNoise } from "./noise/mic-noise";
@@ -41,7 +44,17 @@ export type CallRoomEvent =
       /** For `disconnected`: `taken_over`, `removed`, or another LiveKit `DisconnectReason` name. */
       reason?: string;
     }
-  | { type: "local"; micOn: boolean; camOn: boolean; sharing: boolean }
+  | {
+      type: "local";
+      micOn: boolean;
+      camOn: boolean;
+      sharing: boolean;
+      /** The devices really in use; absent while that device is not taken. */
+      cameraId?: string;
+      microphoneId?: string;
+    }
+  /** Who is speaking now, the loudest first. */
+  | { type: "speakers"; userIds: string[] }
   /** The browser blocks sound until the person interacts (`startAudio`). */
   | { type: "audio"; blocked: boolean }
   /** Browser-to-browser E2EE media encryption state. */
@@ -63,6 +76,12 @@ export interface CallRoom {
   attach(trackKey: string, element: HTMLMediaElement): () => void;
   /** Live decrypted local + remote media tracks for consented client-side recording. */
   getMediaStreams?(allowed: (userId: string) => boolean): RoomMediaStreams;
+  /**
+   * While recording: the pictures of these people keep coming although their
+   * tiles are hidden, collapsed or in a background tab. Called again whenever
+   * tracks may have changed; `() => false` gives everything back.
+   */
+  keepVideoFlowing?(wanted: (userId: string) => boolean): void;
 }
 
 export type CallDevice = { id: string; label: string };
@@ -131,6 +150,9 @@ export async function createLivekitRoom(): Promise<CallRoom> {
     adaptiveStream: true,
     dynacast: true,
     stopLocalTrackOnUnpublish: true,
+    // LiveKit would hang up on `beforeunload` already, also when the person
+    // then chooses to stay; the provider leaves on `pagehide` instead.
+    disconnectOnPageLeave: false,
     ...(e2ee ? { e2ee } : {}),
   };
   const room = new lk.Room(roomOptions);
@@ -143,12 +165,20 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
   const attached = new Map<string, Set<HTMLMediaElement>>();
   const bound = new Map<HTMLMediaElement, Track>();
   const audioElements = new Map<RemoteTrack, HTMLMediaElement[]>();
+  /** The viewers `keepVideoFlowing` added to remote pictures. */
+  const heldVideo = new Map<RemoteVideoTrack, Parameters<RemoteVideoTrack["observeElementInfo"]>[0]>();
   let audioBox: HTMLDivElement | null = null;
   let connected = false;
   let closed = false;
   // Devices taken before `connect`; published once the room is connected.
   let heldMic: LocalAudioTrack | null = null;
   let heldCam: LocalVideoTrack | null = null;
+  /** Own tracks being published: LiveKit does not stop these on a disconnect. */
+  const publishing = new Set<LocalTrack>();
+  /** Ends the wait for a publication when the room goes away meanwhile. */
+  let roomGone: () => void = () => undefined;
+  /** The device chosen in this call, for a muted microphone that has not moved to it yet. */
+  let wantedMic: string | undefined;
 
   const micNoise = createMicNoise(() => {
     if (closed) return undefined;
@@ -220,13 +250,23 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
     return list;
   };
 
+  /** The device behind the own track (the track itself may be the noise filter's output). */
+  const deviceOf = (source: Track.Source): string | undefined => {
+    const track = room.localParticipant.getTrackPublication(source)?.track as LocalTrack | undefined;
+    return track?.getSourceTrackSettings?.().deviceId || undefined;
+  };
+
   const localState = () => {
-    if (!connected) return { micOn: heldMic !== null, camOn: heldCam !== null, sharing: false };
     const local = room.localParticipant;
+    const micOn = local.isMicrophoneEnabled;
+    const cameraId = deviceOf(Source.Camera);
+    const microphoneId = micOn ? deviceOf(Source.Microphone) : (wantedMic ?? deviceOf(Source.Microphone));
     return {
-      micOn: local.isMicrophoneEnabled,
+      micOn,
       camOn: Boolean(local.getTrackPublication(Source.Camera)?.track) && local.isCameraEnabled,
       sharing: local.isScreenShareEnabled,
+      ...(cameraId ? { cameraId } : {}),
+      ...(microphoneId ? { microphoneId } : {}),
     };
   };
 
@@ -282,6 +322,14 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
       sync();
     })
     .on("localTrackUnpublished", sync)
+    // Also when LiveKit falls back to another device (the chosen one was unplugged).
+    .on("activeDeviceChanged", (kind, deviceId) => {
+      if (kind === "audioinput") wantedMic = deviceId;
+      sync();
+    })
+    .on("activeSpeakersChanged", (speakers) => {
+      if (!closed) emit({ type: "speakers", userIds: speakers.map((speaker) => speaker.identity) });
+    })
     .on("audioPlaybackChanged", emitAudio)
     .on("reconnecting", () => emit({ type: "connection", state: "reconnecting" }))
     .on("signalReconnecting", () => emit({ type: "connection", state: "reconnecting" }))
@@ -293,6 +341,7 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
     .on("disconnected", (reason) => {
       if (closed) return;
       connected = false;
+      roomGone();
       emit({ type: "connection", state: "disconnected", reason: disconnectReason(lk, reason) });
     });
 
@@ -301,6 +350,44 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
     heldCam?.stop();
     heldMic = null;
     heldCam = null;
+  };
+
+  /** Publishes an own track; one that is not wanted any more releases its device at once. */
+  const publishOwn = async (track: LocalTrack, options?: TrackPublishOptions) => {
+    if (closed) {
+      track.stop();
+      return;
+    }
+    publishing.add(track);
+    try {
+      await room.localParticipant.publishTrack(track, options);
+      if (closed) track.stop();
+    } catch (error) {
+      track.stop();
+      throw error;
+    } finally {
+      publishing.delete(track);
+    }
+  };
+
+  const isConnected = () => connected;
+
+  /** After a refused switch: the device used before, or shown as off when it is gone too. */
+  const returnToDevice = async (
+    kind: "camera" | "microphone",
+    mediaKind: MediaDeviceKind,
+    previous: string | undefined,
+  ) => {
+    if (!isConnected()) return;
+    const local = room.localParticipant;
+    try {
+      if (!previous) throw new Error("no_previous_device");
+      await room.switchActiveDevice(mediaKind, previous);
+    } catch {
+      const camera = local.getTrackPublication(Source.Camera)?.track;
+      if (kind === "microphone") await local.setMicrophoneEnabled(false).catch(() => undefined);
+      else if (camera) await local.unpublishTrack(camera as LocalVideoTrack, true).catch(() => undefined);
+    }
   };
 
   return {
@@ -328,19 +415,21 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
       const held = [heldMic, heldCam].filter((track): track is LocalAudioTrack | LocalVideoTrack => track !== null);
       heldMic = null;
       heldCam = null;
+      const gone = new Promise<void>((resolve) => {
+        roomGone = resolve;
+      });
       for (const track of held) {
-        if (closed) {
+        // The room went away meanwhile: the device must not stay open.
+        if (!isConnected()) {
           track.stop();
           continue;
         }
-        try {
-          await room.localParticipant.publishTrack(track);
-          // Disconnected while publishing: the device must not stay open.
-          if (closed) track.stop();
-        } catch {
-          track.stop();
-        }
+        await Promise.race([publishOwn(track).catch(() => undefined), gone]);
+        if (!isConnected()) track.stop();
       }
+      roomGone = () => undefined;
+      if (closed) return;
+      if (!isConnected()) throw new Error("room_dropped");
       emit({ type: "connection", state: "connected" });
       emitAudio();
       sync();
@@ -349,8 +438,10 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
     async disconnect() {
       closed = true;
       connected = false;
+      roomGone();
       micNoise.close();
       stopHeld();
+      for (const track of publishing) track.stop();
       for (const [element, track] of bound) track.detach(element);
       bound.clear();
       attached.clear();
@@ -399,7 +490,13 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
       }
       const local = room.localParticipant;
       if (on) {
-        await local.setCameraEnabled(true, deviceId ? { deviceId } : undefined);
+        if (local.getTrackPublication(Source.Camera)?.track) {
+          await local.setCameraEnabled(true, deviceId ? { deviceId } : undefined);
+        } else {
+          // Taken first, published second: hung up in between, it is stopped here.
+          const tracks = await local.createTracks({ video: deviceId ? { deviceId } : true });
+          await Promise.all(tracks.map((track) => publishOwn(track)));
+        }
       } else {
         // Muting would keep the device open; unpublishing with stop turns the light off.
         const track = local.getTrackPublication(Source.Camera)?.track;
@@ -415,14 +512,27 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
       } else {
         // LiveKit treats 0 × 0 as the native surface size. Avoid downscaling
         // text before encoding, including a high-DPI window or a portrait display.
-        await room.localParticipant.setScreenShareEnabled(
-          true,
-          { audio: true, resolution: { width: 0, height: 0 }, contentHint: "detail" },
-          {
-            screenShareEncoding: { maxBitrate: 8_000_000, maxFramerate: 30, priority: "medium" },
-            degradationPreference: "maintain-resolution",
-          },
+        const tracks = await room.localParticipant.createScreenTracks({
+          audio: true,
+          resolution: { width: 0, height: 0 },
+          contentHint: "detail",
+        });
+        // Hung up while the picker was open: `publishOwn` stops what was picked.
+        const results = await Promise.allSettled(
+          tracks.map((track) =>
+            publishOwn(track, {
+              screenShareEncoding: { maxBitrate: 8_000_000, maxFramerate: 30, priority: "medium" },
+              degradationPreference: "maintain-resolution",
+            }),
+          ),
         );
+        const failed = results.find((result) => result.status === "rejected");
+        if (failed) {
+          for (const track of tracks) track.stop();
+          if (isConnected()) await room.localParticipant.setScreenShareEnabled(false).catch(() => undefined);
+          sync();
+          throw failed.reason;
+        }
       }
       sync();
     },
@@ -434,8 +544,23 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
         await held?.setDeviceId(deviceId);
         return;
       }
-      await room.switchActiveDevice(kind === "camera" ? "videoinput" : "audioinput", deviceId);
-      sync();
+      const mediaKind = kind === "camera" ? "videoinput" : "audioinput";
+      const previous = deviceOf(kind === "camera" ? Source.Camera : Source.Microphone);
+      try {
+        let switched: boolean;
+        try {
+          switched = await room.switchActiveDevice(mediaKind, deviceId);
+        } catch (error) {
+          // LiveKit stopped the old device before it asked for the new one.
+          await returnToDevice(kind, mediaKind, previous);
+          throw error;
+        }
+        if (!switched) throw new Error("device_not_switched");
+        if (kind === "microphone") wantedMic = deviceId;
+      } finally {
+        // The device in use is reported either way, also after a refusal.
+        sync();
+      }
     },
 
     async startAudio() {
@@ -467,6 +592,42 @@ function wrapRoom(lk: LivekitModule, room: Room, e2ee: E2eeContext | null): Call
         bound.get(element)?.detach(element);
         bound.delete(element);
       };
+    },
+
+    keepVideoFlowing(wanted) {
+      const current = new Set<RemoteVideoTrack>();
+      if (connected && !closed) {
+        for (const participant of room.remoteParticipants.values()) {
+          if (!wanted(participant.identity)) continue;
+          for (const source of [Source.Camera, Source.ScreenShare]) {
+            const track = participant.getTrackPublication(source)?.track;
+            if (track && "observeElementInfo" in track) current.add(track as RemoteVideoTrack);
+          }
+        }
+      }
+      for (const [track, info] of heldVideo) {
+        if (current.has(track)) continue;
+        track.stopObservingElementInfo(info);
+        heldVideo.delete(track);
+      }
+      for (const track of current) {
+        if (heldVideo.has(track)) continue;
+        // A viewer LiveKit counts like one more video element. Only picture-in-picture
+        // also counts in a background tab, where every other element is paused.
+        const screen = track.source === Source.ScreenShare;
+        const info: Parameters<RemoteVideoTrack["observeElementInfo"]>[0] = {
+          element: {},
+          width: () => (screen ? 1280 : 640),
+          height: () => (screen ? 720 : 360),
+          visible: true,
+          pictureInPicture: true,
+          visibilityChangedAt: undefined,
+          observe: () => undefined,
+          stopObserving: () => undefined,
+        };
+        heldVideo.set(track, info);
+        track.observeElementInfo(info);
+      }
     },
 
     getMediaStreams(allowed) {
@@ -528,12 +689,13 @@ export async function listCallDevices(): Promise<{ cameras: CallDevice[]; microp
 /** The own picture before any room exists; `stop` releases the camera. */
 export async function openCameraPreview(
   deviceId?: string,
-): Promise<{ attach(element: HTMLVideoElement): () => void; stop(): void }> {
+): Promise<{ deviceId?: string; attach(element: HTMLVideoElement): () => void; stop(): void }> {
   const stream = await navigator.mediaDevices.getUserMedia({
     video: deviceId ? { deviceId: { exact: deviceId } } : true,
     audio: false,
   });
   return {
+    deviceId: stream.getVideoTracks?.()[0]?.getSettings?.().deviceId,
     attach(element) {
       element.muted = true;
       element.srcObject = stream;
@@ -548,7 +710,15 @@ export async function openCameraPreview(
   };
 }
 
-/** False where the browser cannot capture the screen (phones). */
+/**
+ * False where the browser cannot capture the screen. Phones and tablets are
+ * excluded by name: Chrome on Android has `getDisplayMedia` but always
+ * refuses, and an iPad calls itself a Mac (told apart by its touch screen).
+ */
 export function canShareScreen(): boolean {
-  return typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getDisplayMedia === "function";
+  if (typeof navigator === "undefined" || typeof navigator.mediaDevices?.getDisplayMedia !== "function") return false;
+  const { userAgentData } = navigator as Navigator & { userAgentData?: { mobile?: boolean } };
+  const agent = navigator.userAgent ?? "";
+  if (userAgentData?.mobile || /Android|iPhone|iPad|iPod|Mobile/i.test(agent)) return false;
+  return !(/Macintosh/i.test(agent) && navigator.maxTouchPoints > 1);
 }

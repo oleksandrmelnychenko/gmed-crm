@@ -85,6 +85,7 @@ const storeHarness = vi.hoisted(() => {
     stopRecording: vi.fn(noop),
     leave: vi.fn(noop),
     endForAll: vi.fn(noop),
+    pageLeft: vi.fn(),
     reset: vi.fn(),
   };
   return {
@@ -167,6 +168,39 @@ describe("automatic updates during a call", () => {
     } finally {
       root.unmount();
     }
+  });
+});
+
+describe("leaving the page", () => {
+  it("hangs up on pagehide only and asks the server again when the page comes back", () => {
+    const root = mountElement(<VideoCallProvider><div /></VideoCallProvider>);
+    const added = vi.mocked(window.addEventListener).mock.calls as unknown as [string, (event: unknown) => void][];
+    const fire = (name: string, event: unknown = {}) => {
+      for (const [type, listener] of added) if (type === name) listener(event);
+    };
+    fire("beforeunload");
+    expect(storeHarness.store.pageLeft).not.toHaveBeenCalled();
+    fire("pagehide", { persisted: true });
+    expect(storeHarness.store.pageLeft).toHaveBeenCalledOnce();
+    vi.mocked(storeHarness.store.refresh).mockClear();
+    fire("pageshow", { persisted: false });
+    expect(storeHarness.store.refresh).not.toHaveBeenCalled();
+    fire("pageshow", { persisted: true });
+    expect(storeHarness.store.refresh).toHaveBeenCalledOnce();
+    root.unmount();
+  });
+
+  it("re-reads the devices when one is plugged in during a call", () => {
+    const media = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    vi.stubGlobal("navigator", { mediaDevices: media });
+    const root = mountElement(<VideoCallProvider><div /></VideoCallProvider>);
+    expect(media.addEventListener).not.toHaveBeenCalled();
+    storeHarness.setSnapshot(makeSnapshot({ phase: "connected" }));
+    expect(media.addEventListener).toHaveBeenCalledWith("devicechange", expect.any(Function));
+    (media.addEventListener.mock.calls[0]![1] as () => void)();
+    expect(storeHarness.store.loadDevices).toHaveBeenCalledOnce();
+    root.unmount();
+    expect(media.removeEventListener).toHaveBeenCalledOnce();
   });
 });
 

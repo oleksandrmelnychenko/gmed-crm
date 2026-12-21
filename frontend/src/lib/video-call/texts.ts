@@ -46,6 +46,8 @@ export interface VideoCallTexts {
   reconnecting: string;
   device_denied: string;
   camera_missing: string;
+  /** Five minutes before the server's limit for one call. */
+  ending_soon: string;
   connect_failed: string;
   call_full: string;
   appointment_outside_window: string;
@@ -125,6 +127,7 @@ const RU: VideoCallTexts = {
   reconnecting: "Соединение восстанавливается",
   device_denied: "Браузер не дал доступ к камере или микрофону",
   camera_missing: "Камера не найдена",
+  ending_soon: "Звонок скоро завершится: не дольше 4 часов",
   connect_failed: "Не удалось подключиться к звонку",
   call_full: "В звонке уже 6 участников",
   appointment_outside_window: "Звонок доступен за 15 минут до начала и в течение 60 минут после окончания приёма",
@@ -197,6 +200,7 @@ const DE: VideoCallTexts = {
   reconnecting: "Verbindung wird wiederhergestellt",
   device_denied: "Der Browser hat keinen Zugriff auf Kamera oder Mikrofon erlaubt",
   camera_missing: "Keine Kamera gefunden",
+  ending_soon: "Der Anruf endet bald: höchstens 4 Stunden",
   connect_failed: "Verbindung zum Anruf fehlgeschlagen",
   call_full: "Im Anruf sind bereits 6 Teilnehmer",
   appointment_outside_window: "Der Anruf ist ab 15 Minuten vor Beginn bis 60 Minuten nach Ende des Termins möglich",
@@ -269,6 +273,7 @@ const EN: VideoCallTexts = {
   reconnecting: "Reconnecting",
   device_denied: "The browser did not allow access to the camera or microphone",
   camera_missing: "No camera found",
+  ending_soon: "The call will end soon: 4 hours at most",
   connect_failed: "Could not connect to the call",
   call_full: "The call already has 6 participants",
   appointment_outside_window: "The call is available from 15 minutes before the start until 60 minutes after the appointment ends",
@@ -341,6 +346,7 @@ const ES: VideoCallTexts = {
   reconnecting: "Restableciendo la conexión",
   device_denied: "El navegador no ha permitido el acceso a la cámara o al micrófono",
   camera_missing: "No se ha encontrado ninguna cámara",
+  ending_soon: "La llamada terminará pronto: máximo 4 horas",
   connect_failed: "No se ha podido conectar a la llamada",
   call_full: "La llamada ya tiene 6 participantes",
   appointment_outside_window: "La llamada está disponible desde 15 minutos antes del inicio hasta 60 minutos después del fin de la cita",
@@ -423,6 +429,7 @@ export interface VideoCallStaffTexts {
   call_again: string;
   delete_call: string;
   delete_call_confirm: string;
+  show_more: string;
   call_deleted: string;
   call_details: string;
   call_title: string;
@@ -504,7 +511,8 @@ const STAFF_RU: VideoCallStaffTexts = {
   open_details: "Открыть",
   call_again: "Перезвонить",
   delete_call: "Удалить звонок",
-  delete_call_confirm: "Удалить этот звонок и все его зашифрованные записи навсегда?",
+  delete_call_confirm: "Удалить звонок навсегда вместе с записью, чатом и заметками?",
+  show_more: "Показать ещё",
   call_deleted: "Звонок удалён",
   call_details: "Карточка звонка",
   call_title: "Тема звонка",
@@ -584,7 +592,8 @@ const STAFF_DE: VideoCallStaffTexts = {
   open_details: "Öffnen",
   call_again: "Erneut anrufen",
   delete_call: "Anruf löschen",
-  delete_call_confirm: "Diesen Anruf und alle verschlüsselten Aufnahmen dauerhaft löschen?",
+  delete_call_confirm: "Anruf mit Aufnahme, Chat und Notizen endgültig löschen?",
+  show_more: "Mehr anzeigen",
   call_deleted: "Anruf gelöscht",
   call_details: "Anrufdetails",
   call_title: "Thema des Anrufs",

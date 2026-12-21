@@ -8,6 +8,7 @@ import {
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { useLang } from "@/lib/i18n";
 import { ApiRequestError } from "@/lib/api";
+import { formatAppDateTime } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
 import { usePortalPatientId } from "@/lib/portal-patient-context";
 import { videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
@@ -19,8 +20,6 @@ import {
 
 const CHANGED = "gmed:conference-chat-changed";
 const notify = () => window.dispatchEvent(new Event(CHANGED));
-const stamp = (value: string, lang: VideoCallLang) =>
-  new Date(value).toLocaleString(lang, { dateStyle: "short", timeStyle: "short" });
 
 type Identity = { lang: VideoCallLang; myId: string };
 
@@ -117,7 +116,7 @@ export function ConferenceList({ lang, myId, search, activeId, onOpen }: Identit
             <span className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/10 text-primary"><Users className="size-5" /></span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium" title={title}>{title}</span>
-              <span className="block truncate text-xs text-muted-foreground">{stamp(g.created_at, lang)}</span>
+              <span className="block truncate text-xs text-muted-foreground">{formatAppDateTime(g.created_at)}</span>
             </span>
             {g.unread > 0 && <span className="rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">{g.unread}</span>}
           </button>
@@ -458,7 +457,7 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
               )}
               {m.attachment_deleted && <p className="text-xs italic opacity-80">{t.deleted}</p>}
               {m.text && <p className="select-text text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>}
-              <time className="mt-0.5 block text-right text-[10px] opacity-80" dateTime={m.created_at}>{stamp(m.created_at, lang)}</time>
+              <time className="mt-0.5 block text-right text-[10px] opacity-80" dateTime={m.created_at}>{formatAppDateTime(m.created_at)}</time>
             </article>
           );
         })}

@@ -3000,6 +3000,7 @@ async fn a_signed_webhook_records_presence_and_makes_the_call_active() {
     assert_eq!(view["state"], "active");
 
     // The room finished: two people were in it, so the call was completed.
+    test.livekit.remove_room(&room);
     let finished = room_event("room_finished", &room);
     assert_eq!(send_webhook(&test.app, &finished).await, StatusCode::OK);
     assert_eq!(
@@ -3263,6 +3264,7 @@ async fn a_late_leave_of_a_replaced_connection_keeps_the_person_present_and_the_
         let patient = seed_patient(&test.pool, test.admin_id, &tag).await;
         seed_patient_assignment(&test.pool, patient, identity, test.admin_id).await;
         seed_patient_assignment(&test.pool, patient, portal, test.admin_id).await;
+        let manager_bearer = sign_in(&test.pool, identity, "patient_manager").await;
         // A call that rings: the manager is in it, the patient not yet.
         let call_id: Uuid = sqlx::query_scalar(
             "INSERT INTO video_calls (room_name, kind, patient_id, created_by, staff_joined_at)
@@ -3318,7 +3320,6 @@ async fn a_late_leave_of_a_replaced_connection_keeps_the_person_present_and_the_
             0,
             "{case_name}"
         );
-        let manager_bearer = sign_in(&test.pool, identity, "patient_manager").await;
         let view = view_of(&test.app, &manager_bearer, call_id).await;
         assert_eq!(view["state"], "ringing", "{case_name}");
         assert_eq!(participant_state(&view, identity), "present", "{case_name}");
@@ -4421,4 +4422,45 @@ async fn a_participant_with_an_unreadable_role_is_not_taken_for_a_stranger() {
             .is_empty()
     );
     assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+}
+
+#[tokio::test]
+async fn a_webhook_event_whose_handling_failed_is_handled_on_livekits_retry() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-hook-retry").await;
+    let (call_id, room) = rung_call(&test, &case).await;
+    refuse_presence_writes_of_unwritable_sessions(&test.pool).await;
+    let joined = participant_event(
+        "participant_joined",
+        &room,
+        &case.manager.to_string(),
+        "PA_unwritable_retry",
+        Utc::now(),
+    );
+    assert_eq!(
+        send_webhook(&test.app, &joined).await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert!(presence(&test.pool, call_id).await.is_empty());
+
+    sqlx::query("DROP TRIGGER test_refuse_unwritable_presence ON video_call_presence")
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    assert_eq!(send_webhook(&test.app, &joined).await, StatusCode::OK);
+    assert_eq!(
+        presence(&test.pool, call_id).await,
+        vec![(case.manager, "PA_unwritable_retry".to_string(), true)]
+    );
+
+    // Handled once, the same event is ignored: it would write the row again.
+    sqlx::query("DELETE FROM video_call_presence WHERE call_id = $1")
+        .bind(call_id)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    assert_eq!(send_webhook(&test.app, &joined).await, StatusCode::OK);
+    assert!(presence(&test.pool, call_id).await.is_empty());
 }
