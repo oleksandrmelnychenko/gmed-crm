@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { LoaderCircle, Plus, RefreshCw, Wallet } from "lucide-react";
+import { Gauge, LoaderCircle, Plus, RefreshCw, Wallet } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -39,6 +39,7 @@ import {
 import { ConciergeTaskManager } from "./task-manager";
 import { ConciergeDialogBody, ConciergeDialogHeader, conciergeDialogContentClassName } from "./dialog-layout";
 import { MyExpensesPanel } from "./my-expenses-panel";
+import { ConciergeWorkReportDialog } from "./work-report-dialog";
 import { QuickExpenseDialog } from "./quick-expense-dialog";
 import { openSubtaskCount } from "./task-workflow";
 import {
@@ -105,6 +106,9 @@ export function ConciergeTaskManagerPage() {
   const { staffGo } = useStaffNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const isConcierge = user?.role === "concierge";
+  // Hours and kilometres: the concierge reads his own, the CEO and the assistant read all.
+  const canReadWorkReport = isConcierge || user?.role === "ceo" || user?.role === "ceo_assistant";
+  const [workReportOpen, setWorkReportOpen] = useState(false);
   const [quickExpenseOpen, setQuickExpenseOpen] = useState(false);
   const [myExpensesOpen, setMyExpensesOpen] = useState(false);
   const labels = copy[lang];
@@ -541,6 +545,11 @@ export function ConciergeTaskManagerPage() {
         description={labels.subtitle}
         actions={(
           <div className="flex flex-wrap items-center justify-end gap-2">
+            {canReadWorkReport ? (
+              <Button type="button" variant="outline" className="h-9 rounded-lg px-3.5" data-testid="concierge-work-report-open" onClick={() => setWorkReportOpen(true)}>
+                <Gauge />{lang === "de" ? "Zeit und Kilometer" : "Время и километраж"}
+              </Button>
+            ) : null}
             {isConcierge ? (
               <>
                 <Button type="button" variant="outline" className="h-9 rounded-lg px-3.5" data-testid="concierge-my-expenses-open" onClick={() => setMyExpensesOpen(true)}>
@@ -753,6 +762,20 @@ export function ConciergeTaskManagerPage() {
             </DialogContent>
           </Dialog>
         </>
+      ) : null}
+
+      {canReadWorkReport && user ? (
+        <ConciergeWorkReportDialog
+          open={workReportOpen}
+          onOpenChange={setWorkReportOpen}
+          viewer={{ id: user.id, name: user.name, role: user.role }}
+          assignees={assignees}
+          lang={lang}
+          onOpenTask={(taskId) => {
+            setWorkReportOpen(false);
+            setDetailTaskId(taskId);
+          }}
+        />
       ) : null}
 
       <ConciergeTaskDetailDialog
