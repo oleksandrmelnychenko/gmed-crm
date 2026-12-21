@@ -43,6 +43,8 @@ export type ConciergeExpenseItem = {
   paid_by: ConciergeExpensePaidBy;
   /** The concierge paid out of his own pocket; GMED reimburses him. */
   paid_by_submitter?: boolean;
+  /** Paid from money GMED gave him beforehand. */
+  from_advance?: boolean;
   service_delivered: boolean;
   note: string | null;
   receipt: ConciergeExpenseReceipt | null;
@@ -140,6 +142,9 @@ export type ConciergeExpenseMappedOrder = {
   mapped_leistung: ConciergeExpenseMappedService | null;
 };
 
+/** Who paid as the form asks it: "submitter" from his own pocket, "advance" from GMED's money in his hands. */
+export type ConciergeExpensePayer = ConciergeExpensePaidBy | "submitter" | "advance";
+
 export type ConciergeExpenseContext = {
   patient: {
     id: string;
@@ -162,7 +167,23 @@ export type ConciergeExpenseContext = {
   } | null;
   partners?: Array<{ id: string; name: string }>;
   mapped_order: ConciergeExpenseMappedOrder | null;
+  /** The purchase limit of the task and the receipts already on it. */
+  purchase?: { limit: string; receipts_total: string | null } | null;
+  /** What the reader himself still holds of the money GMED gave him. */
+  own_advance?: { balance: string; pending: string | null } | null;
 };
+
+/** The task's receipts with this one, when together they pass the limit. */
+export function purchaseLimitExceededTotal(
+  purchase: ConciergeExpenseContext["purchase"],
+  gross: string,
+): string | null {
+  const limit = moneyStringToMinorUnits(purchase?.limit ?? "");
+  const amount = moneyStringToMinorUnits(gross);
+  if (limit === null || !amount) return null;
+  const total = (moneyStringToMinorUnits(purchase?.receipts_total ?? "") ?? 0) + amount;
+  return total > limit ? minorUnitsToMoneyString(total) : null;
+}
 
 export type ConciergeExpenseSubmitInput = {
   requestId: string;
@@ -174,7 +195,7 @@ export type ConciergeExpenseSubmitInput = {
   amountVat: string;
   amountGross: string;
   currency: string;
-  paidBy: ConciergeExpensePaidBy | "submitter";
+  paidBy: ConciergeExpensePayer;
   serviceDelivered: boolean;
   note: string | null;
   documentMissing: boolean;

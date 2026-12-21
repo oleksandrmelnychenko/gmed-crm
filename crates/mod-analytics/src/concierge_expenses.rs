@@ -61,6 +61,7 @@ pub trait ConciergeExpensesDeps: Clone + Send + Sync + 'static {
     ) -> impl std::future::Future<Output = ()> + Send;
 }
 
+mod advances;
 mod context_access;
 mod listing_receipts;
 mod models_helpers;
@@ -71,6 +72,7 @@ mod submission;
 #[cfg(test)]
 mod tests;
 
+use advances::*;
 use context_access::*;
 use listing_receipts::*;
 use models_helpers::*;
@@ -97,6 +99,14 @@ pub fn router_with_deps<D: ConciergeExpensesDeps>(deps: D) -> Router<AppState> {
         .route(
             "/concierge-expense-payouts/{payout_id}/reversal",
             post(reverse_expense_payout),
+        )
+        .route(
+            "/concierge-advances",
+            get(list_advances).post(create_advance),
+        )
+        .route(
+            "/concierge-advances/{advance_id}/reversal",
+            post(reverse_advance),
         )
         .route(
             "/tasks/{task_id}/expense-context",

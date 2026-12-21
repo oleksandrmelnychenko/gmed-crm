@@ -50,6 +50,37 @@ pub(super) struct CreateItemRequest {
     pub(super) order_id: Option<Uuid>,
     #[serde(default)]
     pub(super) lead_id: Option<Uuid>,
+    #[serde(default)]
+    pub(super) purchase_limit: Option<String>,
+}
+
+/// Tells a field that was not sent (keep) from an explicit null (clear).
+fn sent_field<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
+}
+
+/// What the purchase may cost; an empty value means no limit.
+pub(super) fn parse_purchase_limit(
+    value: Option<&str>,
+) -> Result<Option<Decimal>, axum::response::Response> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    value
+        .parse::<Decimal>()
+        .ok()
+        .filter(|limit| {
+            *limit > Decimal::ZERO && *limit <= Decimal::from(9_999_999) && limit.scale() <= 2
+        })
+        .map(Some)
+        .ok_or_else(|| {
+            err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "purchase_limit must be a positive amount",
+            )
+        })
 }
 
 #[derive(Deserialize)]
@@ -76,6 +107,8 @@ pub(super) struct UpdateItemRequest {
     pub(super) external_assignee_name: Option<String>,
     pub(super) external_assignee_phone: Option<String>,
     pub(super) external_assignee_email: Option<String>,
+    #[serde(default, deserialize_with = "sent_field")]
+    pub(super) purchase_limit: Option<Option<String>>,
 }
 
 #[derive(Deserialize)]
@@ -194,6 +227,8 @@ pub(super) const OPERATIONAL_ITEM_RESPONSE_QUERY: &str = r#"SELECT t.id, t.title
           t.project_id, project.name AS project_name,
           t.concierge_service_type, t.concierge_details, t.work_summary,
           t.spent_minutes, t.mileage_km,
+          t.currency AS task_currency, t.purchase_limit,
+          concierge_task_receipts_total(t.id) AS receipts_total,
           t.order_id, linked_order.order_number AS order_number,
           t.lead_id, NULLIF(BTRIM(CONCAT_WS(' ', linked_lead.first_name, linked_lead.last_name)), '') AS lead_name,
           checklist_link.id AS workflow_checklist_item_id,
@@ -643,6 +678,9 @@ pub(super) fn build_item_json<R: crate::PatientViewRuleLookup>(
         "work_summary": row.try_get::<Option<String>, _>("work_summary").unwrap_or_default().filter(|_| work_log),
         "spent_minutes": row.try_get::<Option<i32>, _>("spent_minutes").unwrap_or_default().filter(|_| work_log),
         "mileage_km": row.try_get::<Option<i32>, _>("mileage_km").unwrap_or_default().filter(|_| work_log),
+        "currency": row.try_get::<String, _>("task_currency").unwrap_or_else(|_| "EUR".to_string()),
+        "purchase_limit": row.try_get::<Option<Decimal>, _>("purchase_limit").unwrap_or_default().filter(|_| work_log).map(|value| format!("{value:.2}")),
+        "receipts_total": row.try_get::<Decimal, _>("receipts_total").ok().filter(|_| work_log).map(|value| format!("{value:.2}")),
         "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
         "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
         "lead_id": row.try_get::<Option<Uuid>, _>("lead_id").unwrap_or_default(),

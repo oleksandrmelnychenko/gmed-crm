@@ -4765,3 +4765,58 @@ async fn task_history_and_notices_name_the_change_and_archived_tasks_refuse_comm
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "task_archived");
 }
+
+#[tokio::test]
+async fn the_purchase_limit_is_set_by_the_creator_and_survives_an_edit_without_it() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(&ctx.pool, "concierge", &format!("limit-{tag}")).await;
+    let ceo = auth_header_for(ctx.admin_id, "ceo");
+    let concierge = auth_header_for(concierge_id, "concierge");
+    let items = "/api/v1/concierge-operational-items";
+    let create = |limit: Value| {
+        json!({
+            "request_id": Uuid::new_v4(), "kind": "task", "title": "Buy a suit",
+            "assigned_to": concierge_id, "purchase_limit": limit,
+        })
+    };
+    for refused in ["0", "-5", "1.234", "abc"] {
+        let (status, body) =
+            json_request(&ctx.app, "POST", items, &ceo, Some(create(json!(refused)))).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{refused}: {body}"
+        );
+    }
+    let (status, task) =
+        json_request(&ctx.app, "POST", items, &ceo, Some(create(json!("400.00")))).await;
+    assert_eq!(status, StatusCode::CREATED, "{task}");
+    assert_eq!(task["purchase_limit"], "400.00", "{task}");
+    assert_eq!(task["receipts_total"], "0.00", "{task}");
+    let update = format!("{items}/{}/update", task["id"].as_str().unwrap());
+    let edit = |updated_at: &Value| {
+        json!({
+            "expected_updated_at": updated_at, "kind": "task", "title": "Buy a dark suit",
+            "priority": "normal", "status": "open", "assigned_to": concierge_id,
+        })
+    };
+
+    // The one who does the purchase does not move his own limit.
+    let mut raised = edit(&task["updated_at"]);
+    raised["purchase_limit"] = json!("900.00");
+    let (status, body) = json_request(&ctx.app, "POST", &update, &concierge, Some(raised)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let body = Some(edit(&task["updated_at"]));
+    let (status, kept) = json_request(&ctx.app, "POST", &update, &ceo, body).await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(kept["purchase_limit"], "400.00", "{kept}");
+    let mut cleared = edit(&kept["updated_at"]);
+    cleared["purchase_limit"] = Value::Null;
+    let (status, cleared) = json_request(&ctx.app, "POST", &update, &ceo, Some(cleared)).await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert!(cleared["purchase_limit"].is_null(), "{cleared}");
+}

@@ -11,6 +11,7 @@ import {
   conciergeExpenseConsequencePreview,
   expenseDecisionReason,
   postedReceiptTotals,
+  purchaseLimitExceededTotal,
   moneyStringToMinorUnits,
   readsServiceReceipts,
   validateConciergeExpenseReceiptFile,
@@ -136,5 +137,15 @@ describe("Concierge receipt decisions and posted totals (QA 2026-11-12)", () => 
     expect(conciergeExpenseSubmitErrorMessage(duplicate, "de", "x")).toContain("bereits eingereicht");
     expect(conciergeExpenseSubmitErrorMessage(new Error("Other"), "ru", "x")).toBe("Other");
     expect(conciergeExpenseSubmitErrorMessage(null, "ru", "fallback")).toBe("fallback");
+  });
+});
+
+describe("purchase limit", () => {
+  const purchase = { limit: "400.00", receipts_total: "300.00" };
+  it("names the total only when the receipts pass the limit", () => {
+    expect(purchaseLimitExceededTotal(purchase, "100,00")).toBeNull();
+    expect(purchaseLimitExceededTotal(purchase, "100,01")).toBe("400.01");
+    expect(purchaseLimitExceededTotal(purchase, "")).toBeNull();
+    expect(purchaseLimitExceededTotal(null, "9999")).toBeNull();
   });
 });

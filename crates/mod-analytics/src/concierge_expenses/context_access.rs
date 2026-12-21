@@ -436,12 +436,19 @@ pub(super) async fn get_expense_context<D: ConciergeExpensesDeps>(
         Ok(value) => value,
         Err(response) => return response,
     };
+    let (purchase, own_advance) =
+        match receipt_money_hints(&state, &auth, context.task_id, &context.currency).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
     Json(json!({
         "patient": patient,
         "service": service,
         "mapped_order": mapped_order_from(linked_order, &orders),
         "eligible_orders": orders,
         "partners": partners,
+        "purchase": purchase,
+        "own_advance": own_advance,
     }))
     .into_response()
 }
@@ -573,6 +580,11 @@ pub(super) async fn get_task_expense_context(
         Ok(value) => value,
         Err(response) => return response,
     };
+    let (purchase, own_advance) =
+        match receipt_money_hints(&state, &auth, Some(task_id), &context.currency).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
     Json(json!({
         "patient": patient,
         "partners": partners,
@@ -587,8 +599,53 @@ pub(super) async fn get_task_expense_context(
         "service": Value::Null,
         "mapped_order": mapped_order_from(linked_order, &orders),
         "eligible_orders": orders,
+        "purchase": purchase,
+        "own_advance": own_advance,
     }))
     .into_response()
+}
+
+/// What the receipt form compares the sum with: the purchase limit of the
+/// task with the receipts already on it, and the advance the reader holds.
+async fn receipt_money_hints(
+    state: &AppState,
+    auth: &AuthUser,
+    task_id: Option<Uuid>,
+    currency: &str,
+) -> Result<(Value, Value), Response> {
+    let row = sqlx::query(
+        r#"SELECT task.purchase_limit,
+                  CASE WHEN task.purchase_limit IS NOT NULL
+                       THEN concierge_task_receipts_total(task.id) END AS receipts_total,
+                  advance.issued, advance.balance, advance.pending
+           FROM (SELECT 1) anchor
+           LEFT JOIN tasks task ON task.id = $1
+           LEFT JOIN concierge_advance_balances advance
+             ON advance.concierge_user_id = $2 AND advance.currency = $3"#,
+    )
+    .bind(task_id)
+    .bind(auth.user_id)
+    .bind(currency)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, "load Concierge receipt money hints");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load context")
+    })?;
+    let amount = |column: &str| {
+        row.try_get::<Option<Decimal>, _>(column)
+            .unwrap_or_default()
+            .map(|value| format!("{:.2}", value.round_cents()))
+    };
+    let purchase = amount("purchase_limit").map_or(
+        Value::Null,
+        |limit| json!({ "limit": limit, "receipts_total": amount("receipts_total") }),
+    );
+    let own_advance = amount("balance").map_or(
+        Value::Null,
+        |balance| json!({ "balance": balance, "pending": amount("pending") }),
+    );
+    Ok((purchase, own_advance))
 }
 
 /// The non-medical partners a receipt can name: the concierge picks the

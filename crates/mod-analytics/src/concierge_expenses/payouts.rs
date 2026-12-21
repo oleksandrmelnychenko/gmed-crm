@@ -27,6 +27,7 @@ const OPEN_RECEIPTS_SQL: &str = r#"
     LEFT JOIN patients patient ON patient.id = submission.patient_id
     LEFT JOIN orders order_row ON order_row.id = external.order_id
     WHERE submission.paid_by_submitter
+      AND NOT submission.from_advance
       AND NOT EXISTS (
           SELECT 1 FROM concierge_expense_review_events reversal
           WHERE reversal.reverses_event_id = posted.id AND reversal.action = 'reversed'
@@ -61,9 +62,12 @@ pub(super) struct ReversePayoutRequest {
     reason: String,
 }
 
-/// Tells the concierge that his money was sent (or the payout taken back).
-async fn notify_concierge(
+/// Tells the concierge about his money: a payout or an advance, or either
+/// taken back.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn notify_concierge(
     transaction: &mut Transaction<'_, Postgres>,
+    entity_type: &str,
     payout_id: Uuid,
     concierge_user_id: Uuid,
     actor_user_id: Uuid,
@@ -75,7 +79,7 @@ async fn notify_concierge(
         r#"INSERT INTO user_notifications (
                user_id, kind, title, body, entity_type, entity_id
            )
-           SELECT target_user.id, $3, $4, $5, 'concierge_expense_payout', $1
+           SELECT target_user.id, $3, $4, $5, $7, $1
            FROM users target_user
            WHERE target_user.id = $2
              AND target_user.id <> $6
@@ -88,12 +92,14 @@ async fn notify_concierge(
     .bind(title)
     .bind(body.to_string())
     .bind(actor_user_id)
+    .bind(entity_type)
     .fetch_optional(&mut **transaction)
     .await
 }
 
-async fn publish_concierge_notice(
+pub(super) async fn publish_concierge_notice(
     state: &AppState,
+    entity_type: &str,
     concierge_user_id: Uuid,
     notification_id: Option<Uuid>,
     payout_id: Uuid,
@@ -104,7 +110,7 @@ async fn publish_concierge_notice(
             concierge_user_id,
             "notification.created",
             Some(notification_id),
-            json!({ "entity_type": "concierge_expense_payout", "entity_id": payout_id }),
+            json!({ "entity_type": entity_type, "entity_id": payout_id }),
         )
         .await;
     }
@@ -625,6 +631,7 @@ pub(super) async fn create_expense_payout(
     }
     let notification_id = match notify_concierge(
         &mut transaction,
+        "concierge_expense_payout",
         payout_id,
         body.concierge_user_id,
         auth.user_id,
@@ -685,7 +692,14 @@ pub(super) async fn create_expense_payout(
         json!({}),
     )
     .await;
-    publish_concierge_notice(&state, body.concierge_user_id, notification_id, payout_id).await;
+    publish_concierge_notice(
+        &state,
+        "concierge_expense_payout",
+        body.concierge_user_id,
+        notification_id,
+        payout_id,
+    )
+    .await;
     (
         StatusCode::CREATED,
         Json(json!({ "id": payout_id, "idempotent_replay": false })),
@@ -828,6 +842,7 @@ pub(super) async fn reverse_expense_payout(
         .unwrap_or_default();
     let notification_id = match notify_concierge(
         &mut transaction,
+        "concierge_expense_payout",
         payout_id,
         concierge_user_id,
         auth.user_id,
@@ -879,6 +894,13 @@ pub(super) async fn reverse_expense_payout(
         json!({}),
     )
     .await;
-    publish_concierge_notice(&state, concierge_user_id, notification_id, payout_id).await;
+    publish_concierge_notice(
+        &state,
+        "concierge_expense_payout",
+        concierge_user_id,
+        notification_id,
+        payout_id,
+    )
+    .await;
     Json(json!({ "id": payout_id, "idempotent_replay": false })).into_response()
 }

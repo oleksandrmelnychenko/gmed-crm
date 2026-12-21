@@ -197,6 +197,10 @@ export type ConciergeTask = {
   work_summary?: string | null;
   spent_minutes?: number | null;
   mileage_km?: number | null;
+  currency?: string;
+  /** What the purchase may cost; a dearer receipt is still taken. */
+  purchase_limit?: string | null;
+  receipts_total?: string | null;
   order_id?: string | null;
   order_number?: string | null;
   lead_id?: string | null;

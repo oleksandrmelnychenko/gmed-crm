@@ -180,6 +180,8 @@ const textByLanguage = {
     transitLineWarning: (names: string) => `В заказе есть транзитная позиция: ${names}. Если этот чек — её расходы, выберите её в «Позиция заказа»: тогда чек станет расходом этой позиции и не будет перевыставлен пациенту второй раз. Иначе пациент может оплатить одни и те же расходы дважды.`,
     agencyPayment: "Оплата GMED",
     submitterPaid: "Консьерж — возместить",
+    advancePaid: "Консьерж — из выданных GMED",
+    limitExceeded: (total: string, limit: string) => `Чеки по задаче больше лимита: ${total} при лимите ${limit}.`,
     paidOn: "Дата оплаты",
     financialAccount: "Счет GMED",
     selectAccount: "Выберите счет",
@@ -298,6 +300,8 @@ const textByLanguage = {
     transitLineWarning: (names: string) => `Der Auftrag enthält eine Durchlaufposition: ${names}. Gehört dieser Beleg zu ihren Kosten, sie unter «Auftragsposition» wählen: Dann ist der Beleg Kosten dieser Position und wird dem Patienten nicht ein zweites Mal weiterberechnet. Sonst kann der Patient dieselben Kosten doppelt zahlen.`,
     agencyPayment: "GMED-Zahlung",
     submitterPaid: "Concierge — erstatten",
+    advancePaid: "Concierge — aus GMED-Vorschuss",
+    limitExceeded: (total: string, limit: string) => `Belege der Aufgabe über dem Limit: ${total} bei einem Limit von ${limit}.`,
     paidOn: "Zahlungsdatum",
     financialAccount: "GMED-Konto",
     selectAccount: "Konto auswählen",
@@ -596,8 +600,8 @@ export function ConciergeExpenseReviewPanel({
     reversed: text.reversed,
   })[status], [text]);
 
-  const payerLabel = useCallback((row: Pick<CompanyConciergeExpenseReviewRow, "paid_by" | "paid_by_submitter">) => (
-    row.paid_by_submitter ? text.submitterPaid : ({
+  const payerLabel = useCallback((row: Pick<CompanyConciergeExpenseReviewRow, "paid_by" | "paid_by_submitter" | "from_advance">) => (
+    row.from_advance ? text.advancePaid : row.paid_by_submitter ? text.submitterPaid : ({
       patient: text.patientPaid,
       agency: text.agencyPaid,
       unpaid: text.unpaid,
@@ -1138,6 +1142,16 @@ export function ConciergeExpenseReviewPanel({
                         <div><span className="block text-[11px] text-muted-foreground">{text.vat}</span><span className="money">{formatMoney(selected.amount_vat, selected.currency, locale)}</span></div>
                         <div><span className="block text-[11px] text-muted-foreground">{text.gross}</span><span className="money font-semibold">{formatMoney(selected.amount_gross, selected.currency, locale)}</span></div>
                       </div>
+                      {selected.purchase_limit && Number(selected.task_receipts_total) > Number(selected.purchase_limit) ? (
+                        <div className="mt-3" data-testid="concierge-expense-limit-warning">
+                          <ShellBanner tone="warning" withIcon>
+                            {text.limitExceeded(
+                              formatMoney(selected.task_receipts_total ?? "0", selected.currency, locale),
+                              formatMoney(selected.purchase_limit, selected.currency, locale),
+                            )}
+                          </ShellBanner>
+                        </div>
+                      ) : null}
                       <div className="mt-3 border-t border-border/60 pt-3 text-sm">
                         <span className="block text-[11px] text-muted-foreground">{text.note}</span>
                         <p className="whitespace-pre-wrap break-words">{selected.note || "—"}</p>

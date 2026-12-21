@@ -32,6 +32,8 @@ export type MyExpenseItem = {
   paid_by: MyExpensePaidBy;
   /** The concierge paid out of his own pocket; GMED owes him the amount. */
   paid_by_submitter: boolean;
+  /** Paid from money GMED gave him beforehand, so nothing is owed back. */
+  from_advance?: boolean;
   status: MyExpenseStatus;
   reimbursed: boolean;
   reimbursed_on: string | null;
@@ -46,9 +48,31 @@ export type MyExpenseTotals = {
   outstanding: string;
 };
 
+/** Money GMED gave him: below zero GMED owes him the difference. */
+export type MyAdvanceBalance = {
+  currency: string;
+  issued: string;
+  returned: string;
+  spent: string;
+  pending: string;
+  balance: string;
+};
+
+export type MyAdvanceMove = {
+  id: string;
+  kind: "issue" | "return";
+  amount: string;
+  currency: string;
+  effective_on: string | null;
+  note: string | null;
+  reversed: boolean;
+};
+
 export type MyExpensesResponse = {
   items: MyExpenseItem[];
   totals: MyExpenseTotals[];
+  advances?: MyAdvanceBalance[];
+  advance_moves?: MyAdvanceMove[];
 };
 
 export function getMyExpenses() {
@@ -64,13 +88,14 @@ export type MyExpenseChip = "reimbursed" | "notReimbursed" | MyExpenseStatus;
  */
 export function myExpenseChips(item: MyExpenseItem): MyExpenseChip[] {
   const open = item.status === "pending_review" || item.status === "posted";
-  if (!item.paid_by_submitter || !open) return [item.status];
+  if (!item.paid_by_submitter || item.from_advance || !open) return [item.status];
   const reimbursement: MyExpenseChip = item.reimbursed ? "reimbursed" : "notReimbursed";
   return item.status === "pending_review" ? [item.status, reimbursement] : [reimbursement];
 }
 
-export type MyExpensePayer = "self" | MyExpensePaidBy;
+export type MyExpensePayer = "self" | "advance" | MyExpensePaidBy;
 
 export function myExpensePayer(item: MyExpenseItem): MyExpensePayer {
+  if (item.from_advance) return "advance";
   return item.paid_by_submitter ? "self" : item.paid_by;
 }

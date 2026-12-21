@@ -135,6 +135,9 @@ const copy = {
     due: "Termin",
     assignee: "Zuständig",
     note: "Operative Notiz",
+    purchaseLimit: "Einkaufslimit",
+    receiptsTotal: "Belege",
+    overLimit: "über dem Limit",
     location: "Ort oder Adresse",
     status: "Status",
     priority: "Priorität",
@@ -244,6 +247,9 @@ const copy = {
     due: "Срок",
     assignee: "Исполнитель",
     note: "Операционная заметка",
+    purchaseLimit: "Лимит на покупку",
+    receiptsTotal: "Чеки",
+    overLimit: "больше лимита",
     location: "Место или адрес",
     status: "Статус",
     priority: "Приоритет",
@@ -560,6 +566,8 @@ export function ConciergeTaskDetailDialog({
   );
   const canSubmitTaskExpense = canReadTaskExpenses;
   const expenseTotals = isConcierge ? taskExpenseTotals(expenseItems) : [];
+  const taskOverLimit = Boolean(detail?.item.purchase_limit)
+    && Number(detail?.item.receipts_total) > Number(detail?.item.purchase_limit);
   const workLogType = showWorkLog
     ? CONCIERGE_TASK_SERVICE_TYPES.find((type) => type === detail?.item.service_type) ?? null
     : null;
@@ -1168,6 +1176,19 @@ export function ConciergeTaskDetailDialog({
                   {showWorkLog && detail.item.work_summary ? <TaskDetailRow label={workLogLabels.workDone} value={detail.item.work_summary} /> : null}
                   {workLogSpent ? <TaskDetailRow label={workLogLabels.spentTime} value={workLogSpent} /> : null}
                   {showWorkLog && typeof detail.item.mileage_km === "number" ? <TaskDetailRow label={workLogLabels.mileage} value={`${detail.item.mileage_km} ${workLogLabels.km}`} /> : null}
+                  {detail.item.purchase_limit ? (
+                    <TaskDetailRow
+                      label={labels.purchaseLimit}
+                      value={(
+                        <span className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="task-purchase-limit-row">
+                          <span className="money">{formatMoneyAmount(detail.item.purchase_limit, detail.item.currency)}</span>
+                          <span className={cn("text-muted-foreground", taskOverLimit && "text-amber-700 dark:text-amber-300")}>
+                            {labels.receiptsTotal}: <span className="money">{formatMoneyAmount(detail.item.receipts_total ?? 0, detail.item.currency)}</span>{taskOverLimit ? ` — ${labels.overLimit}` : ""}
+                          </span>
+                        </span>
+                      )}
+                    />
+                  ) : null}
                   <TaskDetailRow label={labels.location} value={detail.item.location || "—"} />
                   <TaskDetailRow
                     label={labels.status}

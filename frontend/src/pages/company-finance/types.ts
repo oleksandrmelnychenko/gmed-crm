@@ -251,6 +251,8 @@ export type CompanyFinancialAccountTransfer = {
   target_account_id: string;
   target_account_name: string;
   is_concierge_payout?: boolean;
+  /** Money handed to a concierge in advance, or handed back by him. */
+  is_concierge_advance?: boolean;
   amount: string;
   currency: string;
   effective_on: string;
@@ -346,6 +348,11 @@ export type CompanyConciergeExpenseItem = {
   currency: string;
   paid_by: CompanyConciergeExpensePaidBy;
   paid_by_submitter?: boolean;
+  /** Paid by the concierge from money GMED gave him beforehand. */
+  from_advance?: boolean;
+  purchase_limit?: string | null;
+  /** All receipts of the task that count against its limit, this one included. */
+  task_receipts_total?: string | null;
   service_delivered: boolean;
   note: string | null;
   status: CompanyConciergeExpenseStatus;

@@ -14,6 +14,8 @@ import {
   myExpensesOfOrder,
   myExpenseChips,
   myExpensePayer,
+  type MyAdvanceBalance,
+  type MyAdvanceMove,
   type MyExpenseChip,
   type MyExpenseItem,
   type MyExpenseTotals,
@@ -33,6 +35,14 @@ const copy = {
     noVendor: "Ohne Anbieter",
     paidBy: "Bezahlt von",
     self: "Selbst",
+    advance: "GMED-Vorschuss",
+    advanceHolds: "Vorschuss in der Hand",
+    advanceOwed: "GMED schuldet Ihnen",
+    advanceIssued: "Erhalten",
+    advanceSpent: "Bestätigte Belege",
+    advancePending: "Zur Prüfung",
+    advanceReturned: "Zurückgegeben",
+    advanceMoves: "Erhalten und zurückgegeben",
     patient: "Patient",
     agency: "GMED",
     unpaid: "Unbezahlt",
@@ -55,6 +65,14 @@ const copy = {
     noVendor: "Без поставщика",
     paidBy: "Кто оплатил",
     self: "Сам",
+    advance: "Из выданных GMED",
+    advanceHolds: "На руках от GMED",
+    advanceOwed: "GMED должен вам",
+    advanceIssued: "Получено",
+    advanceSpent: "Подтверждённые чеки",
+    advancePending: "На проверке",
+    advanceReturned: "Возвращено",
+    advanceMoves: "Получено и возвращено",
     patient: "Пациент",
     agency: "GMED",
     unpaid: "Не оплачено",
@@ -110,6 +128,55 @@ function TotalsStrip({ totals, labels }: { totals: MyExpenseTotals[]; labels: La
         </div>
       ))}
     </dl>
+  );
+}
+
+function AdvanceStrip({ advances, moves, labels }: { advances: MyAdvanceBalance[]; moves: MyAdvanceMove[]; labels: Labels }) {
+  return (
+    <div className="border-b border-border/60" data-testid="my-advances">
+      {advances.map((row) => {
+        const balance = Number(row.balance);
+        return (
+          <div key={row.currency} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3.5 py-2.5">
+            <div>
+              <p className="text-xs text-muted-foreground">{balance < 0 ? labels.advanceOwed : labels.advanceHolds}</p>
+              <p className={cn("money text-lg font-semibold", balance < 0 && "text-amber-700")} data-testid={`my-advance-balance-${row.currency}`}>
+                {formatMoneyAmount(Math.abs(balance), row.currency)}
+              </p>
+            </div>
+            <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              {([
+                [labels.advanceIssued, row.issued, true],
+                [labels.advanceSpent, row.spent, true],
+                [labels.advancePending, row.pending, Number(row.pending) !== 0],
+                [labels.advanceReturned, row.returned, Number(row.returned) !== 0],
+              ] as const).map(([label, value, shown]) => shown ? (
+                <div key={label} className="flex gap-1.5">
+                  <dt>{label}</dt>
+                  <dd className="money text-foreground">{money(value, row.currency)}</dd>
+                </div>
+              ) : null)}
+            </dl>
+          </div>
+        );
+      })}
+      {moves.length ? (
+        <details className="border-t border-border/60 px-3.5 py-2 text-xs">
+          <summary className="cursor-pointer text-muted-foreground">{labels.advanceMoves}</summary>
+          <ul className="mt-1.5 space-y-1">
+            {moves.map((move) => (
+              <li key={move.id} className="flex justify-between gap-3">
+                <span className="min-w-0 break-words">
+                  {move.effective_on ? formatAppDate(move.effective_on) || move.effective_on : "—"} · {move.kind === "issue" ? labels.advanceIssued : labels.advanceReturned}
+                  {move.note ? ` · ${move.note}` : ""}{move.reversed ? ` · ${labels.reversed}` : ""}
+                </span>
+                <span className={cn("money shrink-0", move.reversed && "line-through opacity-60")}>{money(move.amount, move.currency)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
   );
 }
 
@@ -233,6 +300,9 @@ export function MyExpensesPanel({
       className={cn("overflow-hidden bg-card", orderId ? "" : "rounded-lg border border-border/70")}
       data-testid="my-expenses-panel"
     >
+      {!orderId && data?.advances?.length ? (
+        <AdvanceStrip advances={data.advances} moves={data.advance_moves ?? []} labels={labels} />
+      ) : null}
       <div className={cn("flex items-stretch", orderId && "hidden")}>
         <div className="min-w-0 flex-1">
           <TotalsStrip totals={data?.totals ?? []} labels={labels} />

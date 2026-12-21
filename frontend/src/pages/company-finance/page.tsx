@@ -76,6 +76,10 @@ const LazyCompanyAccountsWorkspace = lazy(async () => {
   return { default: mod.CompanyAccountsWorkspace };
 });
 
+const LazyConciergeAdvancesPanel = lazy(async () => {
+  const mod = await import("./concierge-advances-panel");
+  return { default: mod.ConciergeAdvancesPanel };
+});
 const LazyConciergePayoutsPanel = lazy(async () => {
   const mod = await import("./concierge-payouts-panel");
   return { default: mod.ConciergePayoutsPanel };
@@ -1411,6 +1415,11 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
                   </div>
                 }
               >
+                <LazyConciergeAdvancesPanel
+                  accounts={accounts.items}
+                  reloadToken={reloadToken}
+                  onChanged={() => setReloadToken((current) => current + 1)}
+                />
                 <LazyConciergePayoutsPanel
                   accounts={accounts.items}
                   reloadToken={reloadToken}

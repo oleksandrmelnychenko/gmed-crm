@@ -21,6 +21,7 @@ import {
   parseBerlinLocalInput,
 } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
+import { moneyInputMessage, moneyInputPayload, moneyInputProblem, moneyInputText } from "@/lib/money";
 import { formatRoleLabel } from "@/lib/role-labels";
 import { localizeTaskNote, localizeTaskTitle } from "@/lib/task-labels";
 
@@ -70,6 +71,7 @@ const copy = {
     searchAssignee: "Zuständige Person suchen",
     noService: "Ohne Servicebezug",
     dueAt: "Fällig am",
+    purchaseLimit: "Einkaufslimit",
     startsAt: "Beginn",
     endsAt: "Ende",
     location: "Ort oder Adresse",
@@ -144,6 +146,7 @@ const copy = {
     searchAssignee: "Найти исполнителя",
     noService: "Без привязки к услуге",
     dueAt: "Срок",
+    purchaseLimit: "Лимит на покупку",
     startsAt: "Начало",
     endsAt: "Окончание",
     location: "Место или адрес",
@@ -227,6 +230,11 @@ const selectClass =
 const textAreaClass =
   "flex min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-base lg:text-sm pointer-coarse:text-base text-foreground outline-none placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30";
 
+/** The roles the server shows the limit to; the others must not send it back. */
+const PURCHASE_LIMIT_ROLES: ReadonlySet<string> = new Set([
+  "ceo", "ceo_assistant", "patient_manager", "billing", "concierge",
+]);
+
 export type SaveConciergeOperationalItemInput = {
   kind: "task" | "event";
   title: string;
@@ -248,6 +256,8 @@ export type SaveConciergeOperationalItemInput = {
   external_assignee_name: string | null;
   external_assignee_phone: string | null;
   external_assignee_email: string | null;
+  /** Absent: the limit stays as it is. */
+  purchase_limit?: string | null;
 };
 
 export type ConciergeTaskPatientOption = {
@@ -399,6 +409,8 @@ export function ConciergeTaskEventDialog({
   const authUser = useOptionalAuthUser();
   const isConcierge = authUser?.role === "concierge";
   const canRecordWorkLog = isConcierge && canRecordTaskWorkLog(item, authUser?.id);
+  const showPurchaseLimit = PURCHASE_LIMIT_ROLES.has(authUser?.role ?? "");
+  const [purchaseLimit, setPurchaseLimit] = useState("");
   const [workLog, setWorkLog] = useState(() => taskWorkLogDraft(null));
   const [hadExpenses, setHadExpenses] = useState(false);
   const [workLogError, setWorkLogError] = useState("");
@@ -475,6 +487,8 @@ export function ConciergeTaskEventDialog({
     }
   }, [assigneeId, item?.concierge_service_id, open, serviceId, services]);
 
+  const purchaseLimitProblem = moneyInputProblem(purchaseLimit);
+
   const initializedDraftRef = useRef<string | null>(null);
   useEffect(() => {
     if (!open) { initializedDraftRef.current = null; return; }
@@ -497,6 +511,7 @@ export function ConciergeTaskEventDialog({
       serviceLinked: Boolean(item?.concierge_service_id ?? initialServiceId),
     }));
     setReminderAt(localDateTimeValue(item?.reminder_at ?? null));
+    setPurchaseLimit(moneyInputText(item?.purchase_limit));
     setAudience(item?.task_audience ?? "internal");
     setPatientId(item?.patient_id ?? initialPatientId ?? "");
     setProviderId(item?.provider_id ?? initialProviderId ?? "");
@@ -685,6 +700,7 @@ export function ConciergeTaskEventDialog({
           external_assignee_name: audience === "external" ? externalName.trim() || null : null,
           external_assignee_phone: audience === "external" ? externalPhone.trim() || null : null,
           external_assignee_email: audience === "external" ? externalEmail.trim() || null : null,
+          ...(showPurchaseLimit && (item || purchaseLimit.trim()) ? { purchase_limit: moneyInputPayload(purchaseLimit) } : {}),
         });
         createdTaskRef.current = saved;
       }
@@ -863,6 +879,21 @@ export function ConciergeTaskEventDialog({
                     ) : (
                       <div className="grid content-end gap-1.5 text-xs font-medium text-muted-foreground">{labels.status}<Badge variant="outline" className="h-9 w-full justify-center rounded-md bg-field text-foreground">{labels.open}</Badge></div>
                     )}
+                    {showPurchaseLimit ? (
+                      <ConciergeField label={`${labels.purchaseLimit}, ${item?.currency ?? "EUR"}`} className="sm:col-span-2">
+                        <Input
+                          className="money bg-field"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          placeholder="0,00"
+                          value={purchaseLimit}
+                          aria-invalid={purchaseLimitProblem ? true : undefined}
+                          data-testid="task-purchase-limit"
+                          onChange={(event) => setPurchaseLimit(event.target.value)}
+                        />
+                        {purchaseLimitProblem ? <span role="alert" className="text-xs text-destructive">{moneyInputMessage(purchaseLimitProblem, lang)}</span> : null}
+                      </ConciergeField>
+                    ) : null}
                     <ConciergeField label={labels.reminderAt} className="sm:col-span-2"><Input className="bg-field" type="datetime-local" value={reminderAt} aria-label={labels.reminderAt} placeholder={labels.noReminder} onChange={(event) => setReminderAt(event.target.value)} /></ConciergeField>
                   </div>
                 </ConciergeDialogSection>
@@ -930,7 +961,7 @@ export function ConciergeTaskEventDialog({
 
           <ConciergeDialogFooter>
             <Button type="button" className="h-9 rounded-lg" variant="outline" disabled={dialogBusy} onClick={() => onOpenChange(false)}>{labels.cancel}</Button>
-            <Button type="submit" className="h-9 rounded-lg px-4" disabled={dialogBusy || !title.trim() || (kind === "event" && !startsAt) || (canAssign && !assigneeId) || (audience === "external" && !externalName.trim())}>
+            <Button type="submit" className="h-9 rounded-lg px-4" disabled={dialogBusy || !title.trim() || (showPurchaseLimit && purchaseLimitProblem !== null) || (kind === "event" && !startsAt) || (canAssign && !assigneeId) || (audience === "external" && !externalName.trim())}>
               {dialogBusy ? <LoaderCircle className="animate-spin" /> : null}{dialogBusy ? labels.saving : item ? labels.save : labels.create}
             </Button>
           </ConciergeDialogFooter>

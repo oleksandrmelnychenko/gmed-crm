@@ -99,6 +99,7 @@ const copy = {
     internalTransfers: "Внутренние переводы",
     internalTransfer: "Перевести между счетами",
     transferTitle: "Внутренний перевод",
+    conciergeAdvance: "Деньги консьержа",
     sourceAccount: "Со счета",
     targetAccount: "На счет",
     reference: "Назначение / референс",
@@ -168,6 +169,7 @@ const copy = {
     internalTransfers: "Interne Umbuchungen",
     internalTransfer: "Zwischen Konten umbuchen",
     transferTitle: "Interne Umbuchung",
+    conciergeAdvance: "Concierge-Vorschuss",
     sourceAccount: "Vom Konto",
     targetAccount: "Auf Konto",
     reference: "Verwendungszweck / Referenz",
@@ -711,7 +713,7 @@ export function CompanyAccountsWorkspace({ payload, currency, money, onChanged }
           {row.transaction_type === "reversal" ? (
             <Badge className="shrink-0 rounded-full text-[10px]" variant="outline">{text.storno}</Badge>
           ) : null}
-          <span className="truncate">{row.reference || row.note || "—"}</span>
+          <span className="truncate">{row.reference || row.note || (row.is_concierge_advance ? text.conciergeAdvance : "—")}</span>
         </div>
       ),
     },

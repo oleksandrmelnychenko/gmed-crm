@@ -4037,3 +4037,229 @@ async fn own_pocket_receipts_are_reimbursed_by_one_payout_not_by_the_approval() 
         "{listed}"
     );
 }
+
+#[tokio::test]
+async fn an_advance_pays_receipts_and_a_dearer_purchase_is_marked_not_refused() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(&context.pool, "concierge", &format!("advance-{tag}")).await;
+    let billing_id = seed_user(&context.pool, "billing", &format!("advance-{tag}")).await;
+    let (_patient_id, _provider_id, service_id, order_id, order_leistung_id) =
+        seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
+    let task_id = linked_task_id(&context.pool, service_id).await;
+    let cash_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO company_financial_accounts (
+               name, account_type, currency, opening_balance, opening_balance_on,
+               is_default, is_active, created_by
+           ) VALUES ($1, 'cash', 'EUR', 300, '2020-01-01', false, true, $2)
+           RETURNING id"#,
+    )
+    .bind(format!("Advance Cash {tag}"))
+    .bind(context.admin_id)
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE tasks SET purchase_limit = 100 WHERE id = $1")
+        .bind(task_id)
+        .execute(&context.pool)
+        .await
+        .unwrap();
+    let concierge = auth_header(concierge_id, "concierge");
+    let billing = auth_header(billing_id, "billing");
+    let today = gmed_server::app_time::today();
+    let expense_date = today - Duration::days(1);
+
+    let get = |path: String, bearer: String| {
+        let app = context.app.clone();
+        async move { json_request(&app, "GET", &path, &bearer, None).await }
+    };
+    let post = |path: String, bearer: String, body: Value| {
+        let app = context.app.clone();
+        async move { json_request(&app, "POST", &path, &bearer, Some(body)).await }
+    };
+    let advance = |kind: &str, amount: &str| {
+        json!({
+            "request_id": Uuid::new_v4(),
+            "kind": kind,
+            "concierge_user_id": concierge_id,
+            "account_id": cash_id,
+            "amount": amount,
+            "effective_on": today,
+        })
+    };
+    let advances = "/api/v1/concierge-advances".to_string();
+    let mine = "/api/v1/concierge-expenses/mine".to_string();
+
+    // He neither lists nor hands out money; the cash box cannot go below zero.
+    let (status, body) = get(advances.clone(), concierge.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = post(
+        advances.clone(),
+        concierge.clone(),
+        advance("issue", "10.00"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = post(
+        advances.clone(),
+        billing.clone(),
+        advance("issue", "300.01"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    let request = advance("issue", "200.00");
+    let (status, issued) = post(advances.clone(), billing.clone(), request.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    let (status, again) = post(advances.clone(), billing.clone(), request).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["id"], issued["id"]);
+    assert_eq!(again["idempotent_replay"], true);
+
+    let (status, form) = get(
+        format!("/api/v1/tasks/{task_id}/expense-context"),
+        concierge.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    assert_eq!(form["own_advance"]["balance"], "200.00", "{form}");
+    assert_eq!(
+        form["purchase"],
+        json!({ "limit": "100.00", "receipts_total": "0.00" }),
+        "{form}"
+    );
+
+    // 119 on a limit of 100 is taken; the reviewer sees both sums.
+    let submit = |paid_by: &'static str| {
+        let app = context.app.clone();
+        let concierge = concierge.clone();
+        async move {
+            let mut fields = submission_fields(Uuid::new_v4(), paid_by, true, expense_date);
+            fields.push(("document_missing".to_string(), "true".to_string()));
+            let (status, created) = multipart_fields_request(
+                &app,
+                &format!("/api/v1/tasks/{task_id}/expenses"),
+                &concierge,
+                &fields,
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{created}");
+            created
+        }
+    };
+    let approve = |id: String| {
+        post(
+            format!("/api/v1/tasks/{task_id}/expenses/{id}/post"),
+            billing.clone(),
+            json!({
+                "request_id": Uuid::new_v4(),
+                "order_id": order_id,
+                "order_leistung_id": order_leistung_id,
+            }),
+        )
+    };
+    let first = submit("advance").await;
+    assert_eq!(first["item"]["from_advance"], true, "{first}");
+    assert_eq!(first["item"]["purchase_limit"], "100.00", "{first}");
+    assert_eq!(first["item"]["task_receipts_total"], "119.00", "{first}");
+    let (_, body) = get(mine.clone(), concierge.clone()).await;
+    assert_eq!(body["advances"][0]["balance"], "200.00", "{body}");
+    assert_eq!(body["advances"][0]["pending"], "119.00", "{body}");
+    assert_eq!(body["totals"], json!([]), "{body}");
+
+    let first_id = first["item"]["id"].as_str().unwrap().to_string();
+    let (status, body) = approve(first_id.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = get(mine.clone(), concierge.clone()).await;
+    assert_eq!(body["advances"][0]["balance"], "81.00", "{body}");
+    assert_eq!(body["advances"][0]["pending"], "0.00", "{body}");
+
+    // Nothing of it is reimbursed again, and he returns no more than he holds.
+    let (_, payouts) = get(
+        "/api/v1/concierge-expense-payouts".to_string(),
+        billing.clone(),
+    )
+    .await;
+    assert!(!payouts["open"].to_string().contains(&first_id));
+    let (status, body) = post(
+        advances.clone(),
+        billing.clone(),
+        advance("return", "81.01"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "concierge_advance_return_exceeds_balance");
+    let (status, returned) = post(
+        advances.clone(),
+        billing.clone(),
+        advance("return", "81.00"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{returned}");
+    let account_balance = || async {
+        let mut conn = context.pool.acquire().await.unwrap();
+        gmed_mod_finance_ops::company_financial_accounts::account_balance(&mut conn, cash_id)
+            .await
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(account_balance().await, "181.00");
+
+    // More receipts than money: GMED owes him the rest.
+    let second = submit("advance").await;
+    let second_id = second["item"]["id"].as_str().unwrap().to_string();
+    let (status, body) = approve(second_id.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, listed) = get(advances.clone(), billing.clone()).await;
+    let held = |listed: &Value| {
+        listed["balances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["concierge_user_id"] == concierge_id.to_string())
+            .unwrap()["balance"]
+            .clone()
+    };
+    assert_eq!(held(&listed), "-119.00", "{listed}");
+
+    // A reversed receipt gives the money back to his balance.
+    let (status, body) = post(
+        format!("/api/v1/tasks/{task_id}/expenses/{second_id}/reverse"),
+        billing.clone(),
+        json!({ "request_id": Uuid::new_v4(), "reason": "Synthetic", "reversed_on": today }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, listed) = get(advances.clone(), billing.clone()).await;
+    assert_eq!(held(&listed), "0.00", "{listed}");
+
+    // A wrong entry is undone once, and the cash box has its money again.
+    let reversal = format!(
+        "/api/v1/concierge-advances/{}/reversal",
+        returned["id"].as_str().unwrap()
+    );
+    let undo =
+        json!({ "request_id": Uuid::new_v4(), "effective_on": today, "reason": "Synthetic" });
+    let (status, body) = post(reversal.clone(), concierge.clone(), undo.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = post(reversal.clone(), billing.clone(), undo).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = post(
+        reversal,
+        billing.clone(),
+        json!({ "request_id": Uuid::new_v4(), "effective_on": today, "reason": "Twice" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(account_balance().await, "100.00");
+    let notices: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM user_notifications WHERE user_id = $1 AND entity_type = 'concierge_advance'",
+    )
+    .bind(concierge_id)
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    assert_eq!(notices, 3);
+}

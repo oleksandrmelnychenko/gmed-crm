@@ -35,6 +35,12 @@ describe("my expenses", () => {
     expect(myExpenseChips(expense({ paid_by: "patient", paid_by_submitter: false, status: "posted" }))).toEqual(["posted"]);
   });
 
+  it("owes nothing for a receipt paid from the advance", () => {
+    expect(myExpenseChips(expense({ from_advance: true }))).toEqual(["pending_review"]);
+    expect(myExpenseChips(expense({ from_advance: true, status: "posted" }))).toEqual(["posted"]);
+    expect(myExpensePayer(expense({ from_advance: true }))).toBe("advance");
+  });
+
   it("names who paid", () => {
     expect(myExpensePayer(expense({}))).toBe("self");
     expect(myExpensePayer(expense({ paid_by: "patient", paid_by_submitter: false }))).toBe("patient");

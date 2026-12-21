@@ -1,5 +1,6 @@
 import { formatAppDateTime } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
+import { formatMoneyAmount } from "@/lib/money";
 
 import type { ConciergeTaskChecklistItem, ConciergeTaskHistoryEvent } from "./model";
 
@@ -33,6 +34,8 @@ const copy = {
     unticked: "wieder offen",
     withParent: "mit der übergeordneten Aufgabe",
     system: "automatisch angelegt",
+    limit: "Limit",
+    noLimit: "ohne Limit",
     fromService: "aus dem Concierge-Service",
     fromOrder: "aus der Auftrags-Checkliste",
   },
@@ -45,6 +48,8 @@ const copy = {
     ticked: "выполнен",
     unticked: "снова открыт",
     withParent: "вместе с основной задачей",
+    limit: "Лимит",
+    noLimit: "без лимита",
     system: "создана автоматически",
     fromService: "из консьерж-сервиса",
     fromOrder: "из чек-листа заказа",
@@ -140,6 +145,13 @@ export function conciergeTaskHistoryDetail(
       ] as const) {
         const moved = dateMove(payload, key, label);
         if (moved) parts.push(moved);
+      }
+      if (has(payload, "purchase_limit")) {
+        const [before, after] = [text(payload.previous_purchase_limit), text(payload.purchase_limit)];
+        if (before !== after) {
+          const amount = (value: string | null) => (value ? formatMoneyAmount(value) : labels.noLimit);
+          parts.push(`${labels.limit}: ${amount(before)} → ${amount(after)}`);
+        }
       }
       return parts.length > 0 ? parts.join(" · ") : null;
     }

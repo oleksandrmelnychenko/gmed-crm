@@ -7,6 +7,11 @@ const EXPENSE_ITEM_SELECT_SQL: &str = r#"SELECT submission.id, submission.concie
                   submission.amount_net, submission.amount_vat,
                   submission.amount_gross, submission.currency,
                   submission.paid_by, submission.paid_by_submitter,
+                  submission.from_advance,
+                  receipt_task.purchase_limit,
+                  CASE WHEN receipt_task.purchase_limit IS NOT NULL
+                       THEN concierge_task_receipts_total(receipt_task.id)
+                  END AS task_receipts_total,
                   submission.service_delivered,
                   submission.note, submission.submitted_by,
                   submission.created_at,
@@ -46,6 +51,7 @@ const EXPENSE_ITEM_SELECT_SQL: &str = r#"SELECT submission.id, submission.concie
                   END AS order_service_billed
            FROM concierge_expense_submissions submission
            JOIN users submitter ON submitter.id = submission.submitted_by
+           LEFT JOIN tasks receipt_task ON receipt_task.id = submission.task_id
            LEFT JOIN documents document ON document.id = submission.receipt_document_id
            LEFT JOIN concierge_expense_review_events initial
              ON initial.expense_id = submission.id
@@ -218,6 +224,9 @@ fn expense_item_from_row(
         "currency": row.try_get::<String, _>("currency").unwrap_or_else(|_| "EUR".to_string()),
         "paid_by": paid_by,
         "paid_by_submitter": row.try_get::<bool, _>("paid_by_submitter").unwrap_or(false),
+        "from_advance": row.try_get::<bool, _>("from_advance").unwrap_or(false),
+        "purchase_limit": row.try_get::<Option<Decimal>, _>("purchase_limit").unwrap_or_default().map(own_expense_money),
+        "task_receipts_total": row.try_get::<Option<Decimal>, _>("task_receipts_total").unwrap_or_default().map(own_expense_money),
         "service_delivered": service_delivered,
         "note": row.try_get::<Option<String>, _>("note").unwrap_or_default(),
         "status": status,
@@ -754,6 +763,7 @@ pub(super) async fn list_my_expenses(
                   submission.amount_gross,
                   UPPER(submission.currency) AS currency,
                   submission.paid_by, submission.paid_by_submitter,
+                  submission.from_advance,
                   submission.created_at,
                   CASE WHEN reversal.id IS NOT NULL THEN 'reversed'
                        ELSE COALESCE(initial.action, 'pending_review')
@@ -763,6 +773,7 @@ pub(super) async fn list_my_expenses(
                   -- real account and stays reimbursed by that payment.
                   COALESCE(
                       submission.paid_by_submitter
+                      AND NOT submission.from_advance
                       AND initial.action = 'posted'
                       AND reversal.id IS NULL
                       AND paid.net_paid >= submission.amount_gross
@@ -850,7 +861,10 @@ pub(super) async fn list_my_expenses(
             .unwrap_or_else(|_| "pending_review".to_string());
         let paid_by_submitter = row.try_get::<bool, _>("paid_by_submitter").unwrap_or(false);
         let reimbursed = row.try_get::<bool, _>("reimbursed").unwrap_or(false);
-        if paid_by_submitter && (status == "pending_review" || status == "posted") {
+        let from_advance = row.try_get::<bool, _>("from_advance").unwrap_or(false);
+        // Money of the advance is not his own: it has its own balance below.
+        if paid_by_submitter && !from_advance && (status == "pending_review" || status == "posted")
+        {
             let entry = totals
                 .entry(currency.clone())
                 .or_insert((Decimal::ZERO, Decimal::ZERO));
@@ -878,6 +892,7 @@ pub(super) async fn list_my_expenses(
             "currency": currency,
             "paid_by": row.try_get::<String, _>("paid_by").unwrap_or_else(|_| "unpaid".to_string()),
             "paid_by_submitter": paid_by_submitter,
+            "from_advance": from_advance,
             "status": status,
             "reimbursed": reimbursed,
             "reimbursed_on": reimbursed_on,
@@ -896,7 +911,20 @@ pub(super) async fn list_my_expenses(
         })
         .collect();
 
-    Json(json!({ "items": items, "totals": totals })).into_response()
+    let (advances, advance_moves) = match own_advances(&state, auth.user_id).await {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, user_id = %auth.user_id, "list own concierge advances");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to list expenses");
+        }
+    };
+    Json(json!({
+        "items": items,
+        "totals": totals,
+        "advances": advances,
+        "advance_moves": advance_moves,
+    }))
+    .into_response()
 }
 
 /// Always two decimals, a zero total included.

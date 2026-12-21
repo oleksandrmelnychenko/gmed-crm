@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { ApiRequestError, apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
+import { formatMoneyAmount } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import type { PatientSummary } from "@/pages/patients/model/list-model";
 
@@ -18,6 +19,7 @@ import {
   conciergeDialogContentClassName,
 } from "./dialog-layout";
 import { getTaskExpenseContext, uploadTaskExpense } from "./expense-receipt-api";
+import { getMyExpenses } from "./my-expenses-api";
 import {
   conciergeExpenseSubmitErrorMessage,
   validateConciergeExpenseReceiptFile,
@@ -62,6 +64,7 @@ const copy = {
     fileUnsupported: "Nur PDF-, JPEG-, PNG- oder WEBP-Dateien sind erlaubt.",
     paidBy: "Bezahlt von",
     paidSelf: "Selbst bezahlt",
+    paidAdvance: "Aus GMED-Vorschuss",
     paidPatient: "Patient",
     paidAgency: "GMED / Agentur",
     unpaid: "Noch nicht bezahlt",
@@ -97,6 +100,7 @@ const copy = {
     fileUnsupported: "Разрешены только PDF, JPEG, PNG и WEBP.",
     paidBy: "Кто оплатил",
     paidSelf: "Оплатил сам",
+    paidAdvance: "Из выданных GMED",
     paidPatient: "Пациент",
     paidAgency: "GMED / агентство",
     unpaid: "Ещё не оплачено",
@@ -196,6 +200,8 @@ export function QuickExpenseDialog({
   const [documentMissing, setDocumentMissing] = useState(false);
   const [fileError, setFileError] = useState<ReceiptFileValidationError | null>(null);
   const [paidBy, setPaidBy] = useState<PaidBy>("submitter");
+  const paidByTouchedRef = useRef(false);
+  const [advanceBalance, setAdvanceBalance] = useState<string | null>(null);
   const [vatRate, setVatRate] = useState<QuickExpenseVatRate>("19");
   const [comment, setComment] = useState("");
   const [orderChoices, setOrderChoices] = useState<QuickExpenseOrder[]>([]);
@@ -223,6 +229,8 @@ export function QuickExpenseDialog({
     setDocumentMissing(false);
     setFileError(null);
     setPaidBy("submitter");
+    paidByTouchedRef.current = false;
+    setAdvanceBalance(null);
     setVatRate("19");
     setComment("");
     setOrderChoices([]);
@@ -244,6 +252,21 @@ export function QuickExpenseDialog({
           name: [patient.first_name, patient.last_name].filter(Boolean).join(" ") || patient.patient_id,
           pid: patient.patient_id,
         })).sort((left, right) => left.name.localeCompare(right.name)));
+      });
+    return () => { cancelled = true; };
+  }, [open]);
+
+  // Whoever has GMED's money in his hands usually pays with it.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void getMyExpenses()
+      .catch(() => null)
+      .then((response) => {
+        const advance = response?.advances?.find((row) => row.currency === "EUR");
+        if (cancelled || !advance) return;
+        setAdvanceBalance(advance.balance);
+        if (Number(advance.balance) > 0 && !paidByTouchedRef.current) setPaidBy("advance");
       });
     return () => { cancelled = true; };
   }, [open]);
@@ -584,6 +607,21 @@ export function QuickExpenseDialog({
             <div className="grid gap-1 text-xs text-muted-foreground" role="group" aria-label={labels.paidBy}>
               <span className="font-mono font-medium">{labels.paidBy}</span>
               <div className="grid grid-cols-2 gap-2">
+                {advanceBalance !== null ? (
+                  <button
+                    type="button"
+                    aria-pressed={paidBy === "advance"}
+                    disabled={saving}
+                    className={cn(choiceClass, "col-span-2 flex-wrap gap-x-2", paidBy === "advance" && choiceActiveClass)}
+                    onClick={() => {
+                      paidByTouchedRef.current = true;
+                      setPaidBy("advance");
+                    }}
+                  >
+                    {labels.paidAdvance}
+                    <span className="money">{formatMoneyAmount(advanceBalance, "EUR")}</span>
+                  </button>
+                ) : null}
                 {PAID_BY_OPTIONS.map((option) => (
                   <button
                     key={option.value}
@@ -591,7 +629,10 @@ export function QuickExpenseDialog({
                     aria-pressed={paidBy === option.value}
                     disabled={saving}
                     className={cn(choiceClass, paidBy === option.value && choiceActiveClass)}
-                    onClick={() => setPaidBy(option.value)}
+                    onClick={() => {
+                      paidByTouchedRef.current = true;
+                      setPaidBy(option.value);
+                    }}
                   >
                     {labels[option.label]}
                   </button>

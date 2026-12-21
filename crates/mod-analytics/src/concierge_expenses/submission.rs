@@ -245,13 +245,19 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
     };
     // "submitter": the concierge paid out of his own pocket. For the books
     // it is a GMED-paid expense, the reimbursement being the payment.
-    let (paid_by, paid_by_submitter) = match input.paid_by.take() {
-        Some(value) if value == "submitter" => ("agency".to_string(), true),
-        Some(value) if matches!(value.as_str(), "patient" | "agency" | "unpaid") => (value, false),
+    // "advance" is the same with money GMED gave him beforehand.
+    let (paid_by, paid_by_submitter, from_advance) = match input.paid_by.take() {
+        Some(value) if value == "submitter" => ("agency".to_string(), true, false),
+        Some(value) if value == "advance" && auth.role == Role::Concierge => {
+            ("agency".to_string(), true, true)
+        }
+        Some(value) if matches!(value.as_str(), "patient" | "agency" | "unpaid") => {
+            (value, false, false)
+        }
         _ => {
             return err(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "paid_by must be patient, agency, submitter, or unpaid",
+                "paid_by must be patient, agency, submitter, unpaid, or (for a concierge) advance",
             );
         }
     };
@@ -339,7 +345,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
         }
     };
     let receipt_sha256 = receipt.as_ref().map(|value| value.sha256.as_str());
-    let payload_value = json!({
+    let mut payload_value = json!({
         "concierge_service_id": scope.service_id(),
         "task_id": scope.task_id(),
         "order_id": input.order_id,
@@ -359,6 +365,9 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
         "mime_type": receipt.as_ref().map(|value| value.mime_type.as_str()),
         "original_filename": receipt.as_ref().map(|value| value.file_name.as_str()),
     });
+    if from_advance {
+        payload_value["from_advance"] = json!(true);
+    }
     let payload_hash = hash_json(&payload_value);
 
     let mut transaction = match state.db.begin().await {
@@ -635,13 +644,13 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
                order_leistung_id, receipt_document_id, vendor_name, expense_date,
                amount_net, amount_vat, amount_gross, currency, paid_by,
                service_delivered, note, payload_hash, receipt_sha256,
-               submitted_by, paid_by_submitter
+               submitted_by, paid_by_submitter, from_advance
            ) VALUES (
                $1, $2, $3, $4, $5, $6,
                $7, $8, $9, $10,
                $11, $12, $13, $14, $15,
                $16, $17, $18, $19,
-               $20, $21
+               $20, $21, $22
            )"#,
     )
     .bind(expense_id)
@@ -665,6 +674,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
     .bind(receipt_sha256)
     .bind(auth.user_id)
     .bind(paid_by_submitter)
+    .bind(from_advance)
     .execute(&mut *transaction)
     .await;
     if let Err(error) = expense_insert {
@@ -713,6 +723,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
                 "amount_gross": amount_gross.to_string(),
                 "currency": currency,
                 "paid_by": paid_by,
+                "from_advance": from_advance,
                 "status": "pending_review",
             }),
         ),

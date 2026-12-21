@@ -41,7 +41,14 @@ pub(super) async fn create_item<D: ConciergeOperationalItemsDeps>(
     {
         return response;
     }
+    let purchase_limit = match parse_purchase_limit(body.purchase_limit.as_deref()) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
     let mut payload_fingerprint = create_item_payload_fingerprint(assigned_to, &fields);
+    if let Some(limit) = purchase_limit {
+        payload_fingerprint.push_str(&format!(":limit:{limit}"));
+    }
     if let Some(parent_id) = body.parent_task_id {
         payload_fingerprint.push_str(&format!(":parent:{parent_id}"));
     }
@@ -281,9 +288,9 @@ pub(super) async fn create_item<D: ConciergeOperationalItemsDeps>(
                title, description, assigned_to, assigned_by, due_date, priority,
                task_scope, task_kind, concierge_service_id, starts_at, ends_at, location,
                reminder_at, task_audience, patient_id, provider_id, external_assignee_type,
-               external_assignee_name, external_assignee_phone, external_assignee_email, project_id, parent_task_id, order_id, lead_id
+               external_assignee_name, external_assignee_phone, external_assignee_email, project_id, parent_task_id, order_id, lead_id, purchase_limit
            ) VALUES ($1, $2, $3, $4, $5, $6, 'general', $7, $8, $9, $10, $11, $12,
-                     $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+                     $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
            RETURNING id"#,
     )
     .bind(&fields.title)
@@ -309,6 +316,7 @@ pub(super) async fn create_item<D: ConciergeOperationalItemsDeps>(
     .bind(body.parent_task_id)
     .bind(validated_order_id)
     .bind(validated_lead_id)
+    .bind(purchase_limit)
     .fetch_one(&mut *tx)
     .await
     {
@@ -338,6 +346,7 @@ pub(super) async fn create_item<D: ConciergeOperationalItemsDeps>(
         "patient_id": fields.patient_id,
         "provider_id": fields.provider_id,
         "project_id": fields.project_id,
+        "purchase_limit": purchase_limit.map(|value| value.to_string()),
     }))
     .execute(&mut *tx)
     .await
@@ -458,7 +467,7 @@ pub(super) async fn update_item<D: ConciergeOperationalItemsDeps>(
         r#"SELECT task.assigned_to, task.assigned_by, task.status, task.reminder_at,
                   task.concierge_service_id, task.patient_id,
                   task.title, task.due_date, task.starts_at, task.ends_at,
-                  task.archived_at,
+                  task.archived_at, task.purchase_limit,
                   task.updated_at, creator.role AS assigned_by_role,
                   EXISTS(SELECT 1 FROM tasks child WHERE child.parent_task_id = task.id AND child.deleted_at IS NULL) AS has_children
            FROM tasks task
@@ -657,6 +666,16 @@ pub(super) async fn update_item<D: ConciergeOperationalItemsDeps>(
     } else {
         None
     };
+    let previous_purchase_limit = existing
+        .try_get::<Option<Decimal>, _>("purchase_limit")
+        .unwrap_or_default();
+    let purchase_limit = match &body.purchase_limit {
+        Some(value) => match parse_purchase_limit(value.as_deref()) {
+            Ok(value) => value,
+            Err(response) => return response,
+        },
+        None => previous_purchase_limit,
+    };
     let previous_title = existing.try_get::<String, _>("title").unwrap_or_default();
     let previous_due_at = existing
         .try_get::<Option<DateTime<Utc>>, _>("due_date")
@@ -694,6 +713,7 @@ pub(super) async fn update_item<D: ConciergeOperationalItemsDeps>(
                external_assignee_phone = $19,
                external_assignee_email = $20,
                project_id = $21,
+               purchase_limit = $22,
                updated_at = now()
            WHERE id = $1
              AND task_scope IN ('general', 'concierge_operational')
@@ -720,6 +740,7 @@ pub(super) async fn update_item<D: ConciergeOperationalItemsDeps>(
     .bind(fields.external_assignee_phone.as_deref())
     .bind(fields.external_assignee_email.as_deref())
     .bind(fields.project_id)
+    .bind(purchase_limit)
     .execute(&mut *tx)
     .await;
     match result {
@@ -766,6 +787,8 @@ pub(super) async fn update_item<D: ConciergeOperationalItemsDeps>(
         "previous_reminder_at": existing_reminder_at.map(|value| value.to_rfc3339()),
         "title": fields.title.as_str(),
         "previous_title": previous_title,
+        "purchase_limit": purchase_limit.map(|value| value.to_string()),
+        "previous_purchase_limit": previous_purchase_limit.map(|value| value.to_string()),
         "due_at": fields.due_at.map(|value| value.to_rfc3339()),
         "previous_due_at": previous_due_at.map(|value| value.to_rfc3339()),
         "starts_at": fields.starts_at.map(|value| value.to_rfc3339()),

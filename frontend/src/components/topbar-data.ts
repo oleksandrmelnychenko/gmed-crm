@@ -474,6 +474,9 @@ const CONCIERGE_EXPENSE_TITLES: Record<string, { de: string; ru: string }> = {
 const CONCIERGE_PAYOUT_TITLES: Record<string, { de: string; ru: string }> = {
   concierge_payout_created: { de: "Auslagen erstattet", ru: "Расходы возмещены" },
   concierge_payout_reversed: { de: "Erstattung storniert", ru: "Выплата отменена" },
+  concierge_advance_issued: { de: "Vorschuss erhalten", ru: "Вам выданы деньги" },
+  concierge_advance_returned: { de: "Rückgabe gebucht", ru: "Возврат денег принят" },
+  concierge_advance_reversed: { de: "Vorschuss-Eintrag storniert", ru: "Запись о выданных деньгах отменена" },
 };
 
 function conciergePayoutNotificationCopy(
@@ -1053,7 +1056,7 @@ export function notificationHrefForRole(item: Notification, role: string) {
       ? `/task-manager?task=${item.entity_id}`
       : null;
   }
-  if (item.entity_type === "concierge_expense_payout") {
+  if (item.entity_type === "concierge_expense_payout" || item.entity_type === "concierge_advance") {
     return role === "concierge" ? "/task-manager" : null;
   }
   if (item.entity_type === "concierge_expense") {
