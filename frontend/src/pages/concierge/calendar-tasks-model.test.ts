@@ -64,6 +64,15 @@ describe("concierge tasks on the appointments calendar", () => {
       task({ id: "b", due_at: "2026-07-01T08:00:00Z", assigned_to: "someone" }),
     ];
     expect(conciergeTaskCalendarEvents(rows, "me").map((event) => event.id)).toEqual(["task:a"]);
+    const scoped = [
+      task({ id: "a", due_at: "2026-07-01T08:00:00Z", patient_id: "p1", order_id: "o1" }),
+      task({ id: "c", due_at: "2026-07-01T08:00:00Z", patient_id: "p1", order_id: "o2" }),
+      task({ id: "d", due_at: "2026-07-01T08:00:00Z", patient_id: "p2", order_id: null }),
+    ];
+    expect(conciergeTaskCalendarEvents(scoped, "me", { patientId: "p1" }).map((event) => event.id))
+      .toEqual(["task:a", "task:c"]);
+    expect(conciergeTaskCalendarEvents(scoped, "me", { orderId: "o2" }).map((event) => event.id))
+      .toEqual(["task:c"]);
     expect(conciergeTaskIdOfEvent("task:a")).toBe("a");
     expect(conciergeTaskIdOfEvent("0b1c")).toBeNull();
   });

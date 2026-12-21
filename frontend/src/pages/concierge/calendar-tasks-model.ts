@@ -64,9 +64,26 @@ export function conciergeTaskCalendarEvent(task: ConciergeTask): EventInput | nu
   };
 }
 
-export function conciergeTaskCalendarEvents(tasks: ConciergeTask[], userId: string): EventInput[] {
-  return tasks
-    .filter((task) => task.assigned_to === userId)
+export type ConciergeTaskCalendarFilter = { patientId?: string; orderId?: string };
+
+/** His own tasks, narrowed like the appointments by patient and order. */
+export function conciergeCalendarTasks(
+  tasks: ConciergeTask[],
+  userId: string,
+  filter: ConciergeTaskCalendarFilter = {},
+): ConciergeTask[] {
+  return tasks.filter((task) =>
+    task.assigned_to === userId
+    && (!filter.patientId || task.patient_id === filter.patientId)
+    && (!filter.orderId || task.order_id === filter.orderId));
+}
+
+export function conciergeTaskCalendarEvents(
+  tasks: ConciergeTask[],
+  userId: string,
+  filter: ConciergeTaskCalendarFilter = {},
+): EventInput[] {
+  return conciergeCalendarTasks(tasks, userId, filter)
     .map(conciergeTaskCalendarEvent)
     .filter((event): event is EventInput => event !== null);
 }

@@ -550,6 +550,9 @@ function useStaffAppointmentsPageContent() {
   const conciergeCalendar = useConciergeCalendarTasks({
     enabled: user?.role === "concierge",
     userId: user?.id,
+    patientId: filters.patientId || undefined,
+    orderId: filters.orderId || undefined,
+    showList: isMobile,
     appointmentEvents: calendarEvents,
     onAppointmentClick: handleEventClick,
     renderAppointment: renderCalendarEventContent,
@@ -884,6 +887,7 @@ function useStaffAppointmentsPageContent() {
         onQuickCreateCreated={handleQuickCreateCreated}
         onQuickCreateMore={handleQuickCreateMore}
       />
+      {conciergeCalendar.taskList}
       {conciergeCalendar.taskDialog}
     </>
   );
