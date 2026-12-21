@@ -5,14 +5,12 @@ import {
   shiftReportMonth,
   workReportByConcierge,
   workReportByPatient,
+  workReportConcierges,
   workReportCsvText,
   workReportDate,
-  workReportHours,
   workReportRows,
   workReportTotals,
 } from "./work-report-model";
-
-const concierges = [{ id: "c1", name: "Anna" }, { id: "c2", name: "Boris" }];
 
 function task(patch: Partial<ConciergeTask>): ConciergeTask {
   return {
@@ -21,7 +19,11 @@ function task(patch: Partial<ConciergeTask>): ConciergeTask {
     kind: "task",
     status: "completed",
     assigned_to: "c1",
+    assigned_to_name: "Anna",
+    assigned_to_role: "concierge",
     assigned_by: "boss",
+    assigned_by_name: "Boss",
+    assigned_by_role: "ceo",
     starts_at: null,
     ends_at: null,
     due_at: null,
@@ -51,35 +53,40 @@ describe("concierge work report", () => {
       task({ id: "a", completed_at: "2026-11-30T23:30:00Z", spent_minutes: 90, mileage_km: 12 }),
       task({ id: "b", completed_at: "2026-11-30T12:00:00Z" }),
       task({ id: "c", spent_minutes: null, mileage_km: null }),
-      task({ id: "d", assigned_to: "boss", assigned_by: "boss" }),
-      task({ id: "e", assigned_to: "manager", assigned_by: "c2", spent_minutes: 0, mileage_km: 40 }),
-    ], concierges, { month: "2026-12" });
+      task({ id: "d", assigned_to: "boss", assigned_to_role: "ceo" }),
+      task({ id: "e", assigned_to: "manager", assigned_to_role: "patient_manager", assigned_by: "c2", assigned_by_name: "Boris", assigned_by_role: "concierge", spent_minutes: 0, mileage_km: 40 }),
+    ], { month: "2026-12" });
     expect(rows.map((row) => [row.taskId, row.conciergeId])).toEqual([["a", "c1"], ["e", "c2"]]);
     expect(workReportTotals(rows)).toEqual({ tasks: 2, minutes: 90, km: 52 });
-    expect(workReportRows([task({ id: "a" }), task({ id: "e", assigned_to: "c2" })], concierges, { month: "2026-12", conciergeId: "c2" })
-      .map((row) => row.taskId)).toEqual(["e"]);
+    // A task one concierge gave to another is the work of the one who does it.
+    const shared = [task({ id: "a" }), task({ id: "e", assigned_to: "c2", assigned_to_name: "Boris", assigned_by: "c1", assigned_by_name: "Anna", assigned_by_role: "concierge" })];
+    expect(workReportRows(shared, { month: "2026-12", conciergeId: "c2" }).map((row) => row.taskId)).toEqual(["e"]);
+    expect(workReportRows(shared, { month: "2026-12", conciergeId: "c1" }).map((row) => row.taskId)).toEqual(["a"]);
+    expect(workReportConcierges(shared)).toEqual([{ id: "c1", name: "Anna" }, { id: "c2", name: "Boris" }]);
   });
 
   it("sums by concierge and by patient", () => {
     const rows = workReportRows([
       task({ id: "a", patient_id: "p1", patient_name: "Pat One", spent_minutes: 30 }),
       task({ id: "b", patient_id: "p1", patient_name: "Pat One", spent_minutes: 45, mileage_km: 10 }),
-      task({ id: "c", assigned_to: "c2", spent_minutes: 20 }),
-    ], concierges, { month: "2026-12" });
+      task({ id: "c", assigned_to: "c2", assigned_to_name: "Boris", spent_minutes: 20 }),
+      task({ id: "h", patient_id: "p9", patient_name: null, spent_minutes: 5 }),
+    ], { month: "2026-12" });
     expect(workReportByConcierge(rows)).toEqual([
-      { key: "c1", name: "Anna", tasks: 2, minutes: 75, km: 10 },
+      { key: "c1", name: "Anna", tasks: 3, minutes: 80, km: 10 },
       { key: "c2", name: "Boris", tasks: 1, minutes: 20, km: 0 },
     ]);
     expect(workReportByPatient(rows)).toEqual([
       { key: "p1", name: "Pat One", tasks: 2, minutes: 75, km: 10 },
       { key: "", name: null, tasks: 1, minutes: 20, km: 0 },
+      // a patient whose name the viewer may not read stays a patient
+      { key: "p9", name: null, tasks: 1, minutes: 5, km: 0 },
     ]);
   });
 
   it("moves between months and writes safe spreadsheet cells", () => {
     expect(shiftReportMonth("2026-12", 1)).toBe("2027-01");
     expect(shiftReportMonth("2027-01", -1)).toBe("2026-12");
-    expect(workReportHours(90)).toBe("1.50");
     expect(workReportCsvText("=SUM(A1)")).toBe("'=SUM(A1)");
     expect(workReportCsvText("Купил лекарство")).toBe("Купил лекарство");
   });

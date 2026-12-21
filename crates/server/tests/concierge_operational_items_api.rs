@@ -4154,6 +4154,8 @@ async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it
         "Airport pickup, transfer to the hotel"
     );
     assert_eq!(saved["spent_minutes"], 135);
+    // The time and mileage report credits the work by these two roles.
+    assert_eq!(saved["assigned_to_role"], "concierge", "{saved}");
     assert_eq!(saved["mileage_km"], 42);
 
     // Another role, even the CEO, does not write it; another concierge does

@@ -1,6 +1,6 @@
 import { isoToBerlinLocalInput } from "@/lib/app-time-zone";
 
-import type { ConciergeAssignee, ConciergeTask, ConciergeTaskServiceType } from "./model";
+import type { ConciergeTask, ConciergeTaskServiceType } from "./model";
 
 export type WorkReportRow = {
   taskId: string;
@@ -41,31 +41,40 @@ export function workReportDate(
 
 /**
  * Whose work it is. The concierge writes the record on a task he does or on
- * one he gave to somebody who is not a concierge.
+ * one he gave to somebody who is not a concierge; the roles come with the
+ * task, so a concierge who has left keeps his past months.
  */
-export function workReportConciergeId(
-  task: Pick<ConciergeTask, "assigned_to" | "assigned_by">,
-  conciergeIds: ReadonlySet<string>,
-): string | null {
-  if (conciergeIds.has(task.assigned_to)) return task.assigned_to;
-  if (conciergeIds.has(task.assigned_by)) return task.assigned_by;
+export function workReportConcierge(
+  task: Pick<ConciergeTask, "assigned_to" | "assigned_to_name" | "assigned_to_role" | "assigned_by" | "assigned_by_name" | "assigned_by_role">,
+): { id: string; name: string } | null {
+  if (task.assigned_to_role === "concierge") return { id: task.assigned_to, name: task.assigned_to_name };
+  if (task.assigned_by_role === "concierge") return { id: task.assigned_by, name: task.assigned_by_name };
   return null;
+}
+
+/** Everybody with recorded work in the list, by name. */
+export function workReportConcierges(tasks: readonly ConciergeTask[]): { id: string; name: string }[] {
+  const people = new Map<string, string>();
+  for (const task of tasks) {
+    if (whole(task.spent_minutes) === 0 && whole(task.mileage_km) === 0) continue;
+    const person = workReportConcierge(task);
+    if (person) people.set(person.id, person.name);
+  }
+  return [...people].map(([id, name]) => ({ id, name })).sort((left, right) => left.name.localeCompare(right.name));
 }
 
 export function workReportRows(
   tasks: readonly ConciergeTask[],
-  concierges: readonly Pick<ConciergeAssignee, "id" | "name">[],
   options: { month: string; conciergeId?: string | null },
 ): WorkReportRow[] {
-  const names = new Map(concierges.map((person) => [person.id, person.name]));
-  const ids = new Set(names.keys());
   const rows: WorkReportRow[] = [];
   for (const task of tasks) {
     const minutes = whole(task.spent_minutes);
     const km = whole(task.mileage_km);
     if (minutes === 0 && km === 0) continue;
-    const conciergeId = workReportConciergeId(task, ids);
-    if (!conciergeId) continue;
+    const concierge = workReportConcierge(task);
+    if (!concierge) continue;
+    const conciergeId = concierge.id;
     if (options.conciergeId && options.conciergeId !== conciergeId) continue;
     const date = workReportDate(task);
     if (date.slice(0, 7) !== options.month) continue;
@@ -73,7 +82,7 @@ export function workReportRows(
       taskId: task.id,
       date,
       conciergeId,
-      conciergeName: names.get(conciergeId) ?? "",
+      conciergeName: concierge.name ?? "",
       title: task.title,
       patientId: task.patient_id,
       patientName: task.patient_name,
@@ -128,11 +137,6 @@ export function shiftReportMonth(month: string, delta: number): string {
   const [year, index] = month.split("-").map(Number);
   const total = year * 12 + (index - 1) + delta;
   return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, "0")}`;
-}
-
-/** Hours for a spreadsheet: a decimal number, two places. */
-export function workReportHours(minutes: number): string {
-  return (minutes / 60).toFixed(2);
 }
 
 /** A spreadsheet must not run a cell a person typed as a formula. */

@@ -15,7 +15,6 @@ import { ConciergeDialogBody, ConciergeDialogHeader, conciergeDialogContentClass
 import {
   conciergeOperationalItemsListPath,
   conciergeTaskServiceTypeLabel,
-  type ConciergeAssignee,
   type ConciergeTask,
 } from "./model";
 import { formatSpentMinutes } from "./task-work-log-model";
@@ -23,8 +22,8 @@ import {
   shiftReportMonth,
   workReportByConcierge,
   workReportByPatient,
+  workReportConcierges,
   workReportCsvText,
-  workReportHours,
   workReportRows,
   workReportTotals,
   type WorkReportGroup,
@@ -56,7 +55,8 @@ const copy = {
     order: "Auftrag",
     serviceType: "Art der Leistung",
     workDone: "Was erledigt wurde",
-    hours: "Stunden",
+    minutes: "Minuten",
+    hiddenPatient: "Patient ohne Namen",
     total: "Gesamt",
     file: "zeit-kilometer",
   },
@@ -84,7 +84,8 @@ const copy = {
     order: "Заказ",
     serviceType: "Тип услуги",
     workDone: "Что сделано",
-    hours: "Часы",
+    minutes: "Минуты",
+    hiddenPatient: "Пациент без имени",
     total: "Итого",
     file: "vremya-kilometrazh",
   },
@@ -112,6 +113,7 @@ function GroupTable({
   nameLabel,
   groups,
   emptyName,
+  hiddenName,
   labels,
   lang,
   testId,
@@ -120,6 +122,8 @@ function GroupTable({
   nameLabel: string;
   groups: WorkReportGroup[];
   emptyName: string;
+  /** A row that exists but whose name the viewer may not read. */
+  hiddenName: string;
   labels: Labels;
   lang: Lang;
   testId: string;
@@ -140,7 +144,7 @@ function GroupTable({
           <tbody className="divide-y divide-border/60">
             {groups.map((group) => (
               <tr key={group.key || "none"}>
-                <td className={`${cell} break-words`}>{group.name || emptyName}</td>
+                <td className={`${cell} break-words`}>{group.name || (group.key ? hiddenName : emptyName)}</td>
                 <td className={numberCell}>{group.tasks}</td>
                 <td className={numberCell}>{formatSpentMinutes(group.minutes, lang)}</td>
                 <td className={numberCell}>{group.km} {labels.km}</td>
@@ -162,14 +166,12 @@ export function ConciergeWorkReportDialog({
   open,
   onOpenChange,
   viewer,
-  assignees,
   lang,
   onOpenTask,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  viewer: { id: string; name: string; role: string };
-  assignees: readonly ConciergeAssignee[];
+  viewer: { id: string; role: string };
   lang: Lang;
   onOpenTask: (taskId: string) => void;
 }) {
@@ -190,18 +192,13 @@ export function ConciergeWorkReportDialog({
     return () => { active = false; };
   }, [open, viewer.id, viewer.role]);
 
-  // A concierge is the only concierge of his report: a colleague's task he
-  // can see in a shared project never counts for him.
-  const concierges = useMemo(
-    () => (ownOnly
-      ? [{ id: viewer.id, name: viewer.name }]
-      : assignees.filter((person) => person.role === "concierge").map((person) => ({ id: person.id, name: person.name }))),
-    [assignees, ownOnly, viewer.id, viewer.name],
-  );
+  // A concierge reads only his own work: a colleague's task he can see in a
+  // shared project never counts for him.
+  const concierges = useMemo(() => (ownOnly ? [] : workReportConcierges(tasks ?? [])), [ownOnly, tasks]);
   const conciergeId = ownOnly ? viewer.id : picked === ALL ? null : picked;
   const rows = useMemo(
-    () => workReportRows(tasks ?? [], concierges, { month, conciergeId }),
-    [conciergeId, concierges, month, tasks],
+    () => workReportRows(tasks ?? [], { month, conciergeId }),
+    [conciergeId, month, tasks],
   );
   const totals = workReportTotals(rows);
   const showConcierge = !ownOnly && !conciergeId;
@@ -215,7 +212,7 @@ export function ConciergeWorkReportDialog({
       { id: "order", label: labels.order, accessor: (row) => workReportCsvText(row.orderNumber) },
       { id: "type", label: labels.serviceType, accessor: (row) => (row.serviceType ? conciergeTaskServiceTypeLabel(row.serviceType, lang) : "") },
       { id: "done", label: labels.workDone, accessor: (row) => workReportCsvText(row.workSummary) },
-      { id: "hours", label: labels.hours, accessor: (row) => workReportHours(row.minutes) },
+      { id: "minutes", label: labels.minutes, accessor: (row) => row.minutes },
       { id: "km", label: labels.mileage, accessor: (row) => row.km },
     ];
     exportCsv(rows, columns, `${labels.file}-${month}.csv`);
@@ -275,9 +272,9 @@ export function ConciergeWorkReportDialog({
                 ) : (
                   <>
                     {showConcierge ? (
-                      <GroupTable heading={labels.byConcierge} nameLabel={labels.concierge} groups={workReportByConcierge(rows)} emptyName="—" labels={labels} lang={lang} testId="concierge-work-report-by-concierge" />
+                      <GroupTable heading={labels.byConcierge} nameLabel={labels.concierge} groups={workReportByConcierge(rows)} emptyName="—" hiddenName="—" labels={labels} lang={lang} testId="concierge-work-report-by-concierge" />
                     ) : null}
-                    <GroupTable heading={labels.byPatient} nameLabel={labels.patient} groups={workReportByPatient(rows)} emptyName={labels.noPatient} labels={labels} lang={lang} testId="concierge-work-report-by-patient" />
+                    <GroupTable heading={labels.byPatient} nameLabel={labels.patient} groups={workReportByPatient(rows)} emptyName={labels.noPatient} hiddenName={labels.hiddenPatient} labels={labels} lang={lang} testId="concierge-work-report-by-patient" />
 
                     <section className="overflow-hidden rounded-xl border border-border/70 bg-card" data-testid="concierge-work-report-rows">
                       <h3 className="border-b border-border/70 px-3 py-2 text-sm font-semibold tracking-tight text-foreground">{labels.work}</h3>
@@ -309,7 +306,7 @@ export function ConciergeWorkReportDialog({
                                 </td>
                                 {showConcierge ? <td className={`${cell} break-words`}>{row.conciergeName}</td> : null}
                                 <td className={`${cell} break-words`}>
-                                  {row.patientName || (row.patientId ? "—" : labels.noPatient)}
+                                  {row.patientName || (row.patientId ? labels.hiddenPatient : labels.noPatient)}
                                   {row.orderNumber ? <p className="font-mono text-xs text-muted-foreground">{row.orderNumber}</p> : null}
                                 </td>
                                 <td className={numberCell}>{row.minutes > 0 ? formatSpentMinutes(row.minutes, lang) : "—"}</td>

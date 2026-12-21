@@ -217,7 +217,7 @@ pub(super) const OPERATIONAL_ITEM_RESPONSE_QUERY: &str = r#"SELECT t.id, t.title
           (SELECT COUNT(*) FROM concierge_operational_task_comments cc WHERE cc.task_id = t.id AND cc.deleted_at IS NULL) AS comment_count,
           (SELECT COUNT(*) FROM concierge_operational_task_attachments attachment WHERE attachment.task_id = t.id AND attachment.deleted_at IS NULL) AS attachment_count,
           assignee.name AS assigned_to_name, assignee.is_active AS assigned_to_active, assigner.name AS assigned_by_name,
-          assigner.role AS assigned_by_role,
+          assigner.role AS assigned_by_role, assignee.role AS assigned_to_role,
           (COALESCE(cs.billing_status, t.billing_status) IN ('billed', 'settled')
            AND (t.concierge_service_id IS NOT NULL OR t.service_status IS NOT NULL)) AS service_billing_locked,
           NULLIF(BTRIM(CONCAT_WS(' ', patient.first_name, patient.last_name)), '') AS patient_name,
@@ -593,6 +593,7 @@ pub(super) fn build_item_json<R: crate::PatientViewRuleLookup>(
         "assigned_by": row.try_get::<Uuid, _>("assigned_by").ok()?,
         "assigned_by_name": row.try_get::<String, _>("assigned_by_name").unwrap_or_default(),
         "assigned_by_role": row.try_get::<String, _>("assigned_by_role").unwrap_or_default(),
+        "assigned_to_role": row.try_get::<String, _>("assigned_to_role").unwrap_or_default(),
         "concierge_service_id": row.try_get::<Option<Uuid>, _>("concierge_service_id").unwrap_or_default(),
         "service_billing_locked": row.try_get::<Option<bool>, _>("service_billing_locked").unwrap_or_default().unwrap_or(false),
         "due_at": format_datetime(row, "due_date"),

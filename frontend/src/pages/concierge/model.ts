@@ -157,6 +157,7 @@ export type ConciergeTask = {
   assigned_by: string;
   assigned_by_name: string;
   assigned_by_role?: string | null;
+  assigned_to_role?: string | null;
   can_manage?: boolean;
   concierge_service_id: string | null;
   service_billing_locked?: boolean;

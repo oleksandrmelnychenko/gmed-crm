@@ -768,8 +768,7 @@ export function ConciergeTaskManagerPage() {
         <ConciergeWorkReportDialog
           open={workReportOpen}
           onOpenChange={setWorkReportOpen}
-          viewer={{ id: user.id, name: user.name, role: user.role }}
-          assignees={assignees}
+          viewer={{ id: user.id, role: user.role }}
           lang={lang}
           onOpenTask={(taskId) => {
             setWorkReportOpen(false);

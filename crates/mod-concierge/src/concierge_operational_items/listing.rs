@@ -97,7 +97,7 @@ pub(super) async fn list_items<D: ConciergeOperationalItemsDeps>(
                   (SELECT COUNT(*) FROM concierge_operational_task_comments cc WHERE cc.task_id = t.id AND cc.deleted_at IS NULL) AS comment_count,
                   (SELECT COUNT(*) FROM concierge_operational_task_attachments attachment WHERE attachment.task_id = t.id AND attachment.deleted_at IS NULL) AS attachment_count,
                   assignee.name AS assigned_to_name, assignee.is_active AS assigned_to_active, assigner.name AS assigned_by_name,
-                  assigner.role AS assigned_by_role,
+                  assigner.role AS assigned_by_role, assignee.role AS assigned_to_role,
                   (COALESCE(cs.billing_status, t.billing_status) IN ('billed', 'settled')
                    AND (t.concierge_service_id IS NOT NULL OR t.service_status IS NOT NULL)) AS service_billing_locked,
                   NULLIF(BTRIM(CONCAT_WS(' ', patient.first_name, patient.last_name)), '') AS patient_name,
