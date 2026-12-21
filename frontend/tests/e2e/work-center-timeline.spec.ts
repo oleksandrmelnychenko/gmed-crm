@@ -113,27 +113,16 @@ test.describe("outside the Berlin zone", () => {
   test.use({ timezoneId: "America/New_York" });
   for (const lang of ["ru", "de"] as const) {
     for (const width of [1440, 390]) {
-      test(`task date chips contain both date and time in ${lang} at ${width}px`, async ({ page }) => {
+      test(`the task time line contains both date and time in ${lang} at ${width}px`, async ({ page }) => {
         await page.setViewportSize({ width, height: 900 });
         const state = await mockWorkCenter(page, lang);
         await openWorkCenter(page, "/task-manager");
         const card = page.locator("article").filter({ has: page.getByRole("heading", { name: "Timeline parent", exact: true }) });
-        const times = card.locator("time");
-        await expect(times).toHaveCount(2);
         expect([state.tasks[0].starts_at, state.tasks[0].due_at]).toEqual(["2026-09-10T07:00:00.000Z", "2026-09-12T07:00:00.000Z"]);
         // Dates read DD.MM.YYYY HH:mm in every language (37a26c3b), in Berlin time.
-        for (const [index, expected] of ["10.09.2026 09:00", "12.09.2026 09:00"].entries()) {
-          await expect(times.nth(index)).toHaveText(expected);
-          const chip = times.nth(index).locator("..");
-          expect(await chip.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-          const row = chip.locator("..");
-          await expect(row.locator(":scope > span").first()).toHaveText(index === 0 ? (lang === "de" ? "Beginn:" : "Начало:") : (lang === "de" ? "Ende:" : "Окончание:"));
-          expect(await chip.evaluate(node => {
-            const chipBounds = node.getBoundingClientRect();
-            const cardBounds = node.closest("article")!.getBoundingClientRect();
-            return chipBounds.left >= cardBounds.left && chipBounds.right <= cardBounds.right;
-          })).toBe(true);
-        }
+        const line = card.getByTestId("task-time");
+        await expect(line).toHaveText("10.09.2026 09:00 – 12.09.2026 09:00");
+        expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       });
     }
   }
@@ -191,7 +180,8 @@ test("completing a parent in the edit form asks about its open sub-tasks first",
   state.tasks.push({ ...state.tasks[0], id: "open-child", title: "Open child", parent_task_id: parentId, status: "open", child_count: 0, child_open_count: 0 });
   await openWorkCenter(page, "/task-manager");
   const card = page.locator("article").filter({ has: page.getByRole("heading", { name: "Timeline parent", exact: true }) });
-  await card.getByRole("button", { name: "Изменить", exact: true }).click();
+  await card.getByRole("button", { name: "Действия", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Изменить", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Изменить задачу или событие" });
   await chooseComboboxOption(page, dialog.getByRole("combobox", { name: "Статус", exact: true }), "Выполнено");
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
@@ -217,7 +207,8 @@ test("task form rejects equal dates and preserves a legacy empty start on edit",
   const state = await mockWorkCenter(page);
   state.tasks[0].starts_at = null;
   await openWorkCenter(page, "/task-manager");
-  await page.getByRole("button", { name: "Изменить", exact: true }).click();
+  await page.getByRole("button", { name: "Действия", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Изменить", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Начало", { exact: true }).locator("input")).toHaveValue("");
   for (const label of ["Начало", "Окончание"]) {
@@ -441,7 +432,7 @@ test("remote deletion makes the open task unavailable instead of leaving stale a
   await expect(dialog.getByRole("alert")).toContainText("Задача удалена или больше недоступна");
   await expect(dialog.getByRole("button", { name: "Подзадача", exact: true })).toHaveCount(0);
   // The refreshed board no longer has the task, but the open dialog stays with its notice.
-  await expect(page.getByText("Активных задач пока нет", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Задач нет", { exact: true }).first()).toBeVisible();
   await expect(dialog.getByRole("alert")).toContainText("Задача удалена или больше недоступна");
   await expect(page).toHaveURL(new RegExp(`task=${parentId}`));
 });

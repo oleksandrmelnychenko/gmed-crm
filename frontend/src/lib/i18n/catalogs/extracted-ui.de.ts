@@ -1070,7 +1070,6 @@ export const extractedUiDe = {
   "incidents_subjects_required": "Hohes Risiko: vor dem Abschluss Betroffene informieren oder Grund angeben",
   "incidents_field_reopen_reason": "Grund der Wiedereröffnung (mind. 10 Zeichen)",
   "incidents_reopened": "Wiedereröffnet",
-  "tasks_assignee_deactivated": "Konto deaktiviert – neu zuweisen",
   "users_deactivated_summary": "Konto deaktiviert. Patientenzuweisungen entzogen: {count}.",
   "users_deactivated_open_work": "Offene Arbeit bleibt beim Konto und wird nicht automatisch neu zugewiesen:",
   "users_deactivated_open_tasks": "Offene Aufgaben",

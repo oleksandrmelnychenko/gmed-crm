@@ -4,8 +4,8 @@ const taskId = "2d785f73-0000-0000-0000-000000000001";
 const title = "Order checklist: Review order scope and convert needs into service blocks";
 const note = "Auto-generated from order workflow checklist";
 const labels = {
-  ru: { title: "Проверить объём заказа и преобразовать в сервисные блоки", note: "Создано автоматически из чек-листа заказа", delete: "Удалить", confirm: "Удалить задачу?", cancel: "Отмена", edit: "Изменить", save: "Сохранить", titleField: "Название", noteField: "Операционная заметка", location: "Место или адрес", search: "Поиск по задаче, адресу или исполнителю" },
-  de: { title: "Auftragsumfang prüfen und in Leistungsblöcke überführen", note: "Automatisch aus der Auftragscheckliste erstellt", delete: "Löschen", confirm: "Aufgabe löschen?", cancel: "Abbrechen", edit: "Bearbeiten", save: "Speichern", titleField: "Titel", noteField: "Operative Notiz", location: "Ort oder Adresse", search: "Aufgabe, Ort oder zuständige Person suchen" },
+  ru: { title: "Проверить объём заказа и преобразовать в сервисные блоки", note: "Создано автоматически из чек-листа заказа", delete: "Удалить", confirm: "Удалить задачу?", cancel: "Отмена", edit: "Изменить", save: "Сохранить", titleField: "Название", noteField: "Операционная заметка", location: "Место или адрес", search: "Поиск задач" },
+  de: { title: "Auftragsumfang prüfen und in Leistungsblöcke überführen", note: "Automatisch aus der Auftragscheckliste erstellt", delete: "Löschen", confirm: "Aufgabe löschen?", cancel: "Abbrechen", edit: "Bearbeiten", save: "Speichern", titleField: "Titel", noteField: "Operative Notiz", location: "Ort oder Adresse", search: "Aufgaben suchen" },
 };
 
 async function mockTasks(page: Page, lang: "ru" | "de") {
@@ -99,7 +99,8 @@ for (const lang of ["ru", "de"] as const) {
     const search = page.getByPlaceholder(l.search);
     await search.fill(l.title);
     await expect(page.getByRole("heading", { name: l.title })).toBeVisible();
-    await page.getByRole("button", { name: l.edit, exact: true }).click();
+    await page.getByRole("button", { name: lang === "ru" ? "Действия" : "Aktionen", exact: true }).click();
+    await page.getByRole("menuitem", { name: l.edit, exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("textbox", { name: l.titleField, exact: true })).toHaveValue(l.title);
     await expect(dialog.getByRole("textbox", { name: l.noteField, exact: true })).toHaveValue(l.note);
@@ -108,7 +109,8 @@ for (const lang of ["ru", "de"] as const) {
     await expect(dialog).not.toBeVisible();
     expect(state.saves).toHaveLength(1);
     expect(state.saves[0]).toMatchObject({ title, note, location: "Berlin" });
-    await page.getByRole("button", { name: l.edit, exact: true }).click();
+    await page.getByRole("button", { name: lang === "ru" ? "Действия" : "Aktionen", exact: true }).click();
+    await page.getByRole("menuitem", { name: l.edit, exact: true }).click();
     await dialog.getByRole("textbox", { name: l.titleField, exact: true }).fill("Custom task title");
     await dialog.getByRole("textbox", { name: l.noteField, exact: true }).fill("Custom task note");
     await dialog.getByRole("button", { name: l.save, exact: true }).click();
@@ -234,7 +236,8 @@ test("failed deletion from a task card closes its confirmation", async ({ page }
     await route.fulfill({ status: 500, contentType: "application/json", body: '{"message":"Temporary delete failure"}' });
   });
   await page.goto("/task-manager");
-  await page.getByRole("button", { name: "Удалить", exact: true }).click();
+  await page.getByRole("button", { name: "Действия", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Удалить", exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Удалить", exact: true }).click();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await expect(page.getByRole("alert")).toContainText("Temporary delete failure");

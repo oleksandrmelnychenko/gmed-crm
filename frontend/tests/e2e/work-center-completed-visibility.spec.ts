@@ -64,12 +64,12 @@ for (const lang of ["ru", "de"] as const) {
     await expect(page.getByRole("heading", { name: "Recent completion", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Old completion", exact: true })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Manually archived", exact: true })).toHaveCount(0);
-    const showCompleted = page.getByRole("button", { name: lang === "ru" ? "Показать выполненные" : "Erledigte anzeigen", exact: true });
+    const showCompleted = page.getByRole("button", { name: lang === "ru" ? "Показать более ранние (1)" : "Ältere anzeigen (1)", exact: true });
     await expect(showCompleted).toBeVisible();
     expect(state.mutations).toEqual([]);
     await page.screenshot({ path: info.outputPath("completed-hidden.png"), fullPage: true });
 
-    const search = page.getByRole("textbox", { name: lang === "ru" ? "Поиск по задаче, адресу или исполнителю" : "Aufgabe, Ort oder zuständige Person suchen" });
+    const search = page.getByRole("textbox", { name: lang === "ru" ? "Поиск задач" : "Aufgaben suchen" });
     await search.fill("Old completion");
     await expect(page.getByRole("heading", { name: "Old completion", exact: true })).toBeVisible();
     await search.clear();
@@ -77,8 +77,8 @@ for (const lang of ["ru", "de"] as const) {
     await showCompleted.click();
     const oldCard = page.locator("article").filter({ has: page.getByRole("heading", { name: "Old completion", exact: true }) });
     await expect(oldCard).toBeVisible();
-    await oldCard.getByRole("combobox", { name: lang === "ru" ? "Изменить статус" : "Status ändern", exact: true }).click();
-    await page.getByRole("option", { name: lang === "ru" ? "В работе" : "In Arbeit", exact: true }).click();
+    await oldCard.getByRole("button", { name: lang === "ru" ? "Действия" : "Aktionen", exact: true }).click();
+    await page.getByRole("menuitem", { name: lang === "ru" ? "Взять в работу" : "In Arbeit nehmen", exact: true }).click();
     await expect.poll(() => state.tasks[2].status).toBe("in_progress");
     await page.reload();
     await expect(page.getByRole("heading", { name: "Old completion", exact: true })).toBeVisible();
@@ -93,7 +93,7 @@ test("an open work center hides a completion when it reaches seven days without 
   await expect(page.getByRole("heading", { name: "Crossing seven days" })).toBeVisible();
   await page.clock.fastForward(61_000);
   await expect(page.getByRole("heading", { name: "Crossing seven days" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Показать выполненные" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Показать более ранние (1)" })).toBeVisible();
   expect(state.mutations).toEqual([]);
 });
 
@@ -102,20 +102,20 @@ for (const lang of ["ru", "de"] as const) {
     const state = await mockTasks(page, lang);
     await openWorkCenter(page, "/task-manager");
     const card = page.locator("article").filter({ has: page.getByRole("heading", { name: "Recent completion", exact: true }) });
-    await card.getByRole("combobox", { name: lang === "ru" ? "Изменить статус" : "Status ändern", exact: true }).click();
-    await page.getByRole("option", { name: lang === "ru" ? "В архив" : "Archivieren", exact: true }).click();
+    await card.getByRole("button", { name: lang === "ru" ? "Действия" : "Aktionen", exact: true }).click();
+    await page.getByRole("menuitem", { name: lang === "ru" ? "В архив" : "Archivieren", exact: true }).click();
     await expect(card).toHaveCount(0);
     expect(state.tasks[1].status).toBe("completed");
     expect(state.tasks[1].completed_at).toBe("2026-09-09T12:00:00Z");
     expect(state.tasks[1].archived_at).not.toBeNull();
     await page.reload();
+    await page.getByTestId("task-filters-toggle").click();
     await page.getByRole("combobox", { name: lang === "ru" ? "Активные" : "Aktiv", exact: true }).click();
     await page.getByRole("option", { name: lang === "ru" ? "Архив" : "Archiv", exact: true }).click();
     await expect(card).toBeVisible();
-    const status = card.getByRole("combobox", { name: lang === "ru" ? "Изменить статус" : "Status ändern", exact: true });
-    await expect(status).toHaveText(lang === "ru" ? "В архиве" : "Archiviert");
-    await expect(status).toBeDisabled();
-    await card.getByRole("button", { name: lang === "ru" ? "Восстановить" : "Wiederherstellen", exact: true }).click();
+    await expect(card.getByText(lang === "ru" ? "В архиве" : "Archiviert", { exact: true })).toBeVisible();
+    await card.getByRole("button", { name: lang === "ru" ? "Действия" : "Aktionen", exact: true }).click();
+    await page.getByRole("menuitem", { name: lang === "ru" ? "Восстановить" : "Wiederherstellen", exact: true }).click();
     await expect(card).toHaveCount(0);
     await page.reload();
     await expect(card).toBeVisible();
@@ -152,8 +152,9 @@ test("archive status is unavailable for unfinished tasks and assignees without a
   await openWorkCenter(page, "/task-manager");
   for (const title of ["Active task", "Recent completion"]) {
     const card = page.locator("article").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
-    await card.getByRole("combobox", { name: "Изменить статус", exact: true }).click();
-    await expect(page.getByRole("option", { name: "В архив", exact: true })).toHaveCount(0);
+    await card.getByRole("button", { name: "Действия", exact: true }).click();
+    await expect(page.getByRole("menuitem").first()).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "В архив", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
   }
   await openWorkCenter(page, `/task-manager?task=${oldId}`);

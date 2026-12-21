@@ -1060,7 +1060,6 @@ export const extractedUiRu = {
   "incidents_subjects_required": "Высокий риск: перед закрытием уведомите субъектов или укажите причину",
   "incidents_field_reopen_reason": "Причина повторного открытия (не менее 10 символов)",
   "incidents_reopened": "Открыт повторно",
-  "tasks_assignee_deactivated": "Учётная запись отключена — переназначьте",
   "users_deactivated_summary": "Учётная запись отключена. Отозвано назначений на пациентов: {count}.",
   "users_deactivated_open_work": "Открытая работа остаётся за учётной записью и не переназначается автоматически:",
   "users_deactivated_open_tasks": "Открытые задачи",

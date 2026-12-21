@@ -84,17 +84,17 @@ describe("ConciergeTaskManager", () => {
     const de = renderManager("de");
     const ru = renderManager("ru");
 
-    expect(de).toContain("Konto deaktiviert – neu zuweisen");
-    expect(de).not.toContain("Учётная запись отключена");
-    expect(ru).toContain("Учётная запись отключена — переназначьте");
+    expect(de).toContain("Konto deaktiviert");
+    expect(de).not.toContain("аккаунт отключён");
+    expect(ru).toContain("аккаунт отключён");
   });
 
-  it("keeps the team list folded on phones with a toggle to open it", () => {
+  it("keeps the other filters folded and no counters of nothing on a card", () => {
     const html = renderManager("ru");
 
-    expect(html).toContain('data-testid="task-team-workload-toggle"');
-    expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain("Показать команду (2)");
-    expect(html).toMatch(/id="task-manager-team-workload" class="[^"]*\bhidden md:block\b/);
+    expect(html).toContain("task-filters-toggle");
+    expect(html).not.toContain("Все приоритеты");
+    expect(html).not.toContain("Внутренняя");
+    expect(html).not.toMatch(/Чек-лист|Комментарии|TASK-/);
   });
 });

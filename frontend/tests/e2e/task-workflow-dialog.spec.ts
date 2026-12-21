@@ -71,7 +71,7 @@ for (const lang of ["ru", "de"] as const) {
   test(`workflow keeps all descendants and persists independent play/stop in ${lang}`, async ({ page }) => {
     await page.setViewportSize({ width: 1720, height: 1120 });
     const state = await setup(page, lang);
-    const search = page.getByPlaceholder(lang === "ru" ? "Поиск по задаче, адресу или исполнителю" : "Aufgabe, Ort oder zuständige Person suchen");
+    const search = page.getByPlaceholder(lang === "ru" ? "Поиск задач" : "Aufgaben suchen");
     await search.fill(titles.root);
     await page.locator('[data-workflow-task-id="root"]').click();
     const dialog = page.getByTestId("task-workflow-dialog");
@@ -117,7 +117,8 @@ test("workflow respects permissions and provides an empty state", async ({ page 
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('[data-workflow-task-id="root"]')).toBeFocused();
-  await page.locator('[data-workflow-task-id="empty"]').click();
+  await page.getByTestId("task-card-empty").getByRole("button", { name: "Действия", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Подзадачи", exact: true }).click();
   await expect(dialog.getByText("Подзадач и событий пока нет.")).toBeVisible();
 });
 
@@ -162,8 +163,8 @@ test("workflow serializes writes and recovers from a failed status request", asy
 test("subtask count stays stable and paused subtasks have a linked Kanban card", async ({ page }) => {
   await page.setViewportSize({ width: 1720, height: 1120 });
   const state = await setup(page);
-  await expect(page.getByTestId("task-sub-count-root")).toHaveText("2/5");
-  await expect(page.getByTestId("task-sub-count-child")).toHaveText("0/1");
+  await expect(page.getByTestId("task-sub-count-root")).toHaveText("Подзадачи: выполнено 2 из 5");
+  await expect(page.getByTestId("task-sub-count-child")).toHaveText("Подзадачи: выполнено 0 из 1");
   await page.locator('[data-workflow-task-id="root"]').click();
   const dialog = page.getByTestId("task-workflow-dialog");
   await dialog.getByTestId("workflow-item-child").getByRole("button", { name: `Запустить: ${titles.child}` }).click();
@@ -174,9 +175,8 @@ test("subtask count stays stable and paused subtasks have a linked Kanban card",
   const pausedCard = page.getByTestId("task-column-on_hold").getByTestId("task-card-child");
   await expect(pausedCard).toBeInViewport();
   await expect(pausedCard).toBeFocused();
-  await expect(pausedCard.getByText("↳ Подзадача", { exact: true })).toBeVisible();
   await expect(page.getByTestId("task-column-in_progress").getByTestId("task-card-root")).toBeVisible();
-  await expect(page.getByTestId("task-sub-count-root")).toHaveText("2/5");
+  await expect(page.getByTestId("task-sub-count-root")).toHaveText("Подзадачи: выполнено 2 из 5");
   await page.screenshot({ path: "test-results/design-qa/task-workflow-paused-kanban.png" });
   await pausedCard.getByRole("button", { name: `В составе: ${titles.root}` }).click();
   await expect(dialog.getByRole("listitem")).toHaveCount(6);
@@ -188,8 +188,8 @@ test("subtask count stays stable and paused subtasks have a linked Kanban card",
 
 test("show on board reveals a sub-event excluded by current filters", async ({ page }) => {
   await setup(page);
-  await page.getByPlaceholder("Поиск по задаче, адресу или исполнителю").fill(titles.root);
-  await expect(page.getByTestId("task-sub-count-root")).toHaveText("2/5");
+  await page.getByPlaceholder("Поиск задач").fill(titles.root);
+  await expect(page.getByTestId("task-sub-count-root")).toHaveText("Подзадачи: выполнено 2 из 5");
   await expect(page.getByTestId("task-card-event")).toHaveCount(0);
   await page.locator('[data-workflow-task-id="root"]').click();
   const dialog = page.getByTestId("task-workflow-dialog");
@@ -197,7 +197,7 @@ test("show on board reveals a sub-event excluded by current filters", async ({ p
   await expect(dialog.getByTestId("workflow-item-event").getByText("На паузе", { exact: true })).toBeVisible();
   await dialog.getByTestId("workflow-item-event").getByRole("button", { name: `Показать на доске: ${titles.event}` }).click();
   await expect(page.getByTestId("task-column-on_hold").getByTestId("task-card-event")).toBeFocused();
-  await expect(page.getByPlaceholder("Поиск по задаче, адресу или исполнителю")).toHaveValue("");
+  await expect(page.getByPlaceholder("Поиск задач")).toHaveValue("");
 });
 
 for (const lang of ["ru", "de"] as const) {

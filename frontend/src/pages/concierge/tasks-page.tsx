@@ -544,7 +544,7 @@ export function ConciergeTaskManagerPage() {
         title={labels.title}
         description={labels.subtitle}
         actions={(
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <>
             {canReadWorkReport ? (
               <Button type="button" variant="outline" className="h-9 rounded-lg px-3.5" data-testid="concierge-work-report-open" onClick={() => setWorkReportOpen(true)}>
                 <Gauge />{lang === "de" ? "Zeit und Kilometer" : "Время и километраж"}
@@ -563,7 +563,7 @@ export function ConciergeTaskManagerPage() {
             <Button type="button" className="h-9 rounded-lg px-3.5" onClick={() => openCreateTask()}>
               <Plus />{labels.newTask}
             </Button>
-          </div>
+          </>
         )}
       />
 
