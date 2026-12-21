@@ -185,6 +185,7 @@ export function ConciergeTaskManager({
   lang,
   now,
   canManageTeam,
+  currentUserId,
   updatingTaskId,
   deletingTaskId,
   archivingTaskId,
@@ -209,6 +210,7 @@ export function ConciergeTaskManager({
   lang: Lang;
   now: Date;
   canManageTeam: boolean;
+  currentUserId?: string;
   updatingTaskId: string | null;
   deletingTaskId: string | null;
   archivingTaskId: string | null;
@@ -331,7 +333,7 @@ export function ConciergeTaskManager({
       lang={lang}
       now={effectiveNow}
       row={row}
-      showAssignee={canManageTeam}
+      showAssignee={canManageTeam || task.assigned_to !== currentUserId}
       receiptButton={!canManageTeam}
       busy={updatingTaskId === task.id || deletingTaskId === task.id || archivingTaskId === task.id}
       canModify={canModifyTask(task)}

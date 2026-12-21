@@ -664,6 +664,7 @@ export function ConciergeTaskManagerPage() {
         now={now}
         initialTiming={timingParam}
         canManageTeam={!isPersonalConcierge && assignees.some((assignee) => assignee.id !== user?.id)}
+        currentUserId={user?.id}
         updatingTaskId={updatingTaskId}
         deletingTaskId={deletingTaskId}
         archivingTaskId={archivingTaskId}

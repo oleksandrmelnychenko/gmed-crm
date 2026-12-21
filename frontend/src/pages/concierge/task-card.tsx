@@ -141,7 +141,7 @@ export function TaskCard({
   now: Date;
   /** A line of the list instead of a card of the board. */
   row?: boolean;
-  /** Someone who only sees his own tasks does not need his name on each. */
+  /** The reader does not need his own name on each of his tasks. */
   showAssignee: boolean;
   /** Receipts are part of the reader's daily work: a button, not a menu entry. */
   receiptButton: boolean;

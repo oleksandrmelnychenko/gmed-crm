@@ -87,7 +87,7 @@ const textByLanguage = {
     title: "Vorschüsse der Concierges",
     issue: "Vorschuss ausgeben",
     takeBack: "Rückgabe buchen",
-    history: "Ausgaben und Rückgaben",
+    history: "Vorschüsse und Rückgaben",
     holds: "In der Hand",
     owed: "GMED schuldet",
     settled: "Ausgeglichen",
