@@ -442,6 +442,8 @@ async fn load_company_financial_account_currency_data(
                FROM company_financial_accounts account
                WHERE account.currency = $1
                  AND ($2 OR account.is_active)
+                 -- what GMED owes its concierges is no account to pick or to count as cash
+                 AND NOT account.is_concierge_clearing
                ORDER BY account.is_default DESC, account.is_active DESC, lower(account.name)"#,
         )
         .bind(currency)

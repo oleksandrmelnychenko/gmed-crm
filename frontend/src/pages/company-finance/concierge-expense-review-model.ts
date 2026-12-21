@@ -156,7 +156,9 @@ export function validateExpensePostForm(
     errors.push("provider_required");
   }
 
-  if (expense.paid_by === "agency") {
+  // A receipt the concierge paid himself is booked without a bank payment:
+  // the bank moves with the payout, so there is no date or account to give.
+  if (expense.paid_by === "agency" && !expense.paid_by_submitter) {
     if (!form.paidOn) errors.push("paid_on_required");
     else if (form.paidOn < expense.expense_date || form.paidOn > today) {
       errors.push("paid_on_invalid");
@@ -183,7 +185,7 @@ export function buildExpensePostPayload(
   form: ExpensePostForm,
   requestId: string,
 ): CompanyConciergeExpensePostPayload {
-  const agency = expense.paid_by === "agency";
+  const agency = expense.paid_by === "agency" && !expense.paid_by_submitter;
   return {
     request_id: requestId,
     order_id: form.orderId || null,

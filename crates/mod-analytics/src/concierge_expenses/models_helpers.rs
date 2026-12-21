@@ -129,6 +129,8 @@ pub(super) struct LockedExpense {
     pub(super) amount_gross: Decimal,
     pub(super) currency: String,
     pub(super) paid_by: String,
+    /// The concierge paid it himself: GMED owes him the amount.
+    pub(super) paid_by_submitter: bool,
     pub(super) service_delivered: bool,
     pub(super) note: Option<String>,
 }

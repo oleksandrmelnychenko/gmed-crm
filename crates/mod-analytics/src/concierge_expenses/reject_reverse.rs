@@ -352,6 +352,31 @@ pub(super) async fn reverse_expense_for_scope(
     if already_reversed {
         return err(StatusCode::CONFLICT, "Expense was already reversed");
     }
+    // The concierge already has the money for it: the payout goes first.
+    match sqlx::query_scalar::<_, Option<Uuid>>("SELECT concierge_expense_active_payout($1)")
+        .bind(expense_id)
+        .fetch_one(&mut *transaction)
+        .await
+    {
+        Ok(None) => {}
+        Ok(Some(_)) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": "The receipt is in a concierge payout; reverse the payout first",
+                    "code": "expense_in_concierge_payout",
+                })),
+            )
+                .into_response();
+        }
+        Err(error) => {
+            tracing::error!(error = %error, expense_id = %expense_id, "check Concierge expense payout");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to reverse expense",
+            );
+        }
+    }
     let external = match sqlx::query(
         r#"SELECT order_id, patient_id, external_invoice_number, status,
                   paid_by, amount_net, amount_vat, amount_gross, currency

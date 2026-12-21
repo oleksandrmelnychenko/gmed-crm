@@ -64,6 +64,7 @@ pub trait ConciergeExpensesDeps: Clone + Send + Sync + 'static {
 mod context_access;
 mod listing_receipts;
 mod models_helpers;
+mod payouts;
 mod posting;
 mod reject_reverse;
 mod submission;
@@ -73,6 +74,7 @@ mod tests;
 use context_access::*;
 use listing_receipts::*;
 use models_helpers::*;
+use payouts::*;
 use posting::*;
 use reject_reverse::*;
 use submission::*;
@@ -88,6 +90,14 @@ pub fn router_with_deps<D: ConciergeExpensesDeps>(deps: D) -> Router<AppState> {
     Router::new()
         .route("/concierge-expenses", get(list_expense_review_queue))
         .route("/concierge-expenses/mine", get(list_my_expenses))
+        .route(
+            "/concierge-expense-payouts",
+            get(list_expense_payouts).post(create_expense_payout),
+        )
+        .route(
+            "/concierge-expense-payouts/{payout_id}/reversal",
+            post(reverse_expense_payout),
+        )
         .route(
             "/tasks/{task_id}/expense-context",
             get(get_task_expense_context),

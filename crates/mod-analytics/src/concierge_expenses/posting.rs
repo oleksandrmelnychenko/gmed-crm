@@ -8,7 +8,7 @@ pub(super) async fn lock_expense_for_scope(
     match sqlx::query(
         r#"SELECT id, patient_id, order_id, order_leistung_id, receipt_document_id,
                   vendor_name, expense_date, amount_net, amount_vat, amount_gross,
-                  currency, paid_by, service_delivered, note
+                  currency, paid_by, paid_by_submitter, service_delivered, note
            FROM concierge_expense_submissions
            WHERE id = $3
              AND (($1::uuid IS NOT NULL AND concierge_service_id = $1)
@@ -50,6 +50,7 @@ pub(super) async fn lock_expense_for_scope(
             paid_by: row
                 .try_get("paid_by")
                 .unwrap_or_else(|_| "unpaid".to_string()),
+            paid_by_submitter: row.try_get("paid_by_submitter").unwrap_or(false),
             service_delivered: row.try_get("service_delivered").unwrap_or(false),
             note: row.try_get("note").unwrap_or_default(),
         }),
@@ -221,7 +222,12 @@ pub(super) async fn post_expense_for_scope<D: ConciergeExpensesDeps>(
             "Task financial context changed after the expense was submitted",
         );
     }
-    let agency_paid_on = if expense.paid_by == "agency" {
+    // A receipt the concierge paid himself is booked on its own day against
+    // the clearing account: Billing names no date and no bank account here,
+    // the bank moves only with the payout.
+    let agency_paid_on = if expense.paid_by_submitter {
+        Some(expense.expense_date)
+    } else if expense.paid_by == "agency" {
         match body.paid_on {
             Some(value) if value >= expense.expense_date && value <= app_time::today() => {
                 Some(value)
@@ -464,7 +470,20 @@ pub(super) async fn post_expense_for_scope<D: ConciergeExpensesDeps>(
         }
     }
 
-    let financial_account_id = if expense.paid_by == "agency" {
+    let financial_account_id = if expense.paid_by_submitter {
+        match sqlx::query_scalar::<_, Uuid>("SELECT concierge_expense_clearing_account($1, $2)")
+            .bind(&expense.currency)
+            .bind(auth.user_id)
+            .fetch_one(&mut *transaction)
+            .await
+        {
+            Ok(value) => Some(value),
+            Err(error) => {
+                tracing::error!(error = %error, expense_id = %expense_id, "resolve concierge clearing account");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to post expense");
+            }
+        }
+    } else if expense.paid_by == "agency" {
         let account_id = if let Some(value) = body.financial_account_id {
             value
         } else {

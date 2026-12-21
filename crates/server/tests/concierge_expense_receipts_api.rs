@@ -3361,8 +3361,8 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
         assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
     }
 
-    // The CEO approves the own-pocket receipt and names the payment: that
-    // payment is the reimbursement.
+    // The CEO approves the own-pocket receipt. The approval is not the
+    // reimbursement: the money goes back with a payout.
     let (status, posted) = json_request(
         &context.app,
         "POST",
@@ -3372,14 +3372,44 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
             "request_id": Uuid::new_v4(),
             "order_id": order_id,
             "order_leistung_id": order_leistung_id,
-            "financial_account_id": account_id,
-            "paid_on": expense_date,
-            "payment_method": "bank_transfer",
-            "payment_reference": format!("MINE-{tag}"),
         })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{posted}");
+    let (status, mine) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expenses/mine",
+        &concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    assert_eq!(
+        mine["totals"],
+        json!([{
+            "currency": "EUR",
+            "spent_own": "119.00",
+            "reimbursed": "0.00",
+            "outstanding": "119.00",
+        }]),
+        "{mine}"
+    );
+    let (status, payout) = json_request(
+        &context.app,
+        "POST",
+        "/api/v1/concierge-expense-payouts",
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "concierge_user_id": concierge_id,
+            "expense_ids": [own_pocket_id],
+            "source_account_id": account_id,
+            "paid_on": expense_date,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{payout}");
 
     let (status, mine) = json_request(
         &context.app,
@@ -3491,4 +3521,478 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
         assert!(item["order_id"].is_null(), "{after}");
     }
     assert_eq!(after["totals"][0]["spent_own"], "119.00", "{after}");
+}
+
+#[tokio::test]
+async fn own_pocket_receipts_are_reimbursed_by_one_payout_not_by_the_approval() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(&context.pool, "concierge", &format!("payout-{tag}")).await;
+    let other_concierge_id =
+        seed_user(&context.pool, "concierge", &format!("payout-other-{tag}")).await;
+    let billing_id = seed_user(&context.pool, "billing", &format!("payout-{tag}")).await;
+    let (_patient_id, _provider_id, service_id, order_id, order_leistung_id) =
+        seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
+    let task_id = linked_task_id(&context.pool, service_id).await;
+    let bank_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO company_financial_accounts (
+               name, account_type, currency, opening_balance, opening_balance_on,
+               is_default, is_active, created_by
+           ) VALUES ($1, 'bank', 'EUR', 1000, '2020-01-01', false, true, $2)
+           RETURNING id"#,
+    )
+    .bind(format!("Payout Bank {tag}"))
+    .bind(context.admin_id)
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    let concierge = auth_header(concierge_id, "concierge");
+    let billing = auth_header(billing_id, "billing");
+    let ceo = auth_header(context.admin_id, "ceo");
+    let today = gmed_server::app_time::today();
+    let expense_date = today - Duration::days(1);
+
+    // Three receipts out of his own pocket, approved with no date and no account.
+    let mut receipts = Vec::new();
+    for _ in 0..3 {
+        let mut fields = submission_fields(Uuid::new_v4(), "submitter", true, expense_date);
+        fields.push(("document_missing".to_string(), "true".to_string()));
+        let (status, created) = multipart_fields_request(
+            &context.app,
+            &format!("/api/v1/tasks/{task_id}/expenses"),
+            &concierge,
+            &fields,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let expense_id = created["item"]["id"].as_str().unwrap().to_string();
+        let (status, posted) = json_request(
+            &context.app,
+            "POST",
+            &format!("/api/v1/tasks/{task_id}/expenses/{expense_id}/post"),
+            &billing,
+            Some(json!({
+                "request_id": Uuid::new_v4(),
+                "order_id": order_id,
+                "order_leistung_id": order_leistung_id,
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{posted}");
+        receipts.push(expense_id);
+    }
+
+    // The supplier invoice is paid by the agency (so it can be re-billed), but
+    // no bank account moved.
+    let booked: Vec<(String, String)> = sqlx::query_as(
+        r#"SELECT external.status, external.paid_by
+           FROM external_invoices external
+           WHERE external.source_concierge_expense_id = ANY($1::uuid[])"#,
+    )
+    .bind(&receipts)
+    .fetch_all(&context.pool)
+    .await
+    .unwrap();
+    assert_eq!(booked.len(), 3);
+    assert!(
+        booked
+            .iter()
+            .all(|(status, paid_by)| status == "paid" && paid_by == "agency"),
+        "{booked:?}"
+    );
+    let bank_entries: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM accounting_entries WHERE financial_account_id = $1",
+    )
+    .bind(bank_id)
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    assert_eq!(bank_entries, 0);
+    let clearing_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM company_financial_accounts WHERE is_concierge_clearing AND currency = 'EUR'",
+    )
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+
+    let mine = |label: &'static str| {
+        let app = context.app.clone();
+        let concierge = concierge.clone();
+        async move {
+            let (status, mine) = json_request(
+                &app,
+                "GET",
+                "/api/v1/concierge-expenses/mine",
+                &concierge,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{label}: {mine}");
+            mine
+        }
+    };
+    let reimbursed = |mine: &Value, id: &str| {
+        mine["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id)
+            .unwrap_or_else(|| panic!("expense {id} missing in {mine}"))["reimbursed"]
+            .clone()
+    };
+    let after_approval = mine("after approval").await;
+    for id in &receipts {
+        assert_eq!(reimbursed(&after_approval, id), false, "{after_approval}");
+    }
+    assert_eq!(
+        after_approval["totals"],
+        json!([{
+            "currency": "EUR",
+            "spent_own": "357.00",
+            "reimbursed": "0.00",
+            "outstanding": "357.00",
+        }]),
+        "{after_approval}"
+    );
+
+    // The clearing account is nobody's account to pick.
+    let (status, accounts) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/company-financial-accounts?currency=EUR&include_inactive=true",
+        &ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{accounts}");
+    assert!(
+        !accounts.to_string().contains(&clearing_id.to_string()),
+        "{accounts}"
+    );
+    let (status, refused) = json_request(
+        &context.app,
+        "POST",
+        "/api/v1/company-financial-account-transfers",
+        &ceo,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "source_account_id": bank_id,
+            "target_account_id": clearing_id,
+            "amount": "1.00",
+            "effective_on": today,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+
+    // What is owed is listed for finance only.
+    let (status, refused) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expense-payouts",
+        &concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let (status, listed) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expense-payouts",
+        &billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let open_group = |listed: &Value| {
+        listed["open"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|group| group["concierge_user_id"] == concierge_id.to_string())
+            .cloned()
+    };
+    let group = open_group(&listed).expect("open receipts of the concierge");
+    assert_eq!(group["total"], "357.00", "{listed}");
+    assert_eq!(group["items"].as_array().unwrap().len(), 3, "{listed}");
+
+    let payout_body = |expense_ids: &[&String], concierge_user_id: Uuid| {
+        json!({
+            "request_id": Uuid::new_v4(),
+            "concierge_user_id": concierge_user_id,
+            "expense_ids": expense_ids,
+            "source_account_id": bank_id,
+            "paid_on": today,
+            "reference": format!("ERST-{tag}"),
+        })
+    };
+    let (status, refused) = json_request(
+        &context.app,
+        "POST",
+        "/api/v1/concierge-expense-payouts",
+        &concierge,
+        Some(payout_body(&[&receipts[0]], concierge_id)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let (status, refused) = json_request(
+        &context.app,
+        "POST",
+        "/api/v1/concierge-expense-payouts",
+        &billing,
+        Some(payout_body(&[&receipts[2]], other_concierge_id)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+
+    // One bank line for two receipts.
+    let (status, payout) = json_request(
+        &context.app,
+        "POST",
+        "/api/v1/concierge-expense-payouts",
+        &billing,
+        Some(payout_body(&[&receipts[0], &receipts[1]], concierge_id)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{payout}");
+    let payout_id = payout["id"].as_str().unwrap().to_string();
+    let bank_lines: Vec<Decimal> = sqlx::query_scalar(
+        "SELECT amount FROM company_financial_account_transfers WHERE source_account_id = $1",
+    )
+    .bind(bank_id)
+    .fetch_all(&context.pool)
+    .await
+    .unwrap();
+    assert_eq!(bank_lines, vec![Decimal::new(238, 0)]);
+    let (status, twice) = json_request(
+        &context.app,
+        "POST",
+        "/api/v1/concierge-expense-payouts",
+        &billing,
+        Some(payout_body(&[&receipts[0]], concierge_id)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{twice}");
+
+    let after_payout = mine("after payout").await;
+    assert_eq!(
+        reimbursed(&after_payout, &receipts[0]),
+        true,
+        "{after_payout}"
+    );
+    assert_eq!(
+        reimbursed(&after_payout, &receipts[1]),
+        true,
+        "{after_payout}"
+    );
+    assert_eq!(
+        reimbursed(&after_payout, &receipts[2]),
+        false,
+        "{after_payout}"
+    );
+    let paid_item = after_payout["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == receipts[0].as_str())
+        .unwrap();
+    assert_eq!(
+        paid_item["reimbursed_on"],
+        today.to_string(),
+        "{after_payout}"
+    );
+    assert_eq!(
+        after_payout["totals"],
+        json!([{
+            "currency": "EUR",
+            "spent_own": "357.00",
+            "reimbursed": "238.00",
+            "outstanding": "119.00",
+        }]),
+        "{after_payout}"
+    );
+
+    // A receipt he already has the money for is not taken back under the payout.
+    let (status, blocked) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/tasks/{task_id}/expenses/{}/reverse", receipts[0]),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "reason": "Wrong receipt",
+            "reversed_on": today,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{blocked}");
+    assert_eq!(blocked["code"], "expense_in_concierge_payout", "{blocked}");
+    let (paid_external_id, paid_payment_id): (Uuid, Uuid) = sqlx::query_as(
+        r#"SELECT external_invoice_id, provider_payment_transaction_id
+           FROM concierge_expense_review_events
+           WHERE expense_id = $1::uuid AND action = 'posted'"#,
+    )
+    .bind(&receipts[0])
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    let (status, blocked) = json_request(
+        &context.app,
+        "POST",
+        &format!(
+            "/api/v1/company-provider-liabilities/{paid_external_id}/settlements/{paid_payment_id}/reversal"
+        ),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "paid_on": today,
+            "note": "Around the payout",
+        })),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK, "{blocked}");
+
+    // The payout is undone by a mirrored transfer, once.
+    let (status, refused) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/concierge-expense-payouts/{payout_id}/reversal"),
+        &concierge,
+        Some(json!({ "request_id": Uuid::new_v4(), "effective_on": today, "reason": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let (status, reversed) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/concierge-expense-payouts/{payout_id}/reversal"),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "effective_on": today,
+            "reason": "Wrong account",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reversed}");
+    let (status, twice) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/concierge-expense-payouts/{payout_id}/reversal"),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "effective_on": today,
+            "reason": "Wrong account",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{twice}");
+    let bank_balance: Decimal = sqlx::query_scalar(
+        r#"SELECT COALESCE(SUM(CASE WHEN source_account_id = $1 THEN -amount ELSE amount END), 0)
+           FROM company_financial_account_transfers
+           WHERE source_account_id = $1 OR target_account_id = $1"#,
+    )
+    .bind(bank_id)
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    assert_eq!(bank_balance, Decimal::ZERO);
+    let after_reversal = mine("after payout reversal").await;
+    for id in &receipts {
+        assert_eq!(reimbursed(&after_reversal, id), false, "{after_reversal}");
+    }
+    let (status, listed) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expense-payouts",
+        &billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(
+        open_group(&listed).expect("receipts open again")["total"],
+        "357.00",
+        "{listed}"
+    );
+    let stored = listed["payouts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == payout_id.as_str())
+        .expect("payout kept in the history");
+    assert_eq!(stored["amount"], "238.00", "{listed}");
+    assert_eq!(stored["items"].as_array().unwrap().len(), 2, "{listed}");
+    assert_eq!(stored["reversal"]["reason"], "Wrong account", "{listed}");
+
+    // A receipt paid straight from a real account (the way receipts were
+    // approved before payouts) stays reimbursed by that payment.
+    let (legacy_external_id, legacy_payment_id): (Uuid, Uuid) = sqlx::query_as(
+        r#"SELECT external_invoice_id, provider_payment_transaction_id
+           FROM concierge_expense_review_events
+           WHERE expense_id = $1::uuid AND action = 'posted'"#,
+    )
+    .bind(&receipts[2])
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    let (status, unbooked) = json_request(
+        &context.app,
+        "POST",
+        &format!(
+            "/api/v1/company-provider-liabilities/{legacy_external_id}/settlements/{legacy_payment_id}/reversal"
+        ),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "paid_on": today,
+            "note": "Paid directly instead",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{unbooked}");
+    let (status, direct) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/company-provider-liabilities/{legacy_external_id}/settlements"),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "financial_account_id": bank_id,
+            "amount_gross": "119.00",
+            "paid_on": today,
+            "payment_method": "bank_transfer",
+            "reference": "DIRECT",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{direct}");
+    let after_direct = mine("after direct payment").await;
+    assert_eq!(
+        reimbursed(&after_direct, &receipts[2]),
+        true,
+        "{after_direct}"
+    );
+    assert_eq!(
+        reimbursed(&after_direct, &receipts[0]),
+        false,
+        "{after_direct}"
+    );
+    let (status, listed) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expense-payouts",
+        &billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(
+        open_group(&listed).expect("two receipts still open")["total"],
+        "238.00",
+        "{listed}"
+    );
 }

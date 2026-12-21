@@ -180,7 +180,6 @@ const textByLanguage = {
     transitLineWarning: (names: string) => `В заказе есть транзитная позиция: ${names}. Если этот чек — её расходы, выберите её в «Позиция заказа»: тогда чек станет расходом этой позиции и не будет перевыставлен пациенту второй раз. Иначе пациент может оплатить одни и те же расходы дважды.`,
     agencyPayment: "Оплата GMED",
     submitterPaid: "Консьерж — возместить",
-    submitterPayment: "Возмещение консьержу",
     paidOn: "Дата оплаты",
     financialAccount: "Счет GMED",
     selectAccount: "Выберите счет",
@@ -299,7 +298,6 @@ const textByLanguage = {
     transitLineWarning: (names: string) => `Der Auftrag enthält eine Durchlaufposition: ${names}. Gehört dieser Beleg zu ihren Kosten, sie unter «Auftragsposition» wählen: Dann ist der Beleg Kosten dieser Position und wird dem Patienten nicht ein zweites Mal weiterberechnet. Sonst kann der Patient dieselben Kosten doppelt zahlen.`,
     agencyPayment: "GMED-Zahlung",
     submitterPaid: "Concierge — erstatten",
-    submitterPayment: "Erstattung an Concierge",
     paidOn: "Zahlungsdatum",
     financialAccount: "GMED-Konto",
     selectAccount: "Konto auswählen",
@@ -809,7 +807,7 @@ export function ConciergeExpenseReviewPanel({
       || loading
       || loadError
       || selected.status !== "pending_review"
-      || (selected.paid_by === "agency" && paidOnRefused)
+      || (selected.paid_by === "agency" && !selected.paid_by_submitter && paidOnRefused)
     ) return;
     const validation = validateExpensePostForm(
       selected,
@@ -1238,9 +1236,9 @@ export function ConciergeExpenseReviewPanel({
                           </div>
                         </section>
 
-                        {selected.paid_by === "agency" ? (
+                        {selected.paid_by === "agency" && !selected.paid_by_submitter ? (
                           <section className="rounded-lg border border-border/70 bg-card p-3">
-                            <h3 className="text-sm font-semibold"><SectionHeading icon={Wallet}>{selected.paid_by_submitter ? text.submitterPayment : text.agencyPayment}</SectionHeading></h3>
+                            <h3 className="text-sm font-semibold"><SectionHeading icon={Wallet}>{text.agencyPayment}</SectionHeading></h3>
                             <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
                               <label className="block text-xs font-medium">
                                 {text.paidOn} <span className="text-destructive">*</span>
@@ -1285,7 +1283,7 @@ export function ConciergeExpenseReviewPanel({
                         {successMessage ? <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-300">{successMessage}</div> : null}
 
                         <div className="grid min-w-0 gap-3 rounded-lg border border-border/70 bg-card p-3">
-                          <Button type="button" className="min-h-10 w-full pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" data-action="write" disabled={readOnly || !decisionReady || postValidation.length > 0 || (selected.paid_by === "agency" && paidOnRefused) || mutationBusy !== null} onClick={() => void postExpense()}>
+                          <Button type="button" className="min-h-10 w-full pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" data-action="write" disabled={readOnly || !decisionReady || postValidation.length > 0 || (selected.paid_by === "agency" && !selected.paid_by_submitter && paidOnRefused) || mutationBusy !== null} onClick={() => void postExpense()}>
                             {mutationBusy === "post" ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
                             {text.approve}
                           </Button>

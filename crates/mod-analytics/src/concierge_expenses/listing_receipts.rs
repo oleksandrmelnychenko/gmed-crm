@@ -707,6 +707,10 @@ pub(super) async fn download_receipt_for_scope<D: ConciergeExpensesDeps>(
 /// - Only the rows he submitted (`submitted_by`), whatever task they are on
 ///   today, and only what he typed himself plus the review status: no
 ///   receivable, liability or settlement amounts.
+/// - An own-pocket receipt approved since 2026-12-22 is booked against the
+///   concierge clearing account and is reimbursed once it is in a payout in
+///   force (`concierge_expense_payouts`); the rule below is the older one and
+///   still holds for receipts booked straight on a real account.
 /// - An own-pocket receipt (`paid_by_submitter`, booked as `paid_by =
 ///   'agency'`) is reimbursed when it is posted and the provider payments on
 ///   its supplier invoice still cover the gross amount. Posting such a
@@ -754,14 +758,18 @@ pub(super) async fn list_my_expenses(
                   CASE WHEN reversal.id IS NOT NULL THEN 'reversed'
                        ELSE COALESCE(initial.action, 'pending_review')
                   END AS status,
+                  -- Reimbursed: the receipt is in a payout in force. A receipt
+                  -- approved before payouts existed was booked straight on a
+                  -- real account and stays reimbursed by that payment.
                   COALESCE(
                       submission.paid_by_submitter
                       AND initial.action = 'posted'
                       AND reversal.id IS NULL
-                      AND paid.net_paid >= submission.amount_gross,
+                      AND paid.net_paid >= submission.amount_gross
+                      AND (payout.id IS NOT NULL OR NOT paid.on_clearing),
                       false
                   ) AS reimbursed,
-                  paid.last_paid_on
+                  COALESCE(payout.paid_on, paid.last_paid_on) AS last_paid_on
            FROM concierge_expense_submissions submission
            LEFT JOIN tasks task ON task.id = submission.task_id
            LEFT JOIN concierge_services service ON service.id = submission.concierge_service_id
@@ -800,10 +808,18 @@ pub(super) async fn list_my_expenses(
                       ), 0) AS net_paid,
                       MAX(payment.paid_on) FILTER (
                           WHERE payment.transaction_type = 'payment'
-                      ) AS last_paid_on
+                      ) AS last_paid_on,
+                      COALESCE(SUM(
+                          CASE WHEN payment.transaction_type = 'payment'
+                               THEN payment.amount_gross ELSE -payment.amount_gross END
+                      ) FILTER (
+                          WHERE is_concierge_clearing_account(payment.financial_account_id)
+                      ), 0) > 0 AS on_clearing
                FROM external_invoice_provider_payment_transactions payment
                WHERE payment.external_invoice_id = initial.external_invoice_id
            ) paid ON true
+           LEFT JOIN concierge_expense_payouts payout
+             ON payout.id = concierge_expense_active_payout(submission.id)
            WHERE submission.submitted_by = $1
            ORDER BY submission.expense_date DESC, submission.created_at DESC, submission.id DESC"#,
     )
