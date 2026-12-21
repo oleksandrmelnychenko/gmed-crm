@@ -72,6 +72,8 @@ pub(super) async fn list_items<D: ConciergeOperationalItemsDeps>(
                   t.completed_at, t.archived_at, t.archived_by, archiver.name AS archived_by_name,
                   t.created_at, t.updated_at, t.task_audience, t.patient_id, t.provider_id,
                   t.project_id, project.name AS project_name,
+                  t.concierge_service_type, t.concierge_details, t.work_summary,
+                  t.spent_minutes, t.mileage_km,
                   t.order_id, linked_order.order_number AS order_number,
                   t.lead_id, NULLIF(BTRIM(CONCAT_WS(' ', linked_lead.first_name, linked_lead.last_name)), '') AS lead_name,
                   checklist_link.id AS workflow_checklist_item_id,

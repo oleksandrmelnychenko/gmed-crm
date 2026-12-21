@@ -1,4 +1,6 @@
+import { apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
+import type { Lang } from "@/lib/i18n";
 import { hasCapability } from "@/lib/permissions";
 import { localizeTaskNote, localizeTaskTitle } from "@/lib/task-labels";
 
@@ -186,6 +188,12 @@ export type ConciergeTask = {
   provider_email: string | null;
   project_id: string | null;
   project_name: string | null;
+  /** The concierge's own record of the work; only his form writes it. */
+  service_type?: ConciergeTaskServiceType | null;
+  service_details?: ConciergeTaskServiceDetails | null;
+  work_summary?: string | null;
+  spent_minutes?: number | null;
+  mileage_km?: number | null;
   order_id?: string | null;
   order_number?: string | null;
   lead_id?: string | null;
@@ -1382,4 +1390,40 @@ export function buildConciergeAgenda(
     });
   }
   return items.sort((left, right) => left.date.localeCompare(right.date));
+}
+
+export const CONCIERGE_TASK_SERVICE_TYPES = ["transfer", "purchase", "escort", "booking", "other"] as const;
+export type ConciergeTaskServiceType = (typeof CONCIERGE_TASK_SERVICE_TYPES)[number];
+
+export type ConciergeTaskServiceDetails = Partial<
+  Record<"pickup_place" | "dropoff_place" | "flight_number" | "purchased_items", string>
+>;
+
+export function conciergeTaskServiceTypeLabel(type: ConciergeTaskServiceType, lang: Lang) {
+  const labels: Record<ConciergeTaskServiceType, [string, string]> = {
+    transfer: ["Трансфер / Встреча", "Transfer / Abholung"],
+    purchase: ["Покупка / Аптека", "Einkauf / Apotheke"],
+    escort: ["Сопровождение", "Begleitung"],
+    booking: ["Бронирование / Организация", "Buchung / Organisation"],
+    other: ["Прочее", "Sonstiges"],
+  };
+  return labels[type][lang === "de" ? 1 : 0];
+}
+
+/** The concierge's own record on a task; sent whole, an empty value clears the field. */
+export type ConciergeTaskWorkLogInput = {
+  service_type: ConciergeTaskServiceType | null;
+  details: ConciergeTaskServiceDetails | null;
+  work_summary: string | null;
+  spent_minutes: number | null;
+  mileage_km: number | null;
+};
+
+export async function saveConciergeTaskWorkLog(taskId: string, input: ConciergeTaskWorkLogInput) {
+  const saved = await apiFetch<ConciergeTask>(`/concierge-operational-items/${taskId}/work-log`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  clearApiCache("/concierge-operational-items");
+  return saved;
 }

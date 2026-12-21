@@ -10,6 +10,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { apiFetch, clearApiCache } from "@/lib/api";
+import { useOptionalAuthUser } from "@/lib/auth";
 import { isValidEmailAddress } from "@/lib/contact-validation";
 import {
   appWallClock,
@@ -26,6 +27,7 @@ import { localizeTaskNote, localizeTaskTitle } from "@/lib/task-labels";
 import {
   availableConciergeTaskStatuses,
   conciergeServiceDisplayTitle,
+  saveConciergeTaskWorkLog,
   type ConciergeAssignee,
   type ConciergeService,
   type ConciergeTask,
@@ -48,6 +50,8 @@ import {
   taskAttachmentFileKey,
   uploadConciergeTaskAttachment,
 } from "./task-attachments";
+import { ConciergeSwitch, TaskWorkLogFields, taskWorkLogCopy } from "./task-work-log-fields";
+import { canRecordTaskWorkLog, sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput } from "./task-work-log-model";
 import { closeOpenSubtasks, needsOpenChecklistConfirmation, OpenChecklistCompletionDialog, ParentCloseChoiceDialog, skippedSubtasksNotice, subtaskCloseStatus, type OpenChecklistRequest, type ParentCloseRequest } from "./subtask-flow";
 
 const copy = {
@@ -346,6 +350,7 @@ export function ConciergeTaskEventDialog({
   error,
   onOpenChange,
   onSave,
+  onCreatedWithExpenses,
 }: {
   item: ConciergeTask | null;
   initialKind?: "task" | "event";
@@ -372,8 +377,19 @@ export function ConciergeTaskEventDialog({
   error: string;
   onOpenChange: (open: boolean) => void;
   onSave: (input: SaveConciergeOperationalItemInput) => Promise<ConciergeTask>;
+  /** A concierge created the task and said it had expenses: the parent opens the expense dialog for it. */
+  onCreatedWithExpenses?: (task: ConciergeTask) => void;
 }) {
   const labels = copy[lang];
+  const workLogLabels = taskWorkLogCopy[lang];
+  const authUser = useOptionalAuthUser();
+  const isConcierge = authUser?.role === "concierge";
+  const canRecordWorkLog = isConcierge && canRecordTaskWorkLog(item, authUser?.id);
+  const [workLog, setWorkLog] = useState(() => taskWorkLogDraft(null));
+  const [hadExpenses, setHadExpenses] = useState(false);
+  const [workLogError, setWorkLogError] = useState("");
+  const workLogSavedRef = useRef(false);
+  const attachmentsAttemptedRef = useRef(false);
   const [kind, setKind] = useState<"task" | "event">("task");
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
@@ -475,6 +491,8 @@ export function ConciergeTaskEventDialog({
     setExternalName(item?.external_assignee_name ?? "");
     setExternalPhone(item?.external_assignee_phone ?? "");
     setExternalEmail(item?.external_assignee_email ?? "");
+    setWorkLog(taskWorkLogDraft(item));
+    setHadExpenses(false);
   }, [assignees, currentUserId, initialAssigneeId, initialDate, initialKind, initialPatientId, initialProjectId, initialProviderId, initialServiceId, initialTitle, item, open, parentTask]);
 
   useEffect(() => {
@@ -491,6 +509,9 @@ export function ConciergeTaskEventDialog({
     setPendingAttachmentError("");
     setUploadingPending(false);
     createdTaskRef.current = null;
+    workLogSavedRef.current = false;
+    attachmentsAttemptedRef.current = false;
+    setWorkLogError("");
   }, [item?.id, open]);
 
   useEffect(() => {
@@ -563,6 +584,13 @@ export function ConciergeTaskEventDialog({
       setScheduleError(lang === "ru" ? "Электронная почта указана неверно. Пример: name@example.de." : "Die E-Mail-Adresse ist ungültig. Beispiel: name@example.de.");
       return;
     }
+    if (canRecordWorkLog) {
+      const record = taskWorkLogInput(workLog);
+      if (!record.ok) {
+        setScheduleError(record.field === "time" ? workLogLabels.timeInvalid : workLogLabels.mileageInvalid);
+        return;
+      }
+    }
     setScheduleError("");
     if (item && !createdTaskRef.current && needsOpenChecklistConfirmation(item, status)) {
       setOpenChecklistRequest({ task: item, run: () => saveAfterChecks() });
@@ -588,7 +616,7 @@ export function ConciergeTaskEventDialog({
     setPendingAttachmentError("");
     try {
       let saved = createdTaskRef.current;
-      const retryingAttachmentUpload = Boolean(saved);
+      const retryingAttachmentUpload = Boolean(saved) && attachmentsAttemptedRef.current;
       if (!saved && closeChildren && item) {
         try {
           const result = await closeOpenSubtasks(item.id, subtaskCloseStatus(status) ?? "completed");
@@ -646,6 +674,22 @@ export function ConciergeTaskEventDialog({
         });
         createdTaskRef.current = saved;
       }
+      if (canRecordWorkLog && !workLogSavedRef.current && canRecordTaskWorkLog(saved, authUser?.id)) {
+        const record = taskWorkLogInput(workLog);
+        const recorded = taskWorkLogInput(taskWorkLogDraft(item));
+        if (record.ok && recorded.ok && !sameTaskWorkLog(record.input, recorded.input)) {
+          setWorkLogError("");
+          try {
+            saved = await saveConciergeTaskWorkLog(saved.id, record.input);
+            createdTaskRef.current = saved;
+          } catch {
+            setWorkLogError(workLogLabels.saveFailed);
+            return;
+          }
+        }
+        workLogSavedRef.current = true;
+      }
+      attachmentsAttemptedRef.current = true;
       let filesToUpload = pendingFiles;
       if (retryingAttachmentUpload) {
         const existing = await listConciergeTaskAttachments(saved.id);
@@ -658,6 +702,7 @@ export function ConciergeTaskEventDialog({
         setPendingFiles((current) => current.filter((entry) => taskAttachmentFileKey(entry) !== uploadedKey));
       }
       onOpenChange(false);
+      if (!item && isConcierge && hadExpenses) onCreatedWithExpenses?.(saved);
     } catch {
       if (createdTaskRef.current) setPendingAttachmentError(labels.attachmentUploadFailed);
     } finally {
@@ -676,6 +721,7 @@ export function ConciergeTaskEventDialog({
           <ConciergeDialogBody>
             {error ? <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
             {scheduleError ? <p role="alert" className="mb-4 text-sm text-destructive">{scheduleError}</p> : null}
+            {workLogError ? <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{workLogError}</p> : null}
             <div className="space-y-3">
               <div className="grid items-start gap-3 lg:grid-cols-[minmax(18rem,0.9fr)_minmax(0,1.1fr)]">
                 <div className="space-y-3">
@@ -691,9 +737,21 @@ export function ConciergeTaskEventDialog({
                       <ConciergeField label={labels.title}>
                         <Input className="bg-field" value={localizeTaskTitle(title, lang)} maxLength={255} required placeholder={labels.titlePlaceholder} onChange={(event) => setTitle(event.target.value)} />
                       </ConciergeField>
-                      <ConciergeField label={labels.note}>
-                        <textarea className={textAreaClass} value={localizeTaskNote(note, lang)} maxLength={4000} placeholder={labels.notePlaceholder} onChange={(event) => setNote(event.target.value)} />
-                      </ConciergeField>
+                      {isConcierge ? (
+                        <>
+                          {canRecordWorkLog ? <TaskWorkLogFields draft={workLog} lang={lang} onChange={setWorkLog} /> : null}
+                          <ConciergeField label={workLogLabels.internalComment}>
+                            <textarea className={textAreaClass} value={localizeTaskNote(note, lang)} maxLength={4000} onChange={(event) => setNote(event.target.value)} />
+                          </ConciergeField>
+                          {!item && onCreatedWithExpenses ? (
+                            <ConciergeSwitch label={workLogLabels.hadExpenses} checked={hadExpenses} testId="task-had-expenses" onChange={setHadExpenses} />
+                          ) : null}
+                        </>
+                      ) : (
+                        <ConciergeField label={labels.note}>
+                          <textarea className={textAreaClass} value={localizeTaskNote(note, lang)} maxLength={4000} placeholder={labels.notePlaceholder} onChange={(event) => setNote(event.target.value)} />
+                        </ConciergeField>
+                      )}
                     </div>
                   </ConciergeDialogSection>
 
@@ -723,13 +781,17 @@ export function ConciergeTaskEventDialog({
 
                 <div className="space-y-3">
                 <ConciergeDialogSection icon={UsersRound} title={labels.audience}>
-                  <div className="grid grid-cols-2 gap-1 rounded-md bg-muted/30 p-0.5">
-                    {(["internal", "external"] as const).map((value) => (
-                      <Button key={value} type="button" size="sm" className="h-8 rounded-md text-xs" variant="ghost" data-workspace-tab aria-pressed={audience === value} onClick={() => setAudience(value)}>
-                        {labels[value]}
-                      </Button>
-                    ))}
-                  </div>
+                  {isConcierge ? (
+                    <ConciergeSwitch label={workLogLabels.externalContractor} checked={audience === "external"} testId="task-external-contractor" onChange={(checked) => setAudience(checked ? "external" : "internal")} />
+                  ) : (
+                    <div className="grid grid-cols-2 gap-1 rounded-md bg-muted/30 p-0.5">
+                      {(["internal", "external"] as const).map((value) => (
+                        <Button key={value} type="button" size="sm" className="h-8 rounded-md text-xs" variant="ghost" data-workspace-tab aria-pressed={audience === value} onClick={() => setAudience(value)}>
+                          {labels[value]}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
                     <ConciergeField label={labels.patient}>
                       <NativeComboboxSelect className={selectClass} value={patientId} searchPlaceholder={labels.searchPatient} onChange={(event) => setPatientId(event.target.value)}>

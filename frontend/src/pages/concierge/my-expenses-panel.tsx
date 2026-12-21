@@ -1,0 +1,252 @@
+import { useCallback, useEffect, useState } from "react";
+import { LoaderCircle, RefreshCw } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { formatAppDate } from "@/lib/app-time-zone";
+import { useLang, type Lang } from "@/lib/i18n";
+import { formatMoneyAmount } from "@/lib/money";
+import { localizeTaskTitle } from "@/lib/task-labels";
+import { cn } from "@/lib/utils";
+
+import {
+  getMyExpenses,
+  myExpenseChips,
+  myExpensePayer,
+  type MyExpenseChip,
+  type MyExpenseItem,
+  type MyExpenseTotals,
+  type MyExpensesResponse,
+} from "./my-expenses-api";
+
+const copy = {
+  de: {
+    spentOwn: "Selbst ausgelegt",
+    reimbursedTotal: "Erstattet",
+    outstanding: "Noch offen",
+    refresh: "Aktualisieren",
+    loading: "Wird geladen…",
+    loadFailed: "Auslagen konnten nicht geladen werden",
+    empty: "Keine Auslagen",
+    noVendor: "Ohne Anbieter",
+    paidBy: "Bezahlt von",
+    self: "Selbst",
+    patient: "Patient",
+    agency: "GMED",
+    unpaid: "Unbezahlt",
+    reimbursed: "Erstattet",
+    notReimbursed: "Nicht erstattet",
+    pending_review: "Zur Prüfung",
+    posted: "Bestätigt",
+    rejected: "Abgelehnt",
+    reversed: "Storniert",
+  },
+  ru: {
+    spentOwn: "Потрачено своих",
+    reimbursedTotal: "Возмещено",
+    outstanding: "Ещё не вернули",
+    refresh: "Обновить",
+    loading: "Загрузка…",
+    loadFailed: "Не удалось загрузить расходы",
+    empty: "Расходов нет",
+    noVendor: "Без поставщика",
+    paidBy: "Кто оплатил",
+    self: "Сам",
+    patient: "Пациент",
+    agency: "GMED",
+    unpaid: "Не оплачено",
+    reimbursed: "Возмещено",
+    notReimbursed: "Не возмещено",
+    pending_review: "На проверке",
+    posted: "Подтверждено",
+    rejected: "Отклонено",
+    reversed: "Сторнировано",
+  },
+} satisfies Record<Lang, Record<string, string>>;
+
+type Labels = (typeof copy)[Lang];
+
+function money(value: string, currency: string) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return `${value} ${currency}`;
+  return formatMoneyAmount(amount, currency || "EUR");
+}
+
+function chipClassName(chip: MyExpenseChip) {
+  if (chip === "reimbursed" || chip === "posted") return "border-emerald-200 bg-emerald-50 text-emerald-700";
+  if (chip === "rejected") return "border-rose-200 bg-rose-50 text-rose-700";
+  if (chip === "reversed") return "border-slate-200 bg-slate-50 text-slate-700";
+  return "border-amber-200 bg-amber-50 text-amber-700";
+}
+
+function TotalsStrip({ totals, labels }: { totals: MyExpenseTotals[]; labels: Labels }) {
+  const rows: MyExpenseTotals[] = totals.length > 0
+    ? totals
+    : [{ currency: "EUR", spent_own: "0", reimbursed: "0", outstanding: "0" }];
+  const cells = [
+    { key: "spent_own", label: labels.spentOwn, tone: "text-foreground" },
+    { key: "reimbursed", label: labels.reimbursedTotal, tone: "text-emerald-700" },
+    { key: "outstanding", label: labels.outstanding, tone: "text-amber-700" },
+  ] as const;
+  return (
+    <dl className="grid grid-cols-1 divide-y divide-border/60 border-b border-border/60 sm:grid-cols-3 sm:divide-x sm:divide-y-0" data-testid="my-expenses-totals">
+      {cells.map((cell) => (
+        <div key={cell.key} className="flex min-w-0 items-baseline justify-between gap-3 px-3.5 py-2 sm:block sm:py-2.5">
+          <dt className="text-xs text-muted-foreground">{cell.label}</dt>
+          <dd className="min-w-0 text-right sm:mt-1 sm:text-left">
+            {rows.map((row) => (
+              <span
+                key={row.currency}
+                className={cn("block whitespace-nowrap font-mono text-sm font-semibold tabular-nums", cell.tone)}
+                data-testid={`my-expenses-total-${cell.key}-${row.currency}`}
+              >
+                {money(row[cell.key], row.currency)}
+              </span>
+            ))}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function ExpenseRow({
+  item,
+  labels,
+  lang,
+  onOpenTask,
+}: {
+  item: MyExpenseItem;
+  labels: Labels;
+  lang: Lang;
+  onOpenTask?: (taskId: string) => void;
+}) {
+  const taskId = item.task_id;
+  const open = taskId && onOpenTask ? () => onOpenTask(taskId) : undefined;
+  const taskTitle = item.task_title ? localizeTaskTitle(item.task_title, lang) : "";
+  const context = [taskTitle, item.patient_name].filter(Boolean).join(" · ");
+  const body = (
+    <>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <strong className="min-w-0 break-words text-sm text-foreground">{item.vendor || labels.noVendor}</strong>
+          {myExpenseChips(item).map((chip) => (
+            <Badge key={chip} variant="outline" className={cn("rounded-full text-[10px]", chipClassName(chip))}>
+              {labels[chip]}
+            </Badge>
+          ))}
+        </div>
+        <p className="mt-1 break-words text-xs text-muted-foreground">
+          {item.expense_date ? formatAppDate(item.expense_date) || item.expense_date : "—"}
+          {context ? ` · ${context}` : ""}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-baseline justify-between gap-3 sm:flex-col sm:items-end sm:gap-0.5">
+        <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
+          {money(item.amount_gross, item.currency)}
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {labels.paidBy}: {labels[myExpensePayer(item)]}
+        </span>
+      </div>
+    </>
+  );
+  const className = "flex w-full flex-col gap-1.5 px-3.5 py-2.5 text-left sm:flex-row sm:items-center sm:justify-between sm:gap-4";
+  return (
+    <li data-testid={`my-expense-${item.id}`}>
+      {open ? (
+        <button
+          type="button"
+          className={cn(className, "transition-colors hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none")}
+          onClick={open}
+        >
+          {body}
+        </button>
+      ) : (
+        <div className={className}>{body}</div>
+      )}
+    </li>
+  );
+}
+
+export function MyExpensesPanel({ onOpenTask }: { onOpenTask?: (taskId: string) => void }) {
+  const { lang } = useLang();
+  const labels = copy[lang];
+  const [data, setData] = useState<MyExpensesResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setFailed(false);
+    try {
+      setData(await getMyExpenses());
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    getMyExpenses()
+      .then((response) => {
+        if (active) setData(response);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const items = data?.items ?? [];
+
+  return (
+    <section className="overflow-hidden rounded-lg border border-border/70 bg-card" data-testid="my-expenses-panel">
+      <div className="flex items-stretch">
+        <div className="min-w-0 flex-1">
+          <TotalsStrip totals={data?.totals ?? []} labels={labels} />
+        </div>
+        <div className="flex shrink-0 items-center border-b border-l border-border/60 px-1.5">
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="size-8"
+            aria-label={labels.refresh}
+            title={labels.refresh}
+            disabled={loading}
+            onClick={() => void load()}
+          >
+            {loading ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
+          </Button>
+        </div>
+      </div>
+      {failed ? (
+        <p role="alert" className="border-b border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
+          {labels.loadFailed}
+        </p>
+      ) : null}
+      {loading && !data ? (
+        <div className="flex items-center justify-center gap-2 px-3.5 py-6 text-xs text-muted-foreground">
+          <LoaderCircle className="size-4 animate-spin" />
+          {labels.loading}
+        </div>
+      ) : items.length === 0 ? (
+        failed ? null : <p className="px-3 py-4 text-center text-xs text-muted-foreground">{labels.empty}</p>
+      ) : (
+        <ul className="divide-y divide-border/60">
+          {items.map((item) => (
+            <ExpenseRow key={item.id} item={item} labels={labels} lang={lang} onOpenTask={onOpenTask} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

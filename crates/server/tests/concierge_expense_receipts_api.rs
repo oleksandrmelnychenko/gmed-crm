@@ -3182,3 +3182,182 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
     assert!(restored_pay_date.is_none());
     assert!(restored_pay_method.is_none());
 }
+
+#[tokio::test]
+async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(&context.pool, "concierge", &format!("mine-{tag}")).await;
+    let other_concierge_id =
+        seed_user(&context.pool, "concierge", &format!("mine-other-{tag}")).await;
+    let billing_id = seed_user(&context.pool, "billing", &format!("mine-{tag}")).await;
+    let (_patient_id, _provider_id, service_id, order_id, order_leistung_id) =
+        seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
+    let task_id = linked_task_id(&context.pool, service_id).await;
+    let account_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO company_financial_accounts (
+               name, account_type, currency, opening_balance, opening_balance_on,
+               is_default, is_active, created_by
+           ) VALUES ($1, 'bank', 'EUR', 1000, '2020-01-01', false, true, $2)
+           RETURNING id"#,
+    )
+    .bind(format!("Mine Bank {tag}"))
+    .bind(context.admin_id)
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    let concierge = auth_header(concierge_id, "concierge");
+    let other_concierge = auth_header(other_concierge_id, "concierge");
+    let billing = auth_header(billing_id, "billing");
+    let ceo = auth_header(context.admin_id, "ceo");
+    let expense_date = gmed_server::app_time::today() - Duration::days(1);
+
+    let mut expense_ids = Vec::new();
+    for paid_by in ["submitter", "patient"] {
+        let mut fields = submission_fields(Uuid::new_v4(), paid_by, true, expense_date);
+        fields.push(("document_missing".to_string(), "true".to_string()));
+        let (status, created) = multipart_fields_request(
+            &context.app,
+            &format!("/api/v1/tasks/{task_id}/expenses"),
+            &concierge,
+            &fields,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        expense_ids.push(created["item"]["id"].as_str().unwrap().to_string());
+    }
+    let own_pocket_id = expense_ids[0].clone();
+    let patient_paid_id = expense_ids[1].clone();
+
+    let (status, mine) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expenses/mine",
+        &concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    let items = mine["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{mine}");
+    let item = |id: &str| {
+        items
+            .iter()
+            .find(|item| item["id"] == id)
+            .unwrap_or_else(|| panic!("expense {id} missing in {mine}"))
+    };
+    let own_pocket = item(&own_pocket_id);
+    assert_eq!(own_pocket["task_id"], task_id.to_string(), "{mine}");
+    assert_eq!(own_pocket["task_title"], "Airport transfer", "{mine}");
+    assert_eq!(own_pocket["patient_name"], "Concierge Receipt", "{mine}");
+    assert_eq!(own_pocket["vendor"], "Berlin Driver GmbH", "{mine}");
+    assert_eq!(
+        own_pocket["expense_date"],
+        expense_date.to_string(),
+        "{mine}"
+    );
+    assert_eq!(own_pocket["amount_gross"], "119.00", "{mine}");
+    assert_eq!(own_pocket["currency"], "EUR", "{mine}");
+    assert_eq!(own_pocket["paid_by"], "agency", "{mine}");
+    assert_eq!(own_pocket["paid_by_submitter"], true, "{mine}");
+    assert_eq!(own_pocket["status"], "pending_review", "{mine}");
+    assert_eq!(own_pocket["reimbursed"], false, "{mine}");
+    assert!(own_pocket["reimbursed_on"].is_null(), "{mine}");
+    let patient_paid = item(&patient_paid_id);
+    assert_eq!(patient_paid["paid_by"], "patient", "{mine}");
+    assert_eq!(patient_paid["paid_by_submitter"], false, "{mine}");
+    assert_eq!(patient_paid["reimbursed"], false, "{mine}");
+    assert_eq!(
+        mine["totals"],
+        json!([{
+            "currency": "EUR",
+            "spent_own": "119.00",
+            "reimbursed": "0.00",
+            "outstanding": "119.00",
+        }]),
+        "{mine}"
+    );
+    let serialized = mine.to_string();
+    for forbidden in ["receivable", "liability", "settlement", "company_paid"] {
+        assert!(!serialized.contains(forbidden), "{forbidden} in {mine}");
+    }
+
+    let (status, foreign) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expenses/mine",
+        &other_concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{foreign}");
+    assert_eq!(foreign["items"], json!([]), "{foreign}");
+    assert_eq!(foreign["totals"], json!([]), "{foreign}");
+
+    for bearer in [&billing, &ceo] {
+        let (status, refused) = json_request(
+            &context.app,
+            "GET",
+            "/api/v1/concierge-expenses/mine",
+            bearer,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    }
+
+    // The CEO approves the own-pocket receipt and names the payment: that
+    // payment is the reimbursement.
+    let (status, posted) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/tasks/{task_id}/expenses/{own_pocket_id}/post"),
+        &ceo,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": order_id,
+            "order_leistung_id": order_leistung_id,
+            "financial_account_id": account_id,
+            "paid_on": expense_date,
+            "payment_method": "bank_transfer",
+            "payment_reference": format!("MINE-{tag}"),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+
+    let (status, mine) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expenses/mine",
+        &concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    let own_pocket = mine["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == own_pocket_id.as_str())
+        .unwrap();
+    assert_eq!(own_pocket["status"], "posted", "{mine}");
+    assert_eq!(own_pocket["reimbursed"], true, "{mine}");
+    assert_eq!(
+        own_pocket["reimbursed_on"],
+        expense_date.to_string(),
+        "{mine}"
+    );
+    assert_eq!(
+        mine["totals"],
+        json!([{
+            "currency": "EUR",
+            "spent_own": "119.00",
+            "reimbursed": "119.00",
+            "outstanding": "0.00",
+        }]),
+        "{mine}"
+    );
+}

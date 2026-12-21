@@ -372,8 +372,9 @@ pub(super) async fn list_basket<D: super::OrdersDeps>(
         sqlx::query(
             r#"SELECT external.id, external.external_invoice_number,
                       COALESCE(external.invoice_date, receipt.expense_date) AS receipt_date,
-                      COALESCE(NULLIF(BTRIM(service.title), ''), NULLIF(BTRIM(task.title), ''))
-                          AS description,
+                      -- The concierge's own line of what was done names the row.
+                      COALESCE(NULLIF(BTRIM(task.work_summary), ''), NULLIF(BTRIM(service.title), ''),
+                               NULLIF(BTRIM(task.title), '')) AS description,
                       COALESCE(NULLIF(BTRIM(receipt.vendor_name), ''), NULLIF(BTRIM(provider.name), ''),
                                external.supplier_name) AS vendor_name,
                       external.amount_gross, UPPER(external.currency) AS currency, external.paid_by,

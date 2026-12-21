@@ -4117,6 +4117,103 @@ async fn a_patient_task_lands_on_the_patients_single_open_order() {
 }
 
 #[tokio::test]
+async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(&ctx.pool, "concierge", &format!("worklog-own-{tag}")).await;
+    let other_concierge_id =
+        seed_user(&ctx.pool, "concierge", &format!("worklog-other-{tag}")).await;
+    let concierge = auth_header_for(concierge_id, "concierge");
+    let other_concierge = auth_header_for(other_concierge_id, "concierge");
+    let ceo = auth_header_for(ctx.admin_id, "ceo");
+
+    let (status, task) = post_task(&ctx.app, &concierge, task_body("Airport pickup", None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{task}");
+    let task_id = task["id"].as_str().unwrap().to_string();
+    let path = format!("/api/v1/concierge-operational-items/{task_id}/work-log");
+    let body = json!({
+        "service_type": "transfer",
+        "details": {"pickup_place": "BER Terminal 1", "dropoff_place": "Hotel Adlon", "flight_number": " LH 123 "},
+        "work_summary": "Airport pickup, transfer to the hotel",
+        "spent_minutes": 135,
+        "mileage_km": 42
+    });
+
+    let (status, saved) =
+        json_request(&ctx.app, "POST", &path, &concierge, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["service_type"], "transfer", "{saved}");
+    assert_eq!(
+        saved["service_details"]["flight_number"], "LH 123",
+        "{saved}"
+    );
+    assert_eq!(
+        saved["work_summary"],
+        "Airport pickup, transfer to the hotel"
+    );
+    assert_eq!(saved["spent_minutes"], 135);
+    assert_eq!(saved["mileage_km"], 42);
+
+    // Another role, even the CEO, does not write it; another concierge does
+    // not reach a task that is not his.
+    let (status, refused) = json_request(&ctx.app, "POST", &path, &ceo, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let (status, foreign) = json_request(
+        &ctx.app,
+        "POST",
+        &path,
+        &other_concierge,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign}");
+
+    for bad in [
+        json!({"service_type": "massage", "work_summary": null, "spent_minutes": null, "mileage_km": null}),
+        json!({"service_type": null, "details": {"price": "10"}, "work_summary": null, "spent_minutes": null, "mileage_km": null}),
+        json!({"service_type": null, "work_summary": null, "spent_minutes": -1, "mileage_km": null}),
+    ] {
+        let (status, rejected) = json_request(&ctx.app, "POST", &path, &concierge, Some(bad)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{rejected}");
+    }
+
+    // The CEO saves the task from the unchanged form: the record survives.
+    let (status, updated) = json_request(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/concierge-operational-items/{task_id}/update"),
+        &ceo,
+        Some(update_body(&saved, None)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["service_type"], "transfer", "{updated}");
+    assert_eq!(
+        updated["work_summary"],
+        "Airport pickup, transfer to the hotel"
+    );
+    assert_eq!(updated["spent_minutes"], 135);
+    assert_eq!(updated["mileage_km"], 42);
+
+    // Sent whole: an empty value clears the field.
+    let (status, cleared) = json_request(
+        &ctx.app,
+        "POST",
+        &path,
+        &concierge,
+        Some(json!({"service_type": "other", "work_summary": " ", "spent_minutes": null, "mileage_km": null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["service_type"], "other", "{cleared}");
+    assert!(cleared["service_details"].is_null(), "{cleared}");
+    assert!(cleared["work_summary"].is_null(), "{cleared}");
+    assert!(cleared["spent_minutes"].is_null(), "{cleared}");
+}
+
+#[tokio::test]
 async fn tasks_name_only_patients_their_author_may_open() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {
         return;

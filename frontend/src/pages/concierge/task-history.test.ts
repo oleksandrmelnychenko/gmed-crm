@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { conciergeTaskHistoryDetail } from "./task-history";
+import { conciergeTaskHistoryDetail, conciergeTaskHistoryEventLabel } from "./task-history";
 
 const event = (event_type: string, payload: Record<string, unknown>) => ({ event_type, payload });
 
@@ -50,5 +50,13 @@ describe("task history detail (concierge QA 2026-11-12 A F1)", () => {
     expect(conciergeTaskHistoryDetail(event("created", { system: true, concierge_service_id: "s-1" }), "ru"))
       .toBe("создана автоматически из консьерж-сервиса");
     expect(conciergeTaskHistoryDetail(event("created", { status: "open" }), "ru")).toBeNull();
+  });
+});
+
+describe("task history event titles", () => {
+  it("names the concierge's work record in both languages", () => {
+    expect(conciergeTaskHistoryEventLabel("work_log_updated", "ru")).toBe("Обновлены данные об услуге");
+    expect(conciergeTaskHistoryEventLabel("work_log_updated", "de")).toBe("Leistungsangaben aktualisiert");
+    expect(conciergeTaskHistoryEventLabel("status_changed", "ru")).toBeNull();
   });
 });

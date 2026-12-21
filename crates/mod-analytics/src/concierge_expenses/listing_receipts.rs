@@ -699,3 +699,163 @@ pub(super) async fn download_receipt_for_scope<D: ConciergeExpensesDeps>(
     )
         .into_response()
 }
+
+/// «Мои расходы»: every receipt the concierge himself submitted, with what
+/// he still has to get back.
+///
+/// Rules:
+/// - Only the rows he submitted (`submitted_by`), whatever task they are on
+///   today, and only what he typed himself plus the review status: no
+///   receivable, liability or settlement amounts.
+/// - An own-pocket receipt (`paid_by_submitter`, booked as `paid_by =
+///   'agency'`) is reimbursed when it is posted and the provider payments on
+///   its supplier invoice still cover the gross amount. Posting such a
+///   receipt writes that payment (`post_expense_for_scope`: the
+///   `external_invoice_provider_payment_transactions` row of type 'payment'
+///   named by the review event); the payment journal can take it back later
+///   without reversing the receipt, so the net of payments and reversals is
+///   read, the way `reverse_expense_for_scope` reads it.
+/// - Totals count own-pocket receipts that are pending or posted: `spent_own`
+///   = `reimbursed` + `outstanding`. A rejected or reversed receipt is in
+///   none of the three: GMED declined it, nothing is owed on it.
+pub(super) async fn list_my_expenses(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+) -> Response {
+    if auth.role != Role::Concierge {
+        return err(StatusCode::FORBIDDEN, "Insufficient permissions");
+    }
+    let rows = match sqlx::query(
+        r#"SELECT submission.id, submission.task_id,
+                  COALESCE(task.title, service.title, '') AS task_title,
+                  trim(concat_ws(' ', patient.first_name, patient.last_name)) AS patient_name,
+                  submission.vendor_name, submission.expense_date,
+                  submission.amount_gross,
+                  UPPER(submission.currency) AS currency,
+                  submission.paid_by, submission.paid_by_submitter,
+                  submission.created_at,
+                  CASE WHEN reversal.id IS NOT NULL THEN 'reversed'
+                       ELSE COALESCE(initial.action, 'pending_review')
+                  END AS status,
+                  COALESCE(
+                      submission.paid_by_submitter
+                      AND initial.action = 'posted'
+                      AND reversal.id IS NULL
+                      AND paid.net_paid >= submission.amount_gross,
+                      false
+                  ) AS reimbursed,
+                  paid.last_paid_on
+           FROM concierge_expense_submissions submission
+           LEFT JOIN tasks task ON task.id = submission.task_id
+           LEFT JOIN concierge_services service ON service.id = submission.concierge_service_id
+           LEFT JOIN patients patient ON patient.id = submission.patient_id
+           LEFT JOIN LATERAL (
+               SELECT event.id, event.action, event.external_invoice_id
+               FROM concierge_expense_review_events event
+               WHERE event.expense_id = submission.id
+                 AND event.action IN ('posted', 'rejected')
+               ORDER BY event.created_at DESC, event.id DESC
+               LIMIT 1
+           ) initial ON true
+           LEFT JOIN LATERAL (
+               SELECT event.id
+               FROM concierge_expense_review_events event
+               WHERE event.reverses_event_id = initial.id
+                 AND event.action = 'reversed'
+               ORDER BY event.created_at DESC, event.id DESC
+               LIMIT 1
+           ) reversal ON true
+           LEFT JOIN LATERAL (
+               SELECT COALESCE(SUM(
+                          CASE WHEN payment.transaction_type = 'payment'
+                               THEN payment.amount_gross
+                               ELSE -payment.amount_gross
+                          END
+                      ), 0) AS net_paid,
+                      MAX(payment.paid_on) FILTER (
+                          WHERE payment.transaction_type = 'payment'
+                      ) AS last_paid_on
+               FROM external_invoice_provider_payment_transactions payment
+               WHERE payment.external_invoice_id = initial.external_invoice_id
+           ) paid ON true
+           WHERE submission.submitted_by = $1
+           ORDER BY submission.expense_date DESC, submission.created_at DESC, submission.id DESC"#,
+    )
+    .bind(auth.user_id)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, user_id = %auth.user_id, "list own concierge expenses");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to list expenses");
+        }
+    };
+
+    // currency -> (spent_own, reimbursed)
+    let mut totals: std::collections::BTreeMap<String, (Decimal, Decimal)> =
+        std::collections::BTreeMap::new();
+    let mut items = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let amount_gross = row
+            .try_get::<Decimal, _>("amount_gross")
+            .unwrap_or(Decimal::ZERO);
+        let currency = row
+            .try_get::<String, _>("currency")
+            .unwrap_or_else(|_| "EUR".to_string());
+        let status = row
+            .try_get::<String, _>("status")
+            .unwrap_or_else(|_| "pending_review".to_string());
+        let paid_by_submitter = row.try_get::<bool, _>("paid_by_submitter").unwrap_or(false);
+        let reimbursed = row.try_get::<bool, _>("reimbursed").unwrap_or(false);
+        if paid_by_submitter && (status == "pending_review" || status == "posted") {
+            let entry = totals
+                .entry(currency.clone())
+                .or_insert((Decimal::ZERO, Decimal::ZERO));
+            entry.0 += amount_gross;
+            if reimbursed {
+                entry.1 += amount_gross;
+            }
+        }
+        let reimbursed_on = if reimbursed {
+            row.try_get::<Option<NaiveDate>, _>("last_paid_on")
+                .unwrap_or_default()
+        } else {
+            None
+        };
+        items.push(json!({
+            "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+            "task_id": row.try_get::<Option<Uuid>, _>("task_id").unwrap_or_default(),
+            "task_title": row.try_get::<String, _>("task_title").unwrap_or_default(),
+            "patient_name": row.try_get::<Option<String>, _>("patient_name").unwrap_or_default().unwrap_or_default(),
+            "vendor": row.try_get::<String, _>("vendor_name").unwrap_or_default(),
+            "expense_date": row.try_get::<NaiveDate, _>("expense_date").ok(),
+            "amount_gross": own_expense_money(amount_gross),
+            "currency": currency,
+            "paid_by": row.try_get::<String, _>("paid_by").unwrap_or_else(|_| "unpaid".to_string()),
+            "paid_by_submitter": paid_by_submitter,
+            "status": status,
+            "reimbursed": reimbursed,
+            "reimbursed_on": reimbursed_on,
+            "created_at": row.try_get::<chrono::DateTime<Utc>, _>("created_at").ok(),
+        }));
+    }
+    let totals: Vec<Value> = totals
+        .into_iter()
+        .map(|(currency, (spent_own, reimbursed))| {
+            json!({
+                "currency": currency,
+                "spent_own": own_expense_money(spent_own),
+                "reimbursed": own_expense_money(reimbursed),
+                "outstanding": own_expense_money(spent_own - reimbursed),
+            })
+        })
+        .collect();
+
+    Json(json!({ "items": items, "totals": totals })).into_response()
+}
+
+/// Always two decimals, a zero total included.
+fn own_expense_money(value: Decimal) -> String {
+    format!("{:.2}", value.round_cents())
+}

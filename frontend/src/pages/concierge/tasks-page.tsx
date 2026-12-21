@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { LoaderCircle, Plus, RefreshCw } from "lucide-react";
+import { LoaderCircle, Plus, RefreshCw, Wallet } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { PageHeader } from "@/components/ui-shell";
 import { ApiRequestError, apiFetch, clearApiCache } from "@/lib/api";
@@ -36,6 +37,9 @@ import {
   type SaveConciergeOperationalItemInput,
 } from "./task-event-dialog";
 import { ConciergeTaskManager } from "./task-manager";
+import { ConciergeDialogBody, ConciergeDialogHeader, conciergeDialogContentClassName } from "./dialog-layout";
+import { MyExpensesPanel } from "./my-expenses-panel";
+import { QuickExpenseDialog } from "./quick-expense-dialog";
 import { openSubtaskCount } from "./task-workflow";
 import {
   closeOpenSubtasks,
@@ -100,6 +104,9 @@ export function ConciergeTaskManagerPage() {
   const { user } = useAuth();
   const { staffGo } = useStaffNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const isConcierge = user?.role === "concierge";
+  const [quickExpenseOpen, setQuickExpenseOpen] = useState(false);
+  const [myExpensesOpen, setMyExpensesOpen] = useState(false);
   const labels = copy[lang];
   const [tasks, setTasks] = useState<ConciergeTask[]>([]);
   const [assignees, setAssignees] = useState<ConciergeAssignee[]>([]);
@@ -374,9 +381,11 @@ export function ConciergeTaskManagerPage() {
   function openTaskDetail(task: ConciergeTask) {
     setDetailExpenseRequested(false);
     setDetailTaskId(task.id);
-    const next = new URLSearchParams(searchParams);
-    next.set("task", task.id);
-    setSearchParams(next, { replace: true });
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set("task", task.id);
+      return next;
+    }, { replace: true });
   }
 
   function canUseTaskExpenses(task: ConciergeTask) {
@@ -399,9 +408,11 @@ export function ConciergeTaskManagerPage() {
     if (!canUseTaskExpenses(task)) return;
     setDetailExpenseRequested(true);
     setDetailTaskId(task.id);
-    const next = new URLSearchParams(searchParams);
-    next.set("task", task.id);
-    setSearchParams(next, { replace: true });
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set("task", task.id);
+      return next;
+    }, { replace: true });
   }
 
   async function saveTask(input: SaveConciergeOperationalItemInput): Promise<ConciergeTask> {
@@ -529,9 +540,21 @@ export function ConciergeTaskManagerPage() {
         title={labels.title}
         description={labels.subtitle}
         actions={(
-          <Button type="button" className="h-9 rounded-lg px-3.5" onClick={() => openCreateTask()}>
-            <Plus />{labels.newTask}
-          </Button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {isConcierge ? (
+              <>
+                <Button type="button" variant="outline" className="h-9 rounded-lg px-3.5" data-testid="concierge-my-expenses-open" onClick={() => setMyExpensesOpen(true)}>
+                  <Wallet />{lang === "de" ? "Meine Auslagen" : "Мои расходы"}
+                </Button>
+                <Button type="button" className="h-9 rounded-lg px-3.5" data-testid="concierge-quick-expense-open" onClick={() => setQuickExpenseOpen(true)}>
+                  <Plus />{lang === "de" ? "Schnelle Ausgabe" : "Быстрый расход"}
+                </Button>
+              </>
+            ) : null}
+            <Button type="button" className="h-9 rounded-lg px-3.5" onClick={() => openCreateTask()}>
+              <Plus />{labels.newTask}
+            </Button>
+          </div>
         )}
       />
 
@@ -691,16 +714,46 @@ export function ConciergeTaskManagerPage() {
             setEditingTask(null);
             setInitialTaskDate(null);
             createTaskRequestIdRef.current = null;
-            const next = new URLSearchParams(searchParams);
-            next.delete("create");
-            next.delete("patient");
-            next.delete("provider");
-            next.delete("project");
-            setSearchParams(next, { replace: true });
+            setSearchParams((current) => {
+              const next = new URLSearchParams(current);
+              next.delete("create");
+              next.delete("patient");
+              next.delete("provider");
+              next.delete("project");
+              return next;
+            }, { replace: true });
           }
         }}
         onSave={saveTask}
+        onCreatedWithExpenses={isConcierge ? openTaskExpense : undefined}
       />
+
+      {isConcierge && user ? (
+        <>
+          <QuickExpenseDialog
+            open={quickExpenseOpen}
+            onOpenChange={setQuickExpenseOpen}
+            currentUserId={user.id}
+            lang={lang}
+            onSaved={requestRefresh}
+          />
+          <Dialog open={myExpensesOpen} onOpenChange={setMyExpensesOpen}>
+            <DialogContent className={conciergeDialogContentClassName}>
+              <ConciergeDialogHeader icon={Wallet} title={lang === "de" ? "Meine Auslagen" : "Мои расходы"} />
+              <ConciergeDialogBody>
+                {myExpensesOpen ? (
+                  <MyExpensesPanel
+                    onOpenTask={(taskId) => {
+                      setMyExpensesOpen(false);
+                      setDetailTaskId(taskId);
+                    }}
+                  />
+                ) : null}
+              </ConciergeDialogBody>
+            </DialogContent>
+          </Dialog>
+        </>
+      ) : null}
 
       <ConciergeTaskDetailDialog
         taskId={detailTaskId}

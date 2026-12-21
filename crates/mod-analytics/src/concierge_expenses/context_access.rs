@@ -487,8 +487,11 @@ pub(super) async fn get_task_expense_context(
         Value::Null
     };
 
+    // The concierge picks only the order his receipt belongs to (a patient
+    // with several orders); the order positions stay with CEO and Billing.
+    let names_positions = matches!(auth.role, Role::Ceo | Role::Billing);
     let mut orders: Vec<Value> = Vec::new();
-    if matches!(auth.role, Role::Ceo | Role::Billing)
+    if (names_positions || auth.role == Role::Concierge)
         && let Some(patient_id) = context.patient_id
     {
         let rows = match sqlx::query(
@@ -534,9 +537,10 @@ pub(super) async fn get_task_expense_context(
                     "leistungen": [],
                 }));
             }
-            if let Some(order_service_id) = row
-                .try_get::<Option<Uuid>, _>("service_id")
-                .unwrap_or_default()
+            if names_positions
+                && let Some(order_service_id) = row
+                    .try_get::<Option<Uuid>, _>("service_id")
+                    .unwrap_or_default()
                 && let Some(leistungen) = orders
                     .last_mut()
                     .and_then(|value| value.get_mut("leistungen"))

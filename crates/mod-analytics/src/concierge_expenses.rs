@@ -87,6 +87,7 @@ pub fn router_with_deps<D: ConciergeExpensesDeps>(deps: D) -> Router<AppState> {
     let d6 = deps.clone();
     Router::new()
         .route("/concierge-expenses", get(list_expense_review_queue))
+        .route("/concierge-expenses/mine", get(list_my_expenses))
         .route(
             "/tasks/{task_id}/expense-context",
             get(get_task_expense_context),

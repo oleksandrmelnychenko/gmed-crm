@@ -49,6 +49,7 @@ mod notifications;
 mod service_sync;
 #[cfg(test)]
 mod tests;
+mod work_log;
 
 use acl::*;
 use attachments::*;
@@ -59,6 +60,7 @@ use listing::*;
 use models::*;
 use notifications::*;
 use service_sync::*;
+use work_log::*;
 
 #[allow(unused_imports)]
 pub use acl::{
@@ -138,6 +140,7 @@ pub fn router_with_deps<D: ConciergeOperationalItemsDeps>(deps: D) -> Router<App
     let d_close_children = deps.clone();
     let d_archive = deps.clone();
     let d_restore = deps.clone();
+    let d_work_log = deps.clone();
     let d_detail = deps;
 
     let attachment_routes = Router::new()
@@ -205,6 +208,12 @@ pub fn router_with_deps<D: ConciergeOperationalItemsDeps>(deps: D) -> Router<App
         .route(
             "/concierge-operational-items/{item_id}/restore",
             post(move |state, auth, path| restore_item(state, auth, path, d_restore.clone())),
+        )
+        .route(
+            "/concierge-operational-items/{item_id}/work-log",
+            post(move |state, auth, path, body| {
+                update_work_log(state, auth, path, d_work_log.clone(), body)
+            }),
         )
         .route(
             "/concierge-operational-items/{item_id}/delete",

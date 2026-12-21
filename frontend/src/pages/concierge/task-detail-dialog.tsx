@@ -55,7 +55,9 @@ import type {
   ConciergeTaskDetail,
 } from "./model";
 import {
+  CONCIERGE_TASK_SERVICE_TYPES,
   availableConciergeTaskStatuses,
+  conciergeTaskServiceTypeLabel,
   canAttachToConciergeTask,
   canChangeConciergeTaskStatus,
   canDeleteConciergeTask,
@@ -94,7 +96,9 @@ import { ConciergeTaskAttachments } from "./task-attachments";
 import { ConciergeServiceBookingActionById } from "./provider-booking-dialog";
 import { openSubtaskCount, subtaskProgress } from "./task-workflow";
 import { closeOpenSubtasks, completableParentAfterChild, completeParentTask, needsOpenChecklistConfirmation, OpenChecklistCompletionDialog, ParentCloseChoiceDialog, skippedSubtasksNotice, subtaskCloseStatus, ParentCompletionSuggestionDialog, type OpenChecklistRequest, type ParentCloseRequest, type ParentCompletionSuggestion } from "./subtask-flow";
-import { conciergeTaskHistoryDetail } from "./task-history";
+import { conciergeTaskHistoryDetail, conciergeTaskHistoryEventLabel } from "./task-history";
+import { taskWorkLogCopy } from "./task-work-log-fields";
+import { TASK_WORK_LOG_DETAIL_KEYS, formatSpentMinutes, taskExpenseTotals } from "./task-work-log-model";
 
 const copy = {
   de: {
@@ -493,6 +497,8 @@ export function ConciergeTaskDetailDialog({
 }) {
   const labels = copy[lang];
   const { user } = useAuth();
+  const isConcierge = user?.role === "concierge";
+  const workLogLabels = taskWorkLogCopy[lang];
   const canOpenOrders = hasCapability(user, "orders.view");
   const canOpenLeads = hasCapability(user, "leads.view");
   const canOpenServices = hasCapability(user, "services.view");
@@ -548,6 +554,11 @@ export function ConciergeTaskDetailDialog({
       || detail.item.assigned_by === user.id),
   );
   const canSubmitTaskExpense = canReadTaskExpenses;
+  const expenseTotals = isConcierge ? taskExpenseTotals(expenseItems) : [];
+  const workLogType = isConcierge
+    ? CONCIERGE_TASK_SERVICE_TYPES.find((type) => type === detail?.item.service_type) ?? null
+    : null;
+  const workLogSpent = isConcierge ? formatSpentMinutes(detail?.item.spent_minutes, lang) : null;
   const checklistDirty = Boolean(editingChecklistId && checklistDraft.trim() !== detail?.checklist.find((item) => item.id === editingChecklistId)?.label);
   const commentDirty = Boolean(editingCommentId && commentDraft.trim() !== detail?.comments.find((item) => item.id === editingCommentId)?.body);
   const statusDirty = Boolean(detail && pendingStatus && pendingStatus !== detail.item.status);
@@ -1129,6 +1140,13 @@ export function ConciergeTaskDetailDialog({
                   <TaskDetailRow label={labels.end} value={dateTime(detail.item.kind === "event" ? detail.item.ends_at : detail.item.due_at)} />
                   <TaskDetailRow label={labels.reminder} value={dateTime(detail.item.reminder_at)} />
                   <TaskDetailRow label={labels.note} value={<p className="whitespace-pre-wrap">{localizeTaskNote(detail.item.note, lang) || "—"}</p>} />
+                  {workLogType ? <TaskDetailRow label={workLogLabels.serviceType} value={conciergeTaskServiceTypeLabel(workLogType, lang)} /> : null}
+                  {workLogType ? TASK_WORK_LOG_DETAIL_KEYS[workLogType].map((key) => detail.item.service_details?.[key]
+                    ? <TaskDetailRow key={key} label={workLogLabels[key]} value={detail.item.service_details[key]} />
+                    : null) : null}
+                  {isConcierge && detail.item.work_summary ? <TaskDetailRow label={workLogLabels.workDone} value={detail.item.work_summary} /> : null}
+                  {workLogSpent ? <TaskDetailRow label={workLogLabels.spentTime} value={workLogSpent} /> : null}
+                  {isConcierge && typeof detail.item.mileage_km === "number" ? <TaskDetailRow label={workLogLabels.mileage} value={`${detail.item.mileage_km} ${workLogLabels.km}`} /> : null}
                   <TaskDetailRow label={labels.location} value={detail.item.location || "—"} />
                   <TaskDetailRow
                     label={labels.status}
@@ -1288,6 +1306,12 @@ export function ConciergeTaskDetailDialog({
                           )}
                         </article>
                       ))}
+                      {expenseTotals.length > 0 ? (
+                        <div className="flex items-baseline justify-between gap-3 px-3.5 py-2.5 text-sm font-medium text-foreground" data-testid="task-expense-total">
+                          <span>{workLogLabels.total}</span>
+                          <span className="money text-right">{expenseTotals.map((total) => formatMoneyAmount(total.minor / 100, total.currency)).join(" · ")}</span>
+                        </div>
+                      ) : null}
                     </div>
                   )}
                 </TaskDetailSection>
@@ -1403,7 +1427,7 @@ export function ConciergeTaskDetailDialog({
               <div className="divide-y divide-border/60 border-t border-border/70">
                 {detail.history.length === 0 ? <p className="px-3 py-3 text-center text-xs text-muted-foreground">{labels.emptyHistory}</p> : detail.history.map((event) => {
                   const change = conciergeTaskHistoryDetail(event, lang, detail.checklist);
-                  return <div key={event.id} className="flex items-start justify-between gap-3 px-3 py-2.5 text-xs"><div className="min-w-0"><p className="font-medium">{labels[event.event_type as keyof typeof labels] ?? event.event_type}</p>{change ? <p className="mt-0.5 break-words text-foreground" data-testid="task-history-change">{change}</p> : null}<p className="mt-0.5 text-muted-foreground">{event.actor_name ?? "System"}</p></div><time className="shrink-0 text-muted-foreground">{dateTime(event.created_at)}</time></div>;
+                  return <div key={event.id} className="flex items-start justify-between gap-3 px-3 py-2.5 text-xs"><div className="min-w-0"><p className="font-medium">{labels[event.event_type as keyof typeof labels] ?? conciergeTaskHistoryEventLabel(event.event_type, lang) ?? event.event_type}</p>{change ? <p className="mt-0.5 break-words text-foreground" data-testid="task-history-change">{change}</p> : null}<p className="mt-0.5 text-muted-foreground">{event.actor_name ?? "System"}</p></div><time className="shrink-0 text-muted-foreground">{dateTime(event.created_at)}</time></div>;
                 })}
               </div>
             </details>

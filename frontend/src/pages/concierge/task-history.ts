@@ -51,6 +51,16 @@ const copy = {
   },
 } as const;
 
+const EVENT_LABELS: Record<Lang, Record<string, string>> = {
+  de: { work_log_updated: "Leistungsangaben aktualisiert" },
+  ru: { work_log_updated: "Обновлены данные об услуге" },
+};
+
+/** Titles of the history events the task card has no own label for. */
+export function conciergeTaskHistoryEventLabel(eventType: string, lang: Lang): string | null {
+  return EVENT_LABELS[lang][eventType] ?? null;
+}
+
 export function conciergeTaskStatusLabel(status: string, lang: Lang) {
   return STATUS_LABELS[lang][status] ?? status;
 }

@@ -2238,6 +2238,18 @@ async fn concierge_receipts_and_unpriced_services_show_outside_the_basket_sums()
     assert_eq!(row["id"], receipt.to_string(), "{row:?}");
     assert!(row["date"].is_string(), "{row:?}");
     assert_eq!(row["description"], "Apothekengang", "{row:?}");
+    // What the concierge wrote as done names the row instead of the task title.
+    sqlx::query("UPDATE tasks SET work_summary = $2 WHERE id = $1")
+        .bind(task)
+        .bind("Medikament in der Apotheke gekauft")
+        .execute(&case.ctx.pool)
+        .await
+        .unwrap();
+    let named = case.basket(&case.billing).await;
+    assert_eq!(
+        named["concierge_receipts"][0]["description"], "Medikament in der Apotheke gekauft",
+        "{named:?}"
+    );
     assert_eq!(row["vendor_name"], "Apotheke am Markt", "{row:?}");
     assert_eq!(money(&row["amount_gross"]), dec("50.00"), "{row:?}");
     assert_eq!(row["currency"], "EUR", "{row:?}");
