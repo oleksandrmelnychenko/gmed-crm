@@ -25,67 +25,67 @@ type ReleaseEnvironment = {
 
 const RELEASE_NOTES: CustomerReleaseNote[] = [
   {
-    commit: "9629c4b",
-    title: { ru: "Автосохранение заявки и одна кнопка «Далее»", de: "Automatisches Speichern und eine Weiter-Schaltfläche" },
+    commit: "ae7618c",
+    title: { ru: "Видеозвонки и конференции", de: "Videoanrufe und Konferenzen" },
     description: {
-      ru: "Выбор согласий и сведения о третьих лицах сохраняются автоматически. «Далее» дожидается сохранения текущего шага и проверяет свежие данные, без отдельного «Сохранить выбор».",
-      de: "Einwilligungen und Angaben zu Dritten werden automatisch gespeichert. „Weiter“ wartet auf das Speichern des aktuellen Schritts und prüft die aktuellen Daten; eine separate Auswahlbestätigung entfällt.",
+      ru: "Звонок запускается из чата или со страницы «Видеозвонки», в разговор можно добавить участников. В окне звонка есть чат, заметки и фильтр шума микрофона; выделенный текст заметок переносится в карту пациента.",
+      de: "Ein Anruf startet aus dem Chat oder über die Seite „Videoanrufe“, weitere Teilnehmer lassen sich hinzufügen. Das Anruffenster bietet Chat, Notizen und einen Geräuschfilter für das Mikrofon; markierter Notiztext wird in die Patientenakte übernommen.",
     },
   },
   {
-    commit: "74922b2",
-    title: { ru: "Адрес представителя в короткой форме", de: "Vertreteradresse im Kurzformular" },
+    commit: "607f4d2",
+    title: { ru: "Снимки КТ, МРТ и рентгена в карте пациента", de: "CT-, MRT- und Röntgenbilder in der Patientenakte" },
     description: {
-      ru: "Улица, индекс и город доступны уже в короткой форме родителя. Адрес можно перенести из данных ребёнка; сохранённые поля используются и в данных выбранного плательщика.",
-      de: "Straße, Postleitzahl und Ort sind bereits im Kurzformular der Eltern verfügbar. Die Adresse kann vom Kind übernommen werden; gespeicherte Angaben werden auch für den ausgewählten Kostenträger verwendet.",
+      ru: "В разделе «Снимки» диск загружается папкой, файлами или архивом ZIP и открывается прямо в браузере. Пациент видит исследование после отметки «Показать пациенту». Просмотр не предназначен для диагностики.",
+      de: "Im Bereich „Bilder“ wird ein Datenträger als Ordner, in Einzeldateien oder als ZIP-Archiv hochgeladen und direkt im Browser geöffnet. Der Patient sieht eine Untersuchung nach der Freigabe „Dem Patienten zeigen“. Die Ansicht ist nicht für die Diagnostik bestimmt.",
     },
   },
   {
-    commit: "3191533",
-    title: { ru: "Один аккаунт родителя для нескольких детей", de: "Ein Elternkonto für mehrere Kinder" },
+    commit: "ed871db",
+    title: { ru: "Консьерж: быстрый расход с телефона", de: "Concierge: schnelle Auslage vom Smartphone" },
     description: {
-      ru: "Дети связаны с одним аккаунтом родителя, роли матери и отца указаны явно. При оформлении сохраняются семейные связи и доступна дата начала договора.",
-      de: "Mehrere Kinder sind mit einem Elternkonto verknüpft; Mutter und Vater werden ausdrücklich benannt. Familienverknüpfungen bleiben bei der Aufnahme erhalten, der Vertragsbeginn lässt sich angeben.",
+      ru: "Пациент, тип, сумма и фото чека вносятся на одном экране. Список «Мои расходы» показывает, что уже возмещено. В задаче указываются выполненная работа, затраченное время и километраж.",
+      de: "Patient, Art, Betrag und Belegfoto werden auf einem Bildschirm erfasst. Die Liste „Meine Auslagen“ zeigt, was bereits erstattet ist. In der Aufgabe werden die erbrachte Leistung, die aufgewendete Zeit und die Kilometer angegeben.",
     },
   },
   {
-    commit: "a9d9384",
-    title: { ru: "Разделы портала по подписке в заказе", de: "Portalbereiche nach Abonnement im Auftrag" },
+    commit: "e78c752",
+    title: { ru: "Консьерж: заказ пациента, календарь и отчёт", de: "Concierge: Patientenauftrag, Kalender und Bericht" },
     description: {
-      ru: "Без активной подписки в заказе остаются доступны аккаунт, конфиденциальность, документы и счета. Остальные сервисные разделы показаны с замочком; доступ проверяет и сервер.",
-      de: "Ohne aktives Abonnement im Auftrag bleiben Konto, Datenschutz, Dokumente und Rechnungen verfügbar. Die übrigen Servicebereiche sind mit einem Schloss gekennzeichnet; auch der Server prüft den Zugriff.",
+      ru: "На странице заказа консьерж видит свои встречи, задачи и чеки пациента. Его задачи и события показаны в календаре, время и километраж собраны в отчёт по месяцам.",
+      de: "Auf der Auftragsseite sieht der Concierge seine Termine, Aufgaben und Belege des Patienten. Seine Aufgaben und Ereignisse erscheinen im Kalender; Zeit und Kilometer werden in einem Monatsbericht zusammengefasst.",
     },
   },
   {
-    commit: "9573afc",
-    title: { ru: "Именной список получателей информации", de: "Namentlich benannte Auskunftsempfänger" },
+    commit: "bacca07",
+    title: { ru: "Более простая доска задач", de: "Einfachere Aufgabenübersicht" },
     description: {
-      ru: "Раздел «Предоставление информации третьим лицам» находится внутри «Ваша заявка». Названные лица и объём разрешённой информации согласованы между формуляром и документом согласия.",
-      de: "„Auskunft an Dritte“ ist Teil von „Ihre Anfrage“. Die benannten Personen und der erlaubte Auskunftsumfang werden zwischen Formular und Einwilligungsdokument abgeglichen.",
+      ru: "Задачи по сотрудникам отбираются одним фильтром, карточки задач стали спокойнее и короче.",
+      de: "Aufgaben werden mit einem einzigen Personenfilter ausgewählt; die Aufgabenkarten sind ruhiger und kürzer.",
     },
   },
   {
-    commit: "2549f6d",
-    title: { ru: "Получатель счёта и короткая форма родителей", de: "Rechnungsempfänger und kurze Elternangaben" },
+    commit: "a5defb7",
+    title: { ru: "Анализы: график под своим показателем", de: "Laborwerte: Verlauf direkt unter dem Wert" },
     description: {
-      ru: "Если представителей двое, можно выбрать конкретного получателя счёта. Родителям доступна короткая форма, а отправка анкеты плательщика завершается отдельным экраном подтверждения.",
-      de: "Bei zwei Vertretern lässt sich der Rechnungsempfänger gezielt auswählen. Eltern erhalten ein Kurzformular; nach dem Absenden des Kostenträgerformulars erscheint eine eigene Bestätigung.",
+      ru: "В кабинете пациента график открывается под выбранным показателем. В PDF с анализами печатаются «µ», греческие буквы и надстрочные цифры в единицах измерения.",
+      de: "Im Patientenportal öffnet sich der Verlauf unter dem gewählten Laborwert. Im Labor-PDF werden „µ“, griechische Buchstaben und hochgestellte Ziffern in den Einheiten gedruckt.",
     },
   },
   {
-    commit: "7e714d8",
-    title: { ru: "Актуальные статусы электронных подписей", de: "Aktueller Stand elektronischer Signaturen" },
+    commit: "10817f9",
+    title: { ru: "Категории и специализации документов", de: "Dokumentkategorien und Fachrichtungen" },
     description: {
-      ru: "Видны состояние пакета и подпись каждого участника. После подписи клиента статус обновляется и сотрудник получает уведомление; подписанный PDF и отчёт доступны в запросе.",
-      de: "Paketstatus und Signaturen der einzelnen Beteiligten sind sichtbar. Nach der Kundenunterschrift wird der Status aktualisiert und die zuständige Person benachrichtigt; PDF und Signaturbericht sind im Auftrag abrufbar.",
+      ru: "Категории документов ведутся на странице «Специализации». Медицинская специализация документа выбирается из общего справочника отдельно от категории.",
+      de: "Dokumentkategorien werden auf der Seite „Fachrichtungen“ gepflegt. Die medizinische Fachrichtung eines Dokuments wird getrennt von der Kategorie aus dem gemeinsamen Verzeichnis gewählt.",
     },
   },
   {
-    commit: "da80622",
-    title: { ru: "Текст защиты данных из формуляра", de: "Datenschutzhinweis aus dem Formular" },
+    commit: "df41afb",
+    title: { ru: "Оплаченный счёт в корзине заказа", de: "Bezahlte Rechnung im Auftragskorb" },
     description: {
-      ru: "Ссылки из формуляра открывают согласованный текст из DOCX на немецком и русском. Длинный текст доступен с прокруткой на компьютере и телефоне.",
-      de: "Formularlinks öffnen den abgestimmten DOCX-Text auf Deutsch und Russisch. Der vollständige Text ist auf Computer und Smartphone scrollbar.",
+      ru: "Оплаченный счёт клиники добавляется в корзину заказа из документов или со сканера. В счёте пациенту позиции идут по дням, начиная с самого раннего.",
+      de: "Eine bezahlte Klinikrechnung wird aus den Dokumenten oder vom Scanner in den Auftragskorb übernommen. In der Patientenrechnung stehen die Positionen nach Tagen, beginnend mit dem frühesten.",
     },
   },
 ];

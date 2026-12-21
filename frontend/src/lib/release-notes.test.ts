@@ -48,8 +48,8 @@ describe("customer release notes", () => {
     expect(development.title.de).toBe("Aktualisierungen vom 10.08.2026");
     expect(development.notes).toContainEqual(
       expect.objectContaining({
-        commit: "9629c4b",
-        title: expect.objectContaining({ ru: "Автосохранение заявки и одна кнопка «Далее»" }),
+        commit: "ae7618c",
+        title: expect.objectContaining({ ru: "Видеозвонки и конференции" }),
       }),
     );
     expect(production.channel).toBe("production");
@@ -59,8 +59,8 @@ describe("customer release notes", () => {
     expect(production.title.de).toBe("Release vom 11.08.2026");
     expect(production.notes).toContainEqual(
       expect.objectContaining({
-        commit: "9629c4b",
-        title: expect.objectContaining({ ru: "Автосохранение заявки и одна кнопка «Далее»" }),
+        commit: "ae7618c",
+        title: expect.objectContaining({ ru: "Видеозвонки и конференции" }),
       }),
     );
   });
