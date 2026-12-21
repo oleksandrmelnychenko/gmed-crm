@@ -618,6 +618,7 @@ pub(super) async fn create_patient_billing_invoice<D: InvoicesDeps>(
                       COALESCE(NULLIF(BTRIM(provider.name), ''), external.supplier_name, 'Provider') AS provider_name,
                       settlement.remaining_provider_liability_gross,
                       COALESCE(
+                          NULLIF(BTRIM(concierge_task.work_summary), ''),
                           NULLIF(BTRIM(concierge_service.title), ''),
                           NULLIF(BTRIM(task_service.title), ''),
                           NULLIF(BTRIM(concierge_task.title), '')
@@ -721,8 +722,9 @@ pub(super) async fn create_patient_billing_invoice<D: InvoicesDeps>(
         let source_number = source
             .try_get::<String, _>("external_invoice_number")
             .unwrap_or_default();
-        // A posted Concierge receipt is named after its service on the
-        // patient's invoice, not supplier + CON-<id> (QA 2026-11-12 C-4),
+        // A posted Concierge receipt is named after what the concierge wrote
+        // was done, else its service, on the patient's invoice, not supplier +
+        // CON-<id> (QA 2026-11-12 C-4),
         // unless Billing wrote its own text for the line (QA 2026-12-08 T7-06).
         let description = match body
             .external_invoice_descriptions

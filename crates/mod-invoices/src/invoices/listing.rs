@@ -969,6 +969,8 @@ pub(super) async fn get_patient_billing_workspace<D: InvoicesDeps>(
                     -- (QA 2026-12-08 T7-06).
                     'line_description', COALESCE(
                         (SELECT COALESCE(
+                                    -- what the concierge wrote was done, as in the basket
+                                    NULLIF(BTRIM(receipt_text_task.work_summary), ''),
                                     NULLIF(BTRIM(receipt_text_service.title), ''),
                                     NULLIF(BTRIM(receipt_text_task_service.title), ''),
                                     NULLIF(BTRIM(receipt_text_task.title), '')

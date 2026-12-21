@@ -2260,6 +2260,31 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
         .find(|row| row["id"] == json!(external_invoice_id))
         .expect("the posted receipt is billable");
     assert_eq!(expense["line_description"], "Airport transfer", "{expense}");
+    // Once the concierge writes what was done, Billing is offered that text.
+    sqlx::query("UPDATE tasks SET work_summary = 'Drove the patient to the airport' WHERE id = $1")
+        .bind(task_id)
+        .execute(&context.pool)
+        .await
+        .unwrap();
+    let (status, workspace) = json_request(
+        &context.app,
+        "GET",
+        &format!("/api/v1/patients/{patient_id}/billing-workspace"),
+        &billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{workspace}");
+    let offered = workspace["expenses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(external_invoice_id))
+        .expect("the posted receipt is still billable");
+    assert_eq!(
+        offered["line_description"], "Drove the patient to the airport",
+        "{offered}"
+    );
     let (status, too_long) = json_request(
         &context.app,
         "POST",
@@ -3084,6 +3109,20 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
         "clearing source_document_id on posted concierge external invoice must fail"
     );
 
+    // What the concierge wrote was done names the line on the patient invoice.
+    sqlx::query(
+        r#"UPDATE tasks SET work_summary = 'Bought the medicine at the pharmacy'
+           WHERE id = (SELECT submission.task_id
+                       FROM external_invoices external
+                       JOIN concierge_expense_submissions submission
+                         ON submission.id = external.source_concierge_expense_id
+                       WHERE external.id = $1)"#,
+    )
+    .bind(external_invoice_id)
+    .execute(pool)
+    .await
+    .unwrap();
+
     let (status, rebilled) = json_request(
         &context.app,
         "POST",
@@ -3099,6 +3138,16 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
     .await;
     assert_eq!(status, StatusCode::CREATED, "{rebilled}");
     let patient_invoice_id = Uuid::parse_str(rebilled["id"].as_str().unwrap()).unwrap();
+    let line_text: Option<String> =
+        sqlx::query_scalar("SELECT line_items->0->>'description' FROM invoices WHERE id = $1")
+            .bind(patient_invoice_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        line_text.as_deref(),
+        Some("Bought the medicine at the pharmacy")
+    );
     let line_source_doc: Option<String> = sqlx::query_scalar(
         "SELECT line_items->0->>'source_document_id' FROM invoices WHERE id = $1",
     )

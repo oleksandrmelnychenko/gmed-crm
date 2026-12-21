@@ -498,6 +498,9 @@ export function ConciergeTaskDetailDialog({
   const labels = copy[lang];
   const { user } = useAuth();
   const isConcierge = user?.role === "concierge";
+  // The concierge writes the record of the work; those who lead or bill it read it.
+  const showWorkLog = isConcierge
+    || ["ceo", "ceo_assistant", "patient_manager", "billing"].includes(user?.role ?? "");
   const workLogLabels = taskWorkLogCopy[lang];
   const canOpenOrders = hasCapability(user, "orders.view");
   const canOpenLeads = hasCapability(user, "leads.view");
@@ -555,10 +558,10 @@ export function ConciergeTaskDetailDialog({
   );
   const canSubmitTaskExpense = canReadTaskExpenses;
   const expenseTotals = isConcierge ? taskExpenseTotals(expenseItems) : [];
-  const workLogType = isConcierge
+  const workLogType = showWorkLog
     ? CONCIERGE_TASK_SERVICE_TYPES.find((type) => type === detail?.item.service_type) ?? null
     : null;
-  const workLogSpent = isConcierge ? formatSpentMinutes(detail?.item.spent_minutes, lang) : null;
+  const workLogSpent = showWorkLog ? formatSpentMinutes(detail?.item.spent_minutes, lang) : null;
   const checklistDirty = Boolean(editingChecklistId && checklistDraft.trim() !== detail?.checklist.find((item) => item.id === editingChecklistId)?.label);
   const commentDirty = Boolean(editingCommentId && commentDraft.trim() !== detail?.comments.find((item) => item.id === editingCommentId)?.body);
   const statusDirty = Boolean(detail && pendingStatus && pendingStatus !== detail.item.status);
@@ -1144,9 +1147,9 @@ export function ConciergeTaskDetailDialog({
                   {workLogType ? TASK_WORK_LOG_DETAIL_KEYS[workLogType].map((key) => detail.item.service_details?.[key]
                     ? <TaskDetailRow key={key} label={workLogLabels[key]} value={detail.item.service_details[key]} />
                     : null) : null}
-                  {isConcierge && detail.item.work_summary ? <TaskDetailRow label={workLogLabels.workDone} value={detail.item.work_summary} /> : null}
+                  {showWorkLog && detail.item.work_summary ? <TaskDetailRow label={workLogLabels.workDone} value={detail.item.work_summary} /> : null}
                   {workLogSpent ? <TaskDetailRow label={workLogLabels.spentTime} value={workLogSpent} /> : null}
-                  {isConcierge && typeof detail.item.mileage_km === "number" ? <TaskDetailRow label={workLogLabels.mileage} value={`${detail.item.mileage_km} ${workLogLabels.km}`} /> : null}
+                  {showWorkLog && typeof detail.item.mileage_km === "number" ? <TaskDetailRow label={workLogLabels.mileage} value={`${detail.item.mileage_km} ${workLogLabels.km}`} /> : null}
                   <TaskDetailRow label={labels.location} value={detail.item.location || "—"} />
                   <TaskDetailRow
                     label={labels.status}
