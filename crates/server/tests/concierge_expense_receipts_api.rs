@@ -3747,16 +3747,32 @@ async fn own_pocket_receipts_are_reimbursed_by_one_payout_not_by_the_approval() 
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
 
-    // One bank line for two receipts.
-    let (status, payout) = json_request(
-        &context.app,
-        "POST",
-        "/api/v1/concierge-expense-payouts",
-        &billing,
-        Some(payout_body(&[&receipts[0], &receipts[1]], concierge_id)),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{payout}");
+    // One bank line for two receipts, also when the same request arrives twice
+    // at once; the same request with other receipts is not taken for a repeat.
+    let request = payout_body(&[&receipts[0], &receipts[1]], concierge_id);
+    let send = |body: Value| {
+        json_request(
+            &context.app,
+            "POST",
+            "/api/v1/concierge-expense-payouts",
+            &billing,
+            Some(body),
+        )
+    };
+    let ((first, payout), (second, repeated)) =
+        tokio::join!(send(request.clone()), send(request.clone()));
+    let mut statuses = [first, second];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [StatusCode::OK, StatusCode::CREATED],
+        "{payout} {repeated}"
+    );
+    assert_eq!(payout["id"], repeated["id"]);
+    let mut other_receipts = request;
+    other_receipts["expense_ids"] = json!([receipts[2]]);
+    let (status, refused) = send(other_receipts).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     let payout_id = payout["id"].as_str().unwrap().to_string();
     // He is told the money was sent: the sum and how many receipts.
     let notice: String = sqlx::query_scalar(

@@ -250,6 +250,7 @@ export type CompanyFinancialAccountTransfer = {
   source_account_name: string;
   target_account_id: string;
   target_account_name: string;
+  is_concierge_payout?: boolean;
   amount: string;
   currency: string;
   effective_on: string;

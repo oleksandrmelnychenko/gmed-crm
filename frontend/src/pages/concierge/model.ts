@@ -161,6 +161,8 @@ export type ConciergeTask = {
   can_manage?: boolean;
   concierge_service_id: string | null;
   service_billing_locked?: boolean;
+  /** A booked service sets the time of this task. */
+  follows_service?: boolean;
   due_at: string | null;
   starts_at: string | null;
   ends_at: string | null;

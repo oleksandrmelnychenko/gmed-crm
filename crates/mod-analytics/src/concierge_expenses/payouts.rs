@@ -328,9 +328,23 @@ pub(super) async fn create_expense_payout(
             return failed("Failed to record payout");
         }
     };
+    // Repeats of one request wait for each other, so the later one reads the
+    // payout the first recorded instead of finding its receipts taken.
+    if let Err(error) = sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(body.request_id)
+        .execute(&mut *transaction)
+        .await
+    {
+        tracing::error!(error = %error, "lock concierge payout request");
+        return failed("Failed to record payout");
+    }
     match sqlx::query(
-        r#"SELECT id, concierge_user_id, source_account_id, paid_on
-           FROM concierge_expense_payouts WHERE request_id = $1"#,
+        r#"SELECT payout.id, payout.concierge_user_id, payout.source_account_id, payout.paid_on,
+                  ARRAY(
+                      SELECT item.expense_id FROM concierge_expense_payout_items item
+                      WHERE item.payout_id = payout.id ORDER BY item.expense_id
+                  ) AS expense_ids
+           FROM concierge_expense_payouts payout WHERE payout.request_id = $1"#,
     )
     .bind(body.request_id)
     .fetch_optional(&mut *transaction)
@@ -340,7 +354,8 @@ pub(super) async fn create_expense_payout(
             let same = row.try_get::<Uuid, _>("concierge_user_id").ok()
                 == Some(body.concierge_user_id)
                 && row.try_get::<Uuid, _>("source_account_id").ok() == Some(body.source_account_id)
-                && row.try_get::<NaiveDate, _>("paid_on").ok() == Some(body.paid_on);
+                && row.try_get::<NaiveDate, _>("paid_on").ok() == Some(body.paid_on)
+                && row.try_get::<Vec<Uuid>, _>("expense_ids").ok().as_ref() == Some(&expense_ids);
             if !same {
                 return err(
                     StatusCode::CONFLICT,

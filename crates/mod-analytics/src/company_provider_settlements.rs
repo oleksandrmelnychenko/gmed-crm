@@ -1210,6 +1210,20 @@ async fn reverse_provider_payment(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
+    // The concierge receipt behind the invoice first: its own reversal and its
+    // payout take the receipt before the invoice.
+    if let Err(error) = sqlx::query(
+        r#"SELECT id FROM concierge_expense_submissions
+           WHERE id = (SELECT source_concierge_expense_id FROM external_invoices WHERE id = $1)
+           FOR UPDATE"#,
+    )
+    .bind(external_invoice_id)
+    .execute(&mut *transaction)
+    .await
+    {
+        tracing::error!(error = %error, external_invoice_id = %external_invoice_id, "lock concierge receipt of provider payment");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
     let context =
         match load_external_invoice_for_update(&mut transaction, external_invoice_id).await {
             Ok(Some(context)) => context,

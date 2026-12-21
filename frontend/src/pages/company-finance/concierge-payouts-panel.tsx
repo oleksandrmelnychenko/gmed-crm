@@ -180,6 +180,7 @@ export function ConciergePayoutsPanel({ accounts, reloadToken, onChanged }: Prop
   }, []);
 
   const load = useCallback(async () => {
+    let loaded: ConciergePayoutsPayload | null = null;
     const request = requestRef.current + 1;
     requestRef.current = request;
     setLoading(true);
@@ -187,6 +188,7 @@ export function ConciergePayoutsPanel({ accounts, reloadToken, onChanged }: Prop
       async () => {
         const result = await apiFetch<ConciergePayoutsPayload>("/concierge-expense-payouts", { forceFresh: true });
         if (mountedRef.current && requestRef.current === request) {
+          loaded = result;
           setData(result);
           setLoadError(null);
         }
@@ -200,6 +202,7 @@ export function ConciergePayoutsPanel({ accounts, reloadToken, onChanged }: Prop
         if (mountedRef.current && requestRef.current === request) setLoading(false);
       },
     );
+    return loaded as ConciergePayoutsPayload | null;
   }, [lang, text.loadFailed]);
 
   useEffect(() => { void load(); }, [load, reloadToken]);
@@ -272,7 +275,21 @@ export function ConciergePayoutsPanel({ accounts, reloadToken, onChanged }: Prop
         const body = (error as { body?: { code?: unknown } } | null)?.body;
         if (body?.code === "concierge_payout_receipts_changed") {
           setPayError(text.changed);
-          void load();
+          void load().then((fresh) => {
+            if (!fresh) return;
+            // What is still open stays chosen; with nothing left the form closes.
+            const group = fresh.open.find((row) =>
+              row.concierge_user_id === payForm.group.concierge_user_id && row.currency === payForm.group.currency);
+            if (!group) {
+              setPayForm(null);
+              setLoadError(text.changed);
+              return;
+            }
+            changePay({
+              group,
+              selected: new Set(group.items.map((item) => item.expense_id).filter((id) => payForm.selected.has(id))),
+            });
+          });
           return;
         }
         setPayError(localizeCompanyFinanceError(error, lang, text.payFailed, payForm.group.currency));

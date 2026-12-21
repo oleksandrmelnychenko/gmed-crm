@@ -78,6 +78,22 @@ describe("concierge tasks on the appointments calendar", () => {
   });
 });
 
+describe("concierge events on the phone's day list", () => {
+  it("lists a running event on every day it covers", async () => {
+    const { conciergeTaskAgendaDays } = await import("./calendar-tasks-model");
+    const event = { start: "2026-12-20T10:00", end: "2026-12-23T12:00" };
+    expect(conciergeTaskAgendaDays(event, "2026-12-21", "9999-12-31")).toEqual([
+      { day: "2026-12-21", time: "00:00" },
+      { day: "2026-12-22", time: "00:00" },
+      { day: "2026-12-23", time: "00:00" },
+    ]);
+    expect(conciergeTaskAgendaDays(event, "2026-12-01", "2026-12-20")).toEqual([{ day: "2026-12-20", time: "10:00" }]);
+    expect(conciergeTaskAgendaDays({ start: "2026-12-20T10:00", end: "2026-12-21T00:00" }, "2026-12-01", "2026-12-31"))
+      .toEqual([{ day: "2026-12-20", time: "10:00" }]);
+    expect(conciergeTaskAgendaDays({ start: "2026-12-20T10:00", end: undefined }, "2026-12-21", "2026-12-31")).toEqual([]);
+  });
+});
+
 describe("moving a concierge task on the calendar", () => {
   it("lets him drag only a task he may change and has not finished", async () => {
     const { canMoveConciergeTask } = await import("./calendar-tasks-model");
@@ -86,6 +102,8 @@ describe("moving a concierge task on the calendar", () => {
     expect(conciergeTaskCalendarEvent(own, true)).toMatchObject({ editable: false, startEditable: true });
     expect(canMoveConciergeTask({ ...own, can_manage: false }, "u1")).toBe(false);
     expect(canMoveConciergeTask({ ...own, status: "completed" }, "u1")).toBe(false);
+    expect(canMoveConciergeTask({ ...own, follows_service: true }, "u1")).toBe(false);
+    expect(canMoveConciergeTask({ ...own, concierge_service_id: "s1" }, "u1")).toBe(false);
   });
 
   it("moves every date by the same step on the Berlin clock", async () => {

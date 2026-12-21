@@ -360,6 +360,7 @@ fn transfer_row_payload(row: &sqlx::postgres::PgRow) -> Value {
         "reverses_transfer_id": row.try_get::<Option<Uuid>, _>("reverses_transfer_id").unwrap_or_default(),
         "source_account_id": row.try_get::<Uuid, _>("source_account_id").unwrap_or_default(),
         "source_account_name": row.try_get::<String, _>("source_account_name").unwrap_or_default(),
+        "is_concierge_payout": row.try_get::<bool, _>("is_concierge_payout").unwrap_or(false),
         "target_account_id": row.try_get::<Uuid, _>("target_account_id").unwrap_or_default(),
         "target_account_name": row.try_get::<String, _>("target_account_name").unwrap_or_default(),
         "amount": decimal_to_string(row.try_get::<Decimal, _>("amount").unwrap_or(Decimal::ZERO)),
@@ -494,7 +495,8 @@ async fn load_company_financial_account_currency_data(
                       transfer.target_account_id, target.name AS target_account_name,
                       transfer.amount, transfer.currency, transfer.effective_on,
                       transfer.reference, transfer.note, transfer.created_by,
-                      users.name AS created_by_name, transfer.created_at
+                      users.name AS created_by_name, transfer.created_at,
+                      (source.is_concierge_clearing OR target.is_concierge_clearing) AS is_concierge_payout
                FROM company_financial_account_transfers transfer
                JOIN company_financial_accounts source ON source.id = transfer.source_account_id
                JOIN company_financial_accounts target ON target.id = transfer.target_account_id

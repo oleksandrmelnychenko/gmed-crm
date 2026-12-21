@@ -726,7 +726,7 @@ export function CompanyAccountsWorkspace({ payload, currency, money, onChanged }
       render: (row) => (
         <span className="inline-flex w-full items-center justify-end font-semibold">
           {money(row.amount)}
-          {!readOnly && row.transaction_type === "transfer" && !reversedTransferIds.has(row.id) ? (
+          {!readOnly && row.transaction_type === "transfer" && !row.is_concierge_payout && !reversedTransferIds.has(row.id) ? (
             <Button type="button" size="icon-xs" variant="ghost" className="ml-2 size-9 pointer-coarse:size-11 lg:pointer-fine:size-6" aria-label={text.reverse} title={text.reverse} data-action="write" onClick={(event) => { event.stopPropagation(); openReverseTransferDialog(row); }}><Undo2 /></Button>
           ) : null}
         </span>

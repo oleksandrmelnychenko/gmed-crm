@@ -906,7 +906,7 @@ function useStaffAppointmentsPageContent() {
         onQuickCreateTask={conciergeCalendar.startTaskAt
           ? (form) => {
               setQuickCreate(null);
-              conciergeCalendar.startTaskAt?.(form.date, form.timeStart);
+              conciergeCalendar.startTaskAt?.(form.date, form.timeStart, form.timeEnd);
             }
           : undefined}
       />

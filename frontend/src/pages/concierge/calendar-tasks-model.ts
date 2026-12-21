@@ -1,6 +1,6 @@
 import type { EventInput } from "@fullcalendar/react";
 
-import { berlinLocalInputToIso, isoToBerlinLocalInput } from "@/lib/app-time-zone";
+import { addDaysToDateKey, berlinLocalInputToIso, isoToBerlinLocalInput } from "@/lib/app-time-zone";
 
 import { canModifyConciergeTask, type ConciergeTask } from "./model";
 import type { SaveConciergeOperationalItemInput } from "./task-event-dialog";
@@ -67,6 +67,25 @@ export function conciergeTaskCalendarEvent(task: ConciergeTask, draggable = fals
   };
 }
 
+/** The days an event covers within a range, with the hour it shows on each; a midnight end adds no day. */
+export function conciergeTaskAgendaDays(
+  event: Pick<EventInput, "start" | "end">,
+  from: string,
+  to: string,
+): { day: string; time: string }[] {
+  const start = String(event.start ?? "");
+  const end = String(event.end ?? "");
+  const firstDay = start.slice(0, 10);
+  if (!firstDay) return [];
+  let lastDay = end ? end.slice(0, 10) : firstDay;
+  if (lastDay > firstDay && end.slice(11, 16) === "00:00") lastDay = addDaysToDateKey(lastDay, -1);
+  const days: { day: string; time: string }[] = [];
+  for (let day = firstDay < from ? from : firstDay; day <= lastDay && day <= to; day = addDaysToDateKey(day, 1)) {
+    days.push({ day, time: day === firstDay ? start.slice(11, 16) : "00:00" });
+  }
+  return days;
+}
+
 export type ConciergeTaskCalendarFilter = { patientId?: string; orderId?: string };
 
 /** His own tasks, narrowed like the appointments by patient and order. */
@@ -91,10 +110,16 @@ export function conciergeTaskCalendarEvents(
     .filter((event): event is EventInput => event !== null);
 }
 
-/** A finished task keeps its day; the rest he moves when he may change them. */
+/**
+ * A finished task keeps its day, and a task of a booked service keeps the
+ * time of the service, which the patient sees; the rest he moves when he may
+ * change them.
+ */
 export function canMoveConciergeTask(task: ConciergeTask, userId: string): boolean {
   return task.status !== "completed"
     && !task.archived_at
+    && !task.follows_service
+    && !task.concierge_service_id
     && canModifyConciergeTask(task, userId, "concierge");
 }
 

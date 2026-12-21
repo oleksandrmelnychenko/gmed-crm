@@ -304,9 +304,16 @@ export function initialTaskWindow(
   now = Date.now(),
   /** The date carries the hour too (a click on a calendar slot). */
   keepTime = false,
+  /** The end of the chosen slot; without one the task takes an hour. */
+  slotEnd: Date | null = null,
 ): { start: Date; end: Date } {
   const hour = 60 * 60_000;
-  if (initialDate && keepTime) return { start: initialDate, end: new Date(initialDate.getTime() + hour) };
+  if (initialDate && keepTime) {
+    return {
+      start: initialDate,
+      end: slotEnd && slotEnd.getTime() > initialDate.getTime() ? slotEnd : new Date(initialDate.getTime() + hour),
+    };
+  }
   if (!initialDate && parentTask) {
     const parentStart = parseTaskDate(parentTask.starts_at);
     const parentEnd = parseTaskDate(
@@ -346,6 +353,7 @@ export function ConciergeTaskEventDialog({
   initialProjectId = null,
   initialDate = null,
   initialDateHasTime = false,
+  initialEndDate = null,
   initialKind = "task",
   parentTask = null,
   lang,
@@ -376,6 +384,7 @@ export function ConciergeTaskEventDialog({
   initialProjectId?: string | null;
   initialDate?: Date | null;
   initialDateHasTime?: boolean;
+  initialEndDate?: Date | null;
   lang: Lang;
   open: boolean;
   submitting: boolean;
@@ -472,7 +481,7 @@ export function ConciergeTaskEventDialog({
     const draftKey = item?.id ?? "new";
     if (initializedDraftRef.current === draftKey) return;
     initializedDraftRef.current = draftKey;
-    const { start, end } = initialTaskWindow(initialDate, item ? null : parentTask, Date.now(), initialDateHasTime);
+    const { start, end } = initialTaskWindow(initialDate, item ? null : parentTask, Date.now(), initialDateHasTime, initialEndDate);
     setScheduleError("");
     setKind(item?.kind ?? initialKind);
     setTitle(item?.title ?? initialTitle);
@@ -498,7 +507,7 @@ export function ConciergeTaskEventDialog({
     setExternalEmail(item?.external_assignee_email ?? "");
     setWorkLog(taskWorkLogDraft(item));
     setHadExpenses(false);
-  }, [assignees, currentUserId, initialAssigneeId, initialDate, initialDateHasTime, initialKind, initialPatientId, initialProjectId, initialProviderId, initialServiceId, initialTitle, item, open, parentTask]);
+  }, [assignees, currentUserId, initialAssigneeId, initialDate, initialDateHasTime, initialEndDate, initialKind, initialPatientId, initialProjectId, initialProviderId, initialServiceId, initialTitle, item, open, parentTask]);
 
   useEffect(() => {
     if (!open || item || assigneeId || assignees.length === 0) return;

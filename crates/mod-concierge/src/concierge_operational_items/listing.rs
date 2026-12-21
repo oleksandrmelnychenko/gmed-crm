@@ -100,6 +100,7 @@ pub(super) async fn list_items<D: ConciergeOperationalItemsDeps>(
                   assigner.role AS assigned_by_role, assignee.role AS assigned_to_role,
                   (COALESCE(cs.billing_status, t.billing_status) IN ('billed', 'settled')
                    AND (t.concierge_service_id IS NOT NULL OR t.service_status IS NOT NULL)) AS service_billing_locked,
+                  t.concierge_service_id IS NOT NULL AS follows_service,
                   NULLIF(BTRIM(CONCAT_WS(' ', patient.first_name, patient.last_name)), '') AS patient_name,
                   patient.birth_date AS patient_birth_date,
                   task_provider.name AS provider_name, task_provider.phone AS provider_phone,

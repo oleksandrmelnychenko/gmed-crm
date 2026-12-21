@@ -220,6 +220,7 @@ pub(super) const OPERATIONAL_ITEM_RESPONSE_QUERY: &str = r#"SELECT t.id, t.title
           assigner.role AS assigned_by_role, assignee.role AS assigned_to_role,
           (COALESCE(cs.billing_status, t.billing_status) IN ('billed', 'settled')
            AND (t.concierge_service_id IS NOT NULL OR t.service_status IS NOT NULL)) AS service_billing_locked,
+                  t.concierge_service_id IS NOT NULL AS follows_service,
           NULLIF(BTRIM(CONCAT_WS(' ', patient.first_name, patient.last_name)), '') AS patient_name,
           patient.birth_date AS patient_birth_date,
           task_provider.name AS provider_name, task_provider.phone AS provider_phone,
@@ -606,6 +607,8 @@ pub(super) fn build_item_json<R: crate::PatientViewRuleLookup>(
         "assigned_by_role": row.try_get::<String, _>("assigned_by_role").unwrap_or_default(),
         "assigned_to_role": row.try_get::<String, _>("assigned_to_role").unwrap_or_default(),
         "concierge_service_id": row.try_get::<Option<Uuid>, _>("concierge_service_id").unwrap_or_default(),
+        // A booked service sets the time of its task, also when the service itself is not shown.
+        "follows_service": row.try_get::<bool, _>("follows_service").unwrap_or(false),
         "service_billing_locked": row.try_get::<Option<bool>, _>("service_billing_locked").unwrap_or_default().unwrap_or(false),
         "due_at": format_datetime(row, "due_date"),
         "starts_at": format_datetime(row, "starts_at"),

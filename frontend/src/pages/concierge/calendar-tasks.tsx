@@ -18,6 +18,7 @@ import { escapeCalendarEventHtml } from "@/pages/appointments/model/calendar-eve
 
 import {
   canMoveConciergeTask,
+  conciergeTaskAgendaDays,
   conciergeTaskCalendarEvents,
   conciergeTaskIdOfEvent,
   rescheduledTaskFields,
@@ -89,7 +90,7 @@ function taskEventHtml(arg: EventDisplayInfo, lang: Lang) {
   };
 }
 
-type CreateSeed = { date: Date | null; hasTime: boolean };
+type CreateSeed = { date: Date | null; hasTime: boolean; end?: Date | null };
 type DateClick = { dateStr: string; allDay: boolean };
 type TaskLists = {
   assignees: ConciergeAssignee[];
@@ -226,16 +227,9 @@ export function useConciergeCalendarTasks({
     const byDay = new Map<string, NonNullable<MobileAgendaSection["extras"]>>();
     for (const event of taskEvents) {
       const id = conciergeTaskIdOfEvent(event.id) ?? "";
-      const start = String(event.start ?? "");
-      const day = start.slice(0, 10);
-      if (!id || day < from || day > to) continue;
+      if (!id) continue;
       const props = event.extendedProps as ConciergeTaskEventProps;
-      const time = start.slice(11, 16);
-      const rows = byDay.get(day) ?? [];
-      rows.push({
-        key: `task:${id}`,
-        time,
-        node: (
+      const card = (time: string) => (
           <button
             type="button"
             className="flex w-full flex-col gap-1 rounded-xl border border-border/70 bg-card px-3 py-2.5 text-left transition-colors hover:bg-muted/40"
@@ -258,9 +252,12 @@ export function useConciergeCalendarTasks({
               </Badge>
             </span>
           </button>
-        ),
-      });
-      byDay.set(day, rows);
+      );
+      for (const { day, time } of conciergeTaskAgendaDays(event, from, to)) {
+        const rows = byDay.get(day) ?? [];
+        rows.push({ key: `task:${id}`, time, node: card(time) });
+        byDay.set(day, rows);
+      }
     }
     if (byDay.size === 0) return agendaSections;
     const merged = agendaSections.map((section) => {
@@ -339,8 +336,12 @@ export function useConciergeCalendarTasks({
   );
 
   const startTaskAt = useCallback(
-    (date: string, time: string | null | undefined) =>
-      startTask({ date: parseBerlinLocalInput(`${date}T${(time || "09:00").slice(0, 5)}`), hasTime: true }),
+    (date: string, time: string | null | undefined, endTime?: string | null) =>
+      startTask({
+        date: parseBerlinLocalInput(`${date}T${(time || "09:00").slice(0, 5)}`),
+        hasTime: true,
+        end: time && endTime ? parseBerlinLocalInput(`${date}T${endTime.slice(0, 5)}`) : null,
+      }),
     [startTask],
   );
 
@@ -412,6 +413,7 @@ export function useConciergeCalendarTasks({
         initialPatientId={patientId ?? null}
         initialDate={createSeed?.date ?? null}
         initialDateHasTime={createSeed?.hasTime ?? false}
+        initialEndDate={createSeed?.end ?? null}
         patients={lists?.patients ?? []}
         providers={lists?.providers ?? []}
         projects={lists?.projects ?? []}
