@@ -1,0 +1,103 @@
+import { useEffect, useState } from "react";
+import { ClipboardList, LoaderCircle } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import type { Lang } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+import {
+  conciergeDialogContentClassName,
+  ConciergeDialogBody,
+  ConciergeDialogFooter,
+  ConciergeDialogHeader,
+} from "./dialog-layout";
+import { conciergeTaskErrorMessage, saveConciergeTaskWorkLog, type ConciergeTask } from "./model";
+import { TaskWorkLogFields, taskWorkLogCopy } from "./task-work-log-fields";
+import { sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput } from "./task-work-log-model";
+
+const copy = {
+  de: { title: "Erbrachte Arbeit", cancel: "Abbrechen", save: "Speichern", failed: "Die Angaben konnten nicht gespeichert werden. Bitte erneut versuchen." },
+  ru: { title: "Выполненная работа", cancel: "Отмена", save: "Сохранить", failed: "Не удалось сохранить данные. Повторите попытку." },
+} as const;
+
+/** The record of the work on a task the concierge does but may not edit. */
+export function TaskWorkLogDialog({
+  task,
+  lang,
+  open,
+  onOpenChange,
+  onSaved,
+}: {
+  task: ConciergeTask;
+  lang: Lang;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSaved: () => void;
+}) {
+  const labels = copy[lang];
+  const fieldLabels = taskWorkLogCopy[lang];
+  const [initial, setInitial] = useState(() => taskWorkLogDraft(task));
+  const [draft, setDraft] = useState(initial);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  // A refresh of the task behind the open form must not replace what is typed.
+  useEffect(() => {
+    if (!open) return;
+    const recorded = taskWorkLogDraft(task);
+    setInitial(recorded);
+    setDraft(recorded);
+    setError("");
+  }, [open, task.id]);
+
+  const record = taskWorkLogInput(draft);
+  const recorded = taskWorkLogInput(initial);
+  const dirty = !record.ok || !recorded.ok || !sameTaskWorkLog(record.input, recorded.input);
+
+  async function save() {
+    if (saving) return;
+    if (!record.ok) {
+      setError(record.field === "time" ? fieldLabels.timeInvalid : fieldLabels.mileageInvalid);
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await saveConciergeTaskWorkLog(task.id, record.input);
+      onSaved();
+      onOpenChange(false);
+    } catch (saveError) {
+      setError(conciergeTaskErrorMessage(saveError, lang, labels.failed));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} dirty={dirty} onOpenChange={(next) => { if (!saving) onOpenChange(next); }}>
+      <DialogContent className={cn(conciergeDialogContentClassName, "sm:max-w-xl")}>
+        <ConciergeDialogHeader icon={ClipboardList} title={labels.title} />
+        <form
+          noValidate
+          className="flex min-h-0 flex-col"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <ConciergeDialogBody>
+            {error ? <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
+            <TaskWorkLogFields draft={draft} lang={lang} onChange={setDraft} />
+          </ConciergeDialogBody>
+          <ConciergeDialogFooter>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>{labels.cancel}</Button>
+            <Button type="submit" disabled={saving || !dirty}>
+              {saving ? <LoaderCircle className="animate-spin" /> : null}{labels.save}
+            </Button>
+          </ConciergeDialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

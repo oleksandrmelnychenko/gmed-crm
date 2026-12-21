@@ -97,8 +97,9 @@ import { ConciergeServiceBookingActionById } from "./provider-booking-dialog";
 import { openSubtaskCount, subtaskProgress } from "./task-workflow";
 import { closeOpenSubtasks, completableParentAfterChild, completeParentTask, needsOpenChecklistConfirmation, OpenChecklistCompletionDialog, ParentCloseChoiceDialog, skippedSubtasksNotice, subtaskCloseStatus, ParentCompletionSuggestionDialog, type OpenChecklistRequest, type ParentCloseRequest, type ParentCompletionSuggestion } from "./subtask-flow";
 import { conciergeTaskHistoryDetail, conciergeTaskHistoryEventLabel } from "./task-history";
+import { TaskWorkLogDialog } from "./task-work-log-dialog";
 import { taskWorkLogCopy } from "./task-work-log-fields";
-import { TASK_WORK_LOG_DETAIL_KEYS, formatSpentMinutes, taskExpenseTotals } from "./task-work-log-model";
+import { TASK_WORK_LOG_DETAIL_KEYS, canRecordTaskWorkLog, formatSpentMinutes, taskExpenseTotals } from "./task-work-log-model";
 
 const copy = {
   de: {
@@ -527,6 +528,7 @@ export function ConciergeTaskDetailDialog({
   const [expenseLoading, setExpenseLoading] = useState(false);
   const [expenseError, setExpenseError] = useState("");
   const [expenseDialogOpen, setExpenseDialogOpen] = useState(false);
+  const [workLogOpen, setWorkLogOpen] = useState(false);
   const [submittingExpense, setSubmittingExpense] = useState(false);
   const [expenseProgress, setExpenseProgress] = useState(0);
   const canModify = detail ? canModifyConciergeTask(detail.item, user?.id, user?.role) : false;
@@ -564,6 +566,11 @@ export function ConciergeTaskDetailDialog({
   // Who does not read the service record does not read that it was changed.
   const historyEvents = (detail?.history ?? []).filter((event) => showWorkLog || event.event_type !== "work_log_updated");
   const workLogSpent = showWorkLog ? formatSpentMinutes(detail?.item.spent_minutes, lang) : null;
+  const hasWorkLog = Boolean(workLogType || workLogSpent || detail?.item.work_summary || typeof detail?.item.mileage_km === "number");
+  // A task given by the office is not his to edit, but the record of his work is.
+  const canRecordWorkLog = isConcierge
+    && Boolean(detail && !detail.item.archived_at)
+    && canRecordTaskWorkLog(detail?.item, user?.id);
   const checklistDirty = Boolean(editingChecklistId && checklistDraft.trim() !== detail?.checklist.find((item) => item.id === editingChecklistId)?.label);
   const commentDirty = Boolean(editingCommentId && commentDraft.trim() !== detail?.comments.find((item) => item.id === editingCommentId)?.body);
   const statusDirty = Boolean(detail && pendingStatus && pendingStatus !== detail.item.status);
@@ -596,7 +603,7 @@ export function ConciergeTaskDetailDialog({
   useTaskRealtimeRefresh(() => { void load(true); }, {
     taskId,
     enabled: open && Boolean(taskId),
-    busy: busy || loading || expenseDialogOpen || submittingExpense,
+    busy: busy || loading || expenseDialogOpen || workLogOpen || submittingExpense,
   });
 
   useEffect(() => {
@@ -614,6 +621,7 @@ export function ConciergeTaskDetailDialog({
     setCommentDraft("");
     setPendingStatus("");
     setDeleteConfirmOpen(false);
+    setWorkLogOpen(false);
     setPendingChildDelete(null);
     autoExpenseOpenedRef.current = false;
     commentRequestRef.current = null;
@@ -1103,7 +1111,7 @@ export function ConciergeTaskDetailDialog({
   return (
     <>
       <Dialog
-        open={open && !openExpenseOnLoad && !expenseDialogOpen}
+        open={open && !openExpenseOnLoad && !expenseDialogOpen && !workLogOpen}
         dirty={hasUnsavedChanges}
         onOpenChange={onOpenChange}
       >
@@ -1138,7 +1146,15 @@ export function ConciergeTaskDetailDialog({
                   ) : undefined}
                 />
               ) : null}
-              <TaskDetailSection icon={ClipboardList} title={labels.overview}>
+              <TaskDetailSection
+                icon={ClipboardList}
+                title={labels.overview}
+                action={canRecordWorkLog ? (
+                  <Button type="button" size="sm" className="h-8" variant={hasWorkLog ? "outline" : "default"} disabled={busy || hasUnsavedChanges} onClick={() => setWorkLogOpen(true)}>
+                    {hasWorkLog ? <Pencil /> : <Plus />}{hasWorkLog ? workLogLabels.changeRecord : workLogLabels.addRecord}
+                  </Button>
+                ) : undefined}
+              >
                 <div className="divide-y divide-border/60">
                   <TaskDetailRow label={labels.assignee} value={detail.item.assigned_to_name} />
                   <TaskDetailRow label={labels.start} value={dateTime(detail.item.starts_at)} />
@@ -1530,6 +1546,18 @@ export function ConciergeTaskDetailDialog({
         onConfirm={() => void deleteChildItem()}
       />
       </Dialog>
+      {detail && canRecordWorkLog ? (
+        <TaskWorkLogDialog
+          task={detail.item}
+          lang={lang}
+          open={open && workLogOpen}
+          onOpenChange={setWorkLogOpen}
+          onSaved={() => {
+            void load(true);
+            onChanged();
+          }}
+        />
+      ) : null}
       <ConciergeExpenseReceiptDialog
         service={expenseSubject}
         lang={lang}
