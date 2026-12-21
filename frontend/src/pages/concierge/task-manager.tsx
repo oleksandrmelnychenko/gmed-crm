@@ -376,7 +376,7 @@ export function ConciergeTaskManager({
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {canManageTeam ? (
               <NativeComboboxSelect aria-label={labels.team} className="h-9 w-44 text-xs md:hidden" value={filters.assignee} onChange={(event) => setFilters((current) => ({ ...current, assignee: event.target.value }))}>
-                <option value="all">{labels.team}: {labels.allTeam}</option>
+                <option value="all">{`${labels.team}: ${labels.allTeam.toLocaleLowerCase()}`}</option>
                 {assignees.map((assignee) => <option key={assignee.id} value={assignee.id}>{assignee.name}</option>)}
               </NativeComboboxSelect>
             ) : null}
