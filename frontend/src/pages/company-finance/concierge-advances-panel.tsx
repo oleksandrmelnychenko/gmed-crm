@@ -19,6 +19,7 @@ import { runAsyncAction } from "./async-action";
 import {
   advanceAccounts,
   defaultAdvanceAccount,
+  hasAdvanceFigures,
   validateAdvanceForm,
   type AdvanceForm,
   type ConciergeAdvanceBalance,
@@ -296,7 +297,7 @@ export function ConciergeAdvancesPanel({ accounts, reloadToken, onChanged }: {
     );
   }
 
-  const balances = data?.balances ?? [];
+  const balances = (data?.balances ?? []).filter(hasAdvanceFigures);
   const moves = data?.moves ?? [];
   if (!loadError && !moves.length && !canManage) return null;
 

@@ -8,6 +8,7 @@ import { useLang, type Lang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
 import { localizeTaskTitle } from "@/lib/task-labels";
 import { cn } from "@/lib/utils";
+import { hasAdvanceFigures } from "@/pages/company-finance/concierge-advances-model";
 
 import {
   getMyExpenses,
@@ -134,7 +135,7 @@ function TotalsStrip({ totals, labels }: { totals: MyExpenseTotals[]; labels: La
 function AdvanceStrip({ advances, moves, labels }: { advances: MyAdvanceBalance[]; moves: MyAdvanceMove[]; labels: Labels }) {
   return (
     <div className="border-b border-border/60" data-testid="my-advances">
-      {advances.map((row) => {
+      {advances.filter(hasAdvanceFigures).map((row) => {
         const balance = Number(row.balance);
         return (
           <div key={row.currency} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3.5 py-2.5">

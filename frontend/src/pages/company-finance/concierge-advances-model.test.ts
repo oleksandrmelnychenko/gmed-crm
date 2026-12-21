@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { defaultAdvanceAccount, validateAdvanceForm, type AdvanceForm } from "./concierge-advances-model";
+import { defaultAdvanceAccount, hasAdvanceFigures, validateAdvanceForm, type AdvanceForm } from "./concierge-advances-model";
 import type { CompanyFinancialAccount } from "./types";
 
 function account(patch: Partial<CompanyFinancialAccount>): CompanyFinancialAccount {
@@ -19,6 +19,13 @@ describe("concierge advances", () => {
   it("takes the cash box while it has money", () => {
     expect(defaultAdvanceAccount([account({}), cash])?.id).toBe("cash");
     expect(defaultAdvanceAccount([account({}), { ...cash, current_balance: "0.00" }])?.id).toBe("bank");
+  });
+
+  it("hides a balance whose every move was undone", () => {
+    const zero = { issued: "0.00", returned: "0.00", spent: "0.00", pending: "0.00" };
+    expect(hasAdvanceFigures(zero)).toBe(false);
+    expect(hasAdvanceFigures({ ...zero, issued: "50.00", returned: "50.00" })).toBe(true);
+    expect(hasAdvanceFigures({ ...zero, spent: "11.90" })).toBe(true);
   });
 
   it("names what is missing", () => {

@@ -40,6 +40,13 @@ export type ConciergeAdvancesPayload = {
   can_manage: boolean;
 };
 
+/** Everything undone leaves a row of zeros that says nothing. */
+export function hasAdvanceFigures(
+  row: Pick<ConciergeAdvanceBalance, "issued" | "returned" | "spent" | "pending">,
+): boolean {
+  return [row.issued, row.returned, row.spent, row.pending].some((value) => Number(value) !== 0);
+}
+
 /** Cash is handed over from the cash box while it has money, else from the bank. */
 export function defaultAdvanceAccount(accounts: CompanyFinancialAccount[]): CompanyFinancialAccount | null {
   return accounts.find((account) => account.account_type === "cash" && Number(account.current_balance) > 0)
