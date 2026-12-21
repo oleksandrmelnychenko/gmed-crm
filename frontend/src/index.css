@@ -976,6 +976,16 @@ html[data-native-platform] {
   text-decoration: line-through;
   text-decoration-color: color-mix(in oklch, #b44f4f 55%, transparent);
 }
+.appointments-calendar-shell .apt-cal-event.fc-apt-event-task {
+  --apt-event-surface: #ecfeff;
+  --apt-event-border: #c5eef5;
+  --apt-event-accent: #0e7490;
+}
+.appointments-calendar-shell .apt-cal-event.fc-apt-event-task-done {
+  --apt-event-surface: #f5f7fb;
+  --apt-event-border: #e4e9f2;
+  --apt-event-accent: #58637a;
+}
 .appointments-calendar-shell .apt-cal-event.fc-apt-event-blocked {
   --apt-event-surface: #fafafa;
   --apt-event-border: #e4e4e7;

@@ -64,6 +64,7 @@ import { preloadCreateSheetLayer } from "@/pages/appointments/ui/sheets/create-s
 import { preloadMobileDetailSheet } from "@/pages/appointments/ui/sheets/mobile-detail-sheet";
 import type { QueueScheduleDraft } from "@/pages/appointments/ui/sheets/queue-sheet";
 import { AppointmentsOverlayLayers } from "@/pages/appointments/ui/workspace/appointments-overlay-layers";
+import { useConciergeCalendarTasks } from "@/pages/concierge/calendar-tasks";
 
 const loadDesktopDetailWorkspaceContent = () =>
   import("@/pages/appointments/ui/workspace/desktop-detail-workspace-content");
@@ -546,6 +547,14 @@ function useStaffAppointmentsPageContent() {
     setQueueScheduleDraft,
   });
 
+  const conciergeCalendar = useConciergeCalendarTasks({
+    enabled: user?.role === "concierge",
+    userId: user?.id,
+    appointmentEvents: calendarEvents,
+    onAppointmentClick: handleEventClick,
+    renderAppointment: renderCalendarEventContent,
+  });
+
   const handleToggleReports = useCallback(() => {
     syncQuery({ focus: reportsFocusActive ? null : "reports" });
   }, [reportsFocusActive, syncQuery]);
@@ -783,7 +792,7 @@ function useStaffAppointmentsPageContent() {
           calendarRef={calendarRef}
           calendarView={calendarView}
           calendarDate={calendarDate}
-          calendarEvents={calendarEvents}
+          calendarEvents={conciergeCalendar.events}
           calendarQuickActionMenu={calendarQuickActionMenu}
           calendarQuickActionMenuRef={calendarQuickActionMenuRef}
           activeCalendarQuickActionItem={activeCalendarQuickActionItem}
@@ -817,10 +826,10 @@ function useStaffAppointmentsPageContent() {
           onConvertRequest={handleConvertAppointmentRequest}
           onCancelRequest={handleCancelAppointmentRequest}
           onCalendarSelect={handleCalendarSelect}
-          onCalendarEventClick={handleEventClick}
+          onCalendarEventClick={conciergeCalendar.onEventClick}
           onCalendarEventDrop={handleInlineReschedule}
           onCalendarEventResize={handleInlineReschedule}
-          onCalendarEventContent={renderCalendarEventContent}
+          onCalendarEventContent={conciergeCalendar.renderEvent}
           onCalendarDatesSet={handleDatesSet}
           onCalendarQuickActionScopeChange={
             handleCalendarQuickActionScopeChange
@@ -875,6 +884,7 @@ function useStaffAppointmentsPageContent() {
         onQuickCreateCreated={handleQuickCreateCreated}
         onQuickCreateMore={handleQuickCreateMore}
       />
+      {conciergeCalendar.taskDialog}
     </>
   );
 }
