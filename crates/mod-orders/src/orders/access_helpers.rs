@@ -397,6 +397,12 @@ pub(super) fn reads_only_own_lead_orders(role: Role) -> bool {
     role == Role::PatientManager
 }
 
+/// A cancelled order of somebody who never became a patient leaves the
+/// concierge nothing to do.
+pub(super) fn hides_cancelled_lead_orders(role: Role) -> bool {
+    role == Role::Concierge
+}
+
 pub(super) fn own_lead_order_sql(user_param: &str) -> String {
     format!(
         r#"(
@@ -495,7 +501,7 @@ pub(super) async fn can_access_order(
     } else {
         let row = sqlx::query(
             r#"SELECT COALESCE(o.patient_id, l.converted_patient_id) AS patient_id,
-                      o.source_lead_id
+                      o.source_lead_id, o.status
                FROM orders o
                LEFT JOIN leads l ON l.id = o.source_lead_id
                WHERE o.id = $1"#,
@@ -522,6 +528,12 @@ pub(super) async fn can_access_order(
             .try_get::<Option<Uuid>, _>("source_lead_id")
             .unwrap_or_default()
             .is_some();
+        if pid.is_none()
+            && hides_cancelled_lead_orders(auth.role)
+            && row.try_get::<String, _>("status").unwrap_or_default() == "cancelled"
+        {
+            return Ok(false);
+        }
         (pid, has_lead)
     };
 

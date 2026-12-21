@@ -780,3 +780,61 @@ async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
             .contains(&lead_order_a.to_string())
     );
 }
+
+#[tokio::test]
+async fn concierge_does_not_read_the_cancelled_order_of_a_lead() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let lead_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO leads (first_name, last_name, created_by) VALUES ('Lea', 'Muster', $1) RETURNING id",
+    )
+    .bind(ctx.admin_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    let order_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, source_lead_id, phase, status, created_by)
+           VALUES ($1, $2, 'discovery', 'active', $3)
+           RETURNING id"#,
+    )
+    .bind(format!("ORD-ACCESS-{}", Uuid::new_v4().simple()))
+    .bind(lead_id)
+    .bind(ctx.admin_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    let patient_id = seed_patient(&ctx.pool, ctx.admin_id).await;
+    let patient_order = seed_order(&ctx.pool, patient_id, ctx.admin_id).await;
+    close_order(&ctx.pool, patient_order, "cancelled").await;
+
+    let concierge_id = seed_user(&ctx.pool, "concierge").await;
+    assign(&ctx.pool, patient_id, concierge_id, ctx.admin_id).await;
+    let concierge = bearer(concierge_id, "concierge");
+    let assistant = bearer(seed_user(&ctx.pool, "ceo_assistant").await, "ceo_assistant");
+    let path = format!("/api/v1/orders/{order_id}");
+    let lists = |body: &Value, id: Uuid| {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == json!(id))
+    };
+
+    let (status, body) = json_request(&ctx.app, "GET", &path, &concierge, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = json_request(&ctx.app, "GET", "/api/v1/orders", &concierge, None).await;
+    assert!(lists(&body, order_id), "{body}");
+
+    close_order(&ctx.pool, order_id, "cancelled").await;
+    let (status, body) = json_request(&ctx.app, "GET", &path, &concierge, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    for list in ["/api/v1/orders", "/api/v1/orders?status=cancelled"] {
+        let (status, body) = json_request(&ctx.app, "GET", list, &concierge, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(!lists(&body, order_id), "{list}: {body}");
+        // The cancelled order of his own patient stays readable.
+        assert!(lists(&body, patient_order), "{list}: {body}");
+    }
+    let (status, body) = json_request(&ctx.app, "GET", &path, &assistant, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

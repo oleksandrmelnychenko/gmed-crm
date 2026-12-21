@@ -149,7 +149,9 @@ pub(super) async fn list_orders<D: OrdersDeps>(
                         OR (COALESCE(o.patient_id, l.converted_patient_id) IS NULL
                             AND o.source_lead_id IS NOT NULL
                             -- A patient manager: only its own lead-stage orders.
-                            AND (NOT $15::boolean OR {own_lead_order}))
+                            AND (NOT $15::boolean OR {own_lead_order})
+                            -- The concierge: no cancelled ones.
+                            AND (NOT $16::boolean OR o.status <> 'cancelled'))
                         OR ($13::boolean AND {INTERPRETER_TEAM_ORDER_SQL})
                     )
                 )
@@ -183,6 +185,7 @@ pub(super) async fn list_orders<D: OrdersDeps>(
     .bind(read_scope == OrderReadScope::InterpreterTeam)
     .bind(query.assigned_to_me.unwrap_or(false))
     .bind(reads_only_own_lead_orders(auth.role))
+    .bind(hides_cancelled_lead_orders(auth.role))
     .fetch_all(&state.db)
     .await
     {
