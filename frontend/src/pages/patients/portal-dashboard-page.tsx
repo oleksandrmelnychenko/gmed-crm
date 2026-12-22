@@ -398,7 +398,9 @@ function usePatientDashboardPageContent() {
   const [ownVitals, setOwnVitals] = useState<OwnMeasurements | null>(null);
   const loadOwnVitals = useCallback(async () => {
     // Refused in a closed cabinet: the clinic's values stay, without own ones.
-    setOwnVitals(await apiFetch<OwnMeasurements>("/me/measurements", { cache: "no-store" }).catch(() => null));
+    // Anything but the expected answer must not take the overview down with it.
+    const value = await apiFetch<OwnMeasurements>("/me/measurements", { cache: "no-store" }).catch(() => null);
+    setOwnVitals(value && Array.isArray(value.widgets) && Array.isArray(value.entries) ? value : null);
   }, []);
   useEffect(() => { void loadOwnVitals(); }, [loadOwnVitals, version]);
   useEffect(() => {
