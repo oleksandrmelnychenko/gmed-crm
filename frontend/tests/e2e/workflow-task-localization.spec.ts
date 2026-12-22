@@ -4,8 +4,8 @@ const taskId = "2d785f73-0000-0000-0000-000000000001";
 const title = "Order checklist: Review order scope and convert needs into service blocks";
 const note = "Auto-generated from order workflow checklist";
 const labels = {
-  ru: { title: "Проверить объём заказа и преобразовать в сервисные блоки", note: "Создано автоматически из чек-листа заказа", delete: "Удалить", confirm: "Удалить задачу?", cancel: "Отмена", edit: "Изменить", save: "Сохранить", titleField: "Название", noteField: "Операционная заметка", location: "Место или адрес", search: "Поиск задач" },
-  de: { title: "Auftragsumfang prüfen und in Leistungsblöcke überführen", note: "Automatisch aus der Auftragscheckliste erstellt", delete: "Löschen", confirm: "Aufgabe löschen?", cancel: "Abbrechen", edit: "Bearbeiten", save: "Speichern", titleField: "Titel", noteField: "Operative Notiz", location: "Ort oder Adresse", search: "Aufgaben suchen" },
+  ru: { title: "Проверить объём заказа и преобразовать в сервисные блоки", note: "Создано автоматически из чек-листа заказа", delete: "Удалить", confirm: "Удалить задачу?", cancel: "Отмена", edit: "Изменить", save: "Сохранить", titleField: "Название", noteField: "Внутренний комментарий", location: "Место или адрес", search: "Поиск задач" },
+  de: { title: "Auftragsumfang prüfen und in Leistungsblöcke überführen", note: "Automatisch aus der Auftragscheckliste erstellt", delete: "Löschen", confirm: "Aufgabe löschen?", cancel: "Abbrechen", edit: "Bearbeiten", save: "Speichern", titleField: "Titel", noteField: "Interner Kommentar", location: "Ort oder Adresse", search: "Aufgaben suchen" },
 };
 
 async function mockTasks(page: Page, lang: "ru" | "de") {

@@ -143,6 +143,20 @@ export function expenseVatRate(item: Pick<ConciergeExpenseItem, "amount_net" | "
   return miss(rate) <= 1 ? rate : null;
 }
 
+/**
+ * What a receipt is called in a list: the place it was paid at. Older receipts
+ * name the person who filed them there, which says nothing about the purchase.
+ */
+export function expenseHeading(
+  item: Pick<ConciergeExpenseItem, "vendor" | "note"> & { submitted_by: Pick<ConciergeExpenseActor, "display_name"> },
+  boughtItems?: string | null,
+): { title: string; detail: string | null } {
+  const note = item.note?.trim().split("\n")[0] || null;
+  if (item.vendor.trim() !== item.submitted_by.display_name?.trim()) return { title: item.vendor, detail: note };
+  const title = note ?? boughtItems?.trim();
+  return { title: title || item.vendor, detail: null };
+}
+
 /** Who paid, as the form offers it: the books keep an own-pocket receipt as paid by GMED. */
 export function expensePayerOf(item: Pick<ConciergeExpenseItem, "paid_by" | "paid_by_submitter" | "from_advance">): ConciergeExpensePayer {
   if (item.from_advance) return "advance";

@@ -9,7 +9,7 @@ import {
   AlertCircle,
   Camera,
   Download,
-  FileText,
+  X,
   LoaderCircle,
   Upload,
 } from "lucide-react";
@@ -51,6 +51,7 @@ import {
   ConciergeProfileDialogSection,
   conciergeDialogContentClassName,
 } from "./dialog-layout";
+import { ChosenFilePreview } from "./file-preview";
 import { receiptDateOf } from "./quick-expense-model";
 
 const copy = {
@@ -67,14 +68,15 @@ const copy = {
     fileTooLarge: "Die Datei ist leer oder größer als 25 MB.",
     fileUnsupported: "Nur PDF-, JPEG-, PNG- oder WEBP-Dateien sind erlaubt.",
     expense: "Ausgabedaten",
-    vendor: "Partner oder Leistungserbringer",
-    vendorPlaceholder: "Partner oder Ausführenden auswählen",
+    vendor: "Wo bezahlt",
+    vendorPlaceholder: "Ort auswählen",
     vendorSearch: "Partner oder Ausführenden suchen",
     vendorSuggestions: "Partner und interne Benutzer",
-    vendorManual: "Andere Person manuell eingeben",
-    vendorManualPlaceholder: "Name des Partners oder Ausführenden",
+    vendorManual: "Anderer Ort – selbst eingeben",
+    vendorManualPlaceholder: "Geschäft, Taxi, Parkhaus …",
     expenseDate: "Belegdatum",
     correctTitle: "Beleg korrigieren",
+    removeFile: "Datei entfernen",
     saveCorrection: "Korrektur speichern",
     net: "Netto",
     vat: "MwSt., %",
@@ -109,7 +111,7 @@ const copy = {
     noDocument: "Kein Dokument",
     submittedBy: "Eingereicht von {name}",
     loading: "Kundendaten werden geladen",
-    incomplete: "Bitte Partner oder Ausführenden und Beträge vollständig angeben. Wählen Sie einen Beleg oder markieren Sie, dass kein Dokument vorhanden ist.",
+    incomplete: "Bitte Zahlungsort und Beträge angeben. Wählen Sie einen Beleg oder markieren Sie, dass kein Dokument vorhanden ist.",
   },
   ru: {
     title: "Расход и подтверждение",
@@ -124,14 +126,15 @@ const copy = {
     fileTooLarge: "Файл пустой или превышает 25 МБ.",
     fileUnsupported: "Разрешены только PDF, JPEG, PNG и WEBP.",
     expense: "Данные расхода",
-    vendor: "Партнёр или исполнитель",
-    vendorPlaceholder: "Выберите партнёра или исполнителя",
+    vendor: "Где оплачено",
+    vendorPlaceholder: "Выберите место",
     vendorSearch: "Поиск партнёра или исполнителя",
     vendorSuggestions: "Партнёры и внутренние пользователи",
-    vendorManual: "Другой исполнитель — ввести вручную",
-    vendorManualPlaceholder: "Название партнёра или имя исполнителя",
+    vendorManual: "Другое место — ввести вручную",
+    vendorManualPlaceholder: "Магазин, такси, парковка…",
     expenseDate: "Дата чека",
     correctTitle: "Исправить чек",
+    removeFile: "Убрать файл",
     saveCorrection: "Сохранить исправление",
     net: "Нетто",
     vat: "НДС, %",
@@ -166,7 +169,7 @@ const copy = {
     noDocument: "Документа нет",
     submittedBy: "Отправил(а): {name}",
     loading: "Загрузка данных клиента",
-    incomplete: "Укажите партнёра или исполнителя и суммы. Добавьте документ или отметьте, что документа нет.",
+    incomplete: "Укажите, где оплачено, и суммы. Добавьте документ или отметьте, что документа нет.",
   },
 } as const;
 
@@ -254,7 +257,6 @@ export function ConciergeExpenseReceiptDialog({
   const [file, setFile] = useState<File | null>(null);
   const [documentMissing, setDocumentMissing] = useState(false);
   const [fileError, setFileError] = useState<ReceiptFileValidationError | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [vendor, setVendor] = useState("");
   const [vendorMode, setVendorMode] = useState<"suggestion" | "manual">("suggestion");
   const [expenseDate, setExpenseDate] = useState(todayInputValue);
@@ -265,6 +267,7 @@ export function ConciergeExpenseReceiptDialog({
   const [vatRate, setVatRate] = useState("19");
   // The stored sums stand until one of them is typed over: a receipt with two
   // VAT rates cannot be recalculated from one.
+  const [storedFileRemoved, setStoredFileRemoved] = useState(false);
   const [keptAmounts, setKeptAmounts] = useState<Pick<ConciergeExpenseItem, "amount_net" | "amount_vat" | "amount_gross"> | null>(null);
   const [paidBy, setPaidBy] = useState<ConciergeExpensePayer>("unpaid");
   const [serviceDelivered, setServiceDelivered] = useState(false);
@@ -310,7 +313,7 @@ export function ConciergeExpenseReceiptDialog({
     && grossMinor !== null
     && grossMinor > 0
     && netMinor + vatMinor === grossMinor;
-  const keepsFile = Boolean(correcting?.receipt) && !file && !documentMissing;
+  const keepsFile = Boolean(correcting?.receipt) && !storedFileRemoved && !file && !documentMissing;
   const canSubmit = Boolean(
       service &&
       context &&
@@ -321,16 +324,6 @@ export function ConciergeExpenseReceiptDialog({
       validMoney &&
       !submitting,
   );
-
-  useEffect(() => {
-    if (!file) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
 
   useEffect(() => {
     if (!open || !service) {
@@ -346,7 +339,9 @@ export function ConciergeExpenseReceiptDialog({
     setDocumentMissing(Boolean(correcting) && !correcting?.receipt);
     setFileError(null);
     setKeptAmounts(correcting);
-    const initialVendor = correcting?.vendor || service.provider_name || service.vendor_name || "";
+    setStoredFileRemoved(false);
+    const ownName = correcting && correcting.vendor.trim() === correcting.submitted_by.display_name?.trim();
+    const initialVendor = ownName ? "" : correcting?.vendor || service.provider_name || service.vendor_name || "";
     setVendor(initialVendor);
     setVendorMode(
       initialVendor && vendorOptions.some((suggestion) => suggestion.value === initialVendor)
@@ -498,20 +493,12 @@ export function ConciergeExpenseReceiptDialog({
                       />
                       <span className="font-medium text-foreground">{labels.documentMissing}</span>
                     </label>
-                    {keepsFile ? <p className="mt-2 min-w-0 truncate rounded-lg bg-muted/30 px-3 py-2 text-xs font-medium text-foreground" title={correcting?.receipt?.original_filename ?? undefined}>{correcting?.receipt?.original_filename}</p> : null}
-                    {file && previewUrl ? (
-                      <div className="mt-2 overflow-hidden rounded-lg bg-muted/20">
-                        {file.type.startsWith("image/") ? (
-                          <img src={previewUrl} alt={file.name} className="max-h-60 w-full object-contain" />
-                        ) : (
-                          <div className="flex min-h-16 items-center justify-center"><FileText className="size-6 text-foreground" /></div>
-                        )}
-                        <div className="flex items-center justify-between gap-3 border-t border-border/70 bg-card px-3 py-2">
-                          <span className="min-w-0 truncate text-xs font-medium">{file.name}</span>
-                          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{(file.size / 1024).toFixed(1)} KB</span>
-                        </div>
-                      </div>
-                    ) : null}
+                    {keepsFile ? <div className="mt-2 flex min-w-0 items-center gap-1 rounded-lg border border-border/60 bg-card py-1 pr-1 pl-3" data-testid="stored-receipt-file">
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground" title={correcting?.receipt?.original_filename ?? undefined}>{correcting?.receipt?.original_filename}</span>
+                        <Button type="button" variant="ghost" className="size-10 shrink-0 p-0" disabled={submitting || downloadingId !== null} aria-label={labels.download} title={labels.download} onClick={() => { if (correcting) void download(correcting); }}><Download /></Button>
+                        <Button type="button" variant="ghost" className="size-10 shrink-0 p-0" disabled={submitting} aria-label={labels.removeFile} title={labels.removeFile} onClick={() => setStoredFileRemoved(true)}><X /></Button>
+                      </div> : null}
+                    {file ? <div className="mt-2"><ChosenFilePreview file={file} lang={lang} disabled={submitting} removeLabel={labels.removeFile} onRemove={() => { setFile(null); resetFileInputs(); }} /></div> : null}
                     {fileError ? <p role="alert" className="mt-2 flex items-start gap-1.5 text-xs text-destructive"><AlertCircle className="mt-0.5 size-3.5 shrink-0" />{fileErrorText(fileError, labels)}</p> : null}
                     {submitting ? (
                       <div className="mt-3 space-y-1.5">

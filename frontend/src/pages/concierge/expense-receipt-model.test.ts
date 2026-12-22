@@ -11,6 +11,7 @@ import {
   calculateConciergeExpenseVatFromGross,
   conciergeExpenseConsequencePreview,
   expenseDecisionReason,
+  expenseHeading,
   expenseVatRate,
   postedReceiptTotals,
   purchaseLimitExceededTotal,
@@ -154,6 +155,15 @@ describe("purchase limit", () => {
     expect(purchaseLimitExceededTotal(purchase, "100,01")).toBe("400.01");
     expect(purchaseLimitExceededTotal(purchase, "")).toBeNull();
     expect(purchaseLimitExceededTotal(null, "9999")).toBeNull();
+  });
+});
+
+describe("expenseHeading", () => {
+  const submitted_by = { display_name: "Test Concierge" };
+  it("names the place, and never the person who filed an older receipt", () => {
+    expect(expenseHeading({ vendor: "Taxi Berlin", note: "Parken\n2 h", submitted_by })).toEqual({ title: "Taxi Berlin", detail: "Parken" });
+    expect(expenseHeading({ vendor: "Test Concierge", note: "Parken", submitted_by })).toEqual({ title: "Parken", detail: null });
+    expect(expenseHeading({ vendor: "Test Concierge", note: null, submitted_by }, "hut").title).toBe("hut");
   });
 });
 

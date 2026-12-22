@@ -91,7 +91,7 @@ import type {
   ConciergeExpenseMutationResponse,
   ConciergeExpenseSubmitInput,
 } from "./expense-receipt-model";
-import { conciergeExpenseSubmitErrorMessage, expenseDecisionReason, expenseVatRate } from "./expense-receipt-model";
+import { conciergeExpenseSubmitErrorMessage, expenseDecisionReason, expenseHeading, expenseVatRate } from "./expense-receipt-model";
 import { ConciergeTaskAttachments } from "./task-attachments";
 import { ConciergeServiceBookingActionById } from "./provider-booking-dialog";
 import { openSubtaskCount, subtaskProgress } from "./task-workflow";
@@ -143,7 +143,7 @@ const copy = {
     reminder: "Erinnerung",
     due: "Termin",
     assignee: "Zuständig",
-    note: "Operative Notiz",
+    note: "Interner Kommentar",
     purchaseLimit: "Einkaufslimit",
     receiptsTotal: "Belege",
     overLimit: "über dem Limit",
@@ -264,7 +264,7 @@ const copy = {
     reminder: "Напоминание",
     due: "Срок",
     assignee: "Исполнитель",
-    note: "Операционная заметка",
+    note: "Внутренний комментарий",
     purchaseLimit: "Лимит на покупку",
     receiptsTotal: "Чеки",
     overLimit: "больше лимита",
@@ -1132,6 +1132,7 @@ export function ConciergeTaskDetailDialog({
     }
   }
 
+  const plannedEnd = detail?.item.kind === "event" ? detail.item.ends_at : detail?.item.due_at;
   const expensePayerText = (item: ConciergeExpenseItem) => {
     if (item.from_advance) return labels.paidFromAdvance;
     if (item.paid_by_submitter) return item.submitted_by.id === user?.id ? labels.paidSelf : `${labels.paidByPerson}: ${item.submitted_by.display_name ?? "—"}`;
@@ -1193,17 +1194,17 @@ export function ConciergeTaskDetailDialog({
               >
                 <div className="divide-y divide-border/60">
                   <TaskDetailRow label={labels.assignee} value={detail.item.assigned_to_name} />
-                  <TaskDetailRow label={labels.start} value={dateTime(detail.item.starts_at)} />
-                  <TaskDetailRow label={labels.end} value={dateTime(detail.item.kind === "event" ? detail.item.ends_at : detail.item.due_at)} />
-                  <TaskDetailRow label={labels.reminder} value={dateTime(detail.item.reminder_at)} />
-                  <TaskDetailRow label={labels.note} value={<p className="whitespace-pre-wrap">{localizeTaskNote(detail.item.note, lang) || "—"}</p>} />
+                  {detail.item.starts_at ? <TaskDetailRow label={labels.start} value={dateTime(detail.item.starts_at)} /> : null}
+                  {plannedEnd ? <TaskDetailRow label={labels.end} value={dateTime(plannedEnd)} /> : null}
+                  {detail.item.reminder_at ? <TaskDetailRow label={labels.reminder} value={dateTime(detail.item.reminder_at)} /> : null}
+                  {detail.item.note?.trim() ? <TaskDetailRow label={labels.note} value={<p className="whitespace-pre-wrap">{localizeTaskNote(detail.item.note, lang)}</p>} /> : null}
                   {workLogType ? <TaskDetailRow label={workLogLabels.serviceType} value={conciergeTaskServiceTypeLabel(workLogType, lang)} /> : null}
                   {workLogType ? TASK_WORK_LOG_DETAIL_KEYS[workLogType].map((key) => detail.item.service_details?.[key]
                     ? <TaskDetailRow key={key} label={workLogLabels[key]} value={detail.item.service_details[key]} />
                     : null) : null}
                   {showWorkLog && detail.item.work_summary && detail.item.work_summary.trim() !== detail.item.service_details?.purchased_items?.trim() ? <TaskDetailRow label={workLogLabels.workDone} value={detail.item.work_summary} /> : null}
-                  {hasWorkLog || canRecordWorkLog ? <TaskDetailRow label={workLogLabels.spentTime} value={workLogSpent || "—"} /> : null}
-                  {hasWorkLog || canRecordWorkLog ? <TaskDetailRow label={workLogLabels.mileage} value={typeof detail.item.mileage_km === "number" ? `${detail.item.mileage_km} ${workLogLabels.km}` : "—"} /> : null}
+                  {workLogSpent ? <TaskDetailRow label={workLogLabels.spentTime} value={workLogSpent} /> : null}
+                  {showWorkLog && typeof detail.item.mileage_km === "number" ? <TaskDetailRow label={workLogLabels.mileage} value={`${detail.item.mileage_km} ${workLogLabels.km}`} /> : null}
                   {detail.item.purchase_limit ? (
                     <TaskDetailRow
                       label={labels.purchaseLimit}
@@ -1217,7 +1218,7 @@ export function ConciergeTaskDetailDialog({
                       )}
                     />
                   ) : null}
-                  <TaskDetailRow label={labels.location} value={detail.item.location || "—"} />
+                  {detail.item.location?.trim() ? <TaskDetailRow label={labels.location} value={detail.item.location} /> : null}
                   <TaskDetailRow
                     label={labels.status}
                     value={detail.item.archived_at ? (
@@ -1342,11 +1343,13 @@ export function ConciergeTaskDetailDialog({
                     <p className="px-3 py-3 text-center text-xs text-muted-foreground">{labels.emptyExpenses}</p>
                   ) : (
                     <div className="divide-y divide-border/60">
-                      {expenseItems.map((item) => (
+                      {expenseItems.map((item) => {
+                        const heading = expenseHeading(item, detail.item.service_details?.purchased_items);
+                        return (
                         <article key={item.id} className="flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <strong className="truncate text-sm text-foreground">{item.vendor}</strong>
+                              <strong className="min-w-0 break-words text-sm text-foreground">{heading.title}</strong>
                               <Badge variant="outline" className={cn("rounded-full text-[10px]", expenseStatusClassName(item.status))}>
                                 {labels[item.status]}
                               </Badge>
@@ -1354,6 +1357,7 @@ export function ConciergeTaskDetailDialog({
                             <p className="mt-1 text-xs text-muted-foreground">
                               {dateOnly(item.expense_date)} · {expensePayerText(item)} · {expenseVatText(item)}{item.corrected ? ` · ${labels.corrected}` : ""}
                             </p>
+                            {heading.detail ? <p className="mt-0.5 break-words text-xs text-foreground">{heading.detail}</p> : null}
                             {expenseDecisionReason(item) ? (
                               <p className="mt-1 whitespace-pre-wrap break-words text-xs text-foreground" data-testid="task-expense-decision-reason">
                                 <span className="text-muted-foreground">{labels.expenseReason}: </span>{expenseDecisionReason(item)}
@@ -1381,7 +1385,8 @@ export function ConciergeTaskDetailDialog({
                           )}
                           </div>
                         </article>
-                      ))}
+                        );
+                      })}
                       {expenseTotals.length > 0 ? (
                         <div className="flex items-baseline justify-between gap-3 px-3.5 py-2.5 text-sm font-medium text-foreground" data-testid="task-expense-total">
                           <span>{workLogLabels.total}</span>
@@ -1653,11 +1658,6 @@ export function ConciergeTaskDetailDialog({
             id: `external:${detail.item.external_assignee_name}`,
             value: detail.item.external_assignee_name,
             description: labels.externalAssignee,
-          }] : []),
-          ...(detail?.item.assigned_to_name ? [{
-            id: `user:${detail.item.assigned_to}`,
-            value: detail.item.assigned_to_name,
-            description: labels.assignee,
           }] : []),
         ]}
         onOpenChange={(nextOpen) => {
