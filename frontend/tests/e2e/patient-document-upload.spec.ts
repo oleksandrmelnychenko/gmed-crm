@@ -29,6 +29,10 @@ async function mount(page: Page, lang: Lang) {
         json: { id: "upload-user", email: "qa@example.com", name: "Upload QA", role: "ceo", created_at: "2026-01-01T00:00:00Z" },
       });
     }
+    // The dialog offers the categories of the office directory.
+    if (path === "/documents/meta/categories") {
+      return route.fulfill({ json: { categories: [], arts: [] } });
+    }
     if (path === "/documents/upload" && request.method() === "POST") {
       uploads.push(request.postDataBuffer()?.toString("utf8") ?? "");
       return route.fulfill({ json: { id: "00000000-0000-4000-8000-000000000401" } });
