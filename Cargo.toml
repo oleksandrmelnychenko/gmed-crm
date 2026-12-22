@@ -45,4 +45,7 @@ incremental = false
 
 [profile.test]
 debug = 0
-incremental = false
+# Local test builds reuse the unchanged parts of a crate: an edit costs about
+# 45 s instead of 4-6 min. The CI jobs switch it off (rust-cache sets
+# CARGO_INCREMENTAL=0), they build once.
+incremental = true
