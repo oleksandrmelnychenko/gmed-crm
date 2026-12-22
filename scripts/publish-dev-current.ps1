@@ -354,7 +354,8 @@ function Publish-LocalImages {
     "  backend:",
     "    build:",
     "      args:",
-    "        GMED_CARGO_BUILD_JOBS: `"$LocalBuildJobs`""
+    "        GMED_CARGO_BUILD_JOBS: `"$LocalBuildJobs`"",
+    "        GMED_CARGO_INCREMENTAL: `"true`""
   ) | Set-Content -LiteralPath $buildOverride -Encoding ascii
 
   # The public Argos model host may refuse downloads; like the DEV runner,

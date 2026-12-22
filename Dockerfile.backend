@@ -12,12 +12,13 @@ RUN apt-get update \
 ARG GMED_CARGO_PROFILE=release
 
 # The DEV profile links with mold: linking the single gmed-server crate with
-# the default linker is a large share of each DEV build. The release profile
-# installs nothing here and gets no extra flags, so its builder and its binary
-# stay as they were. This step sits before the sources so it stays cached.
+# the default linker is a large share of each DEV build. rsync keeps its source
+# tree between builds (see the build step). The release profile installs nothing
+# here and gets no extra flags, so its builder and its binary stay as they were.
+# This step sits before the sources so it stays cached.
 RUN if [ "$GMED_CARGO_PROFILE" = "dev-fast" ]; then \
       apt-get update \
-      && apt-get install -y --no-install-recommends mold \
+      && apt-get install -y --no-install-recommends mold rsync \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 
@@ -33,13 +34,31 @@ COPY .sqlx ./.sqlx
 COPY docs/comparison/fonts ./docs/comparison/fonts
 
 ARG GMED_CARGO_BUILD_JOBS=
+# "true" only from the workstation publish: reuses the compiled parts of the
+# previous DEV build. Needs more memory and cache than a build on the DEV host.
+ARG GMED_CARGO_INCREMENTAL=
 
+# DEV only: `git archive` gives every file the time of the commit, so cargo saw
+# all workspace crates as changed on each publish or, when the previous build
+# was newer than the commit, a changed file as unchanged (a stale binary). The
+# sources are therefore synced by content into a kept tree: only files that
+# really differ get a new time. Offline query data (.sqlx) is not tracked by
+# cargo, so a change there touches every source.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/app/target \
+    --mount=type=cache,id=gmed-dev-fast-src,target=/app/dev-src,sharing=locked \
     case "$GMED_CARGO_PROFILE" in release|dev-fast) ;; *) exit 1 ;; esac \
     && if [ -n "$GMED_CARGO_BUILD_JOBS" ]; then export CARGO_BUILD_JOBS="$GMED_CARGO_BUILD_JOBS"; fi \
-    && if [ "$GMED_CARGO_PROFILE" = "dev-fast" ]; then export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=mold"; fi \
+    && if [ "$GMED_CARGO_PROFILE" = "dev-fast" ]; then \
+      export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=mold" \
+      && if [ "$GMED_CARGO_INCREMENTAL" = "true" ]; then export CARGO_PROFILE_DEV_FAST_INCREMENTAL=true; fi \
+      && rsync -rlpc --delete .cargo Cargo.toml Cargo.lock rust-toolchain.toml crates migrations docs dev-src/ \
+      && queries="$(rsync -rlpc --delete --itemize-changes .sqlx dev-src/)" \
+      && ln -sfn /app/target dev-src/target \
+      && cd dev-src \
+      && if [ -n "$queries" ]; then find crates -name '*.rs' -exec touch {} +; fi; \
+    fi \
     && cargo build --locked --profile "$GMED_CARGO_PROFILE" -p gmed-server --bin gmed-server \
     && cp "target/$GMED_CARGO_PROFILE/gmed-server" /tmp/gmed-server
 
