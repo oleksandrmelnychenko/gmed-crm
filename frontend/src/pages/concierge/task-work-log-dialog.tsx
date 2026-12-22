@@ -4,6 +4,7 @@ import { ClipboardList, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { apiFetch } from "@/lib/api";
+import { isoToBerlinLocalInput } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -65,7 +66,7 @@ export function TaskWorkLogDialog({
     setError("");
   }, [open, task.id]);
 
-  const receipt = useOwnReceipt({ active: open && finishing && Boolean(task.patient_id), patientId: task.patient_id, lang, disabled: saving });
+  const receipt = useOwnReceipt({ active: open && finishing && Boolean(task.patient_id), patientId: task.patient_id, workDay: isoToBerlinLocalInput(task.starts_at ?? task.due_at), lang, disabled: saving });
   const record = taskWorkLogInput(draft);
   const recorded = taskWorkLogInput(initial);
   const dirty = !record.ok || !recorded.ok || !sameTaskWorkLog(record.input, recorded.input);

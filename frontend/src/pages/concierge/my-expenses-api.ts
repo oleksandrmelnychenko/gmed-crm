@@ -93,6 +93,23 @@ export function myExpenseChips(item: MyExpenseItem): MyExpenseChip[] {
   return item.status === "pending_review" ? [item.status, reimbursement] : [reimbursement];
 }
 
+export type MyExpenseFilter = "all" | "pending_review" | "notReimbursed" | "reimbursed" | "declined";
+
+/** His own list by month of the receipt («2026-12», empty: every month) and by state. */
+export function filterMyExpenses(items: readonly MyExpenseItem[], filter: MyExpenseFilter, month: string): MyExpenseItem[] {
+  return items.filter((item) => {
+    if (month && !item.expense_date?.startsWith(month)) return false;
+    if (filter === "all") return true;
+    if (filter === "declined") return item.status === "rejected" || item.status === "reversed";
+    return myExpenseChips(item).includes(filter);
+  });
+}
+
+/** The months that have receipts, the latest first. */
+export function myExpenseMonths(items: readonly MyExpenseItem[]): string[] {
+  return [...new Set(items.map((item) => item.expense_date?.slice(0, 7)).filter((month): month is string => Boolean(month)))].sort().reverse();
+}
+
 export type MyExpensePayer = "self" | "advance" | MyExpensePaidBy;
 
 export function myExpensePayer(item: MyExpenseItem): MyExpensePayer {

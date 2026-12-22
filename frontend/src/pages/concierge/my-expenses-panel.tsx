@@ -3,6 +3,7 @@ import { LoaderCircle, RefreshCw } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SelectField } from "@/components/ui/select-field";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { useLang, type Lang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
@@ -11,13 +12,16 @@ import { cn } from "@/lib/utils";
 import { hasAdvanceFigures } from "@/pages/company-finance/concierge-advances-model";
 
 import {
+  filterMyExpenses,
   getMyExpenses,
+  myExpenseMonths,
   myExpensesOfOrder,
   myExpenseChips,
   myExpensePayer,
   type MyAdvanceBalance,
   type MyAdvanceMove,
   type MyExpenseChip,
+  type MyExpenseFilter,
   type MyExpenseItem,
   type MyExpenseTotals,
   type MyExpensesResponse,
@@ -30,6 +34,12 @@ const copy = {
     reimbursedTotal: "Erstattet",
     outstanding: "Noch offen",
     refresh: "Aktualisieren",
+    all: "Alle",
+    declined: "Abgelehnt",
+    state: "Status",
+    month: "Monat",
+    allMonths: "Alle Monate",
+    found: "Gefunden",
     loading: "Wird geladen…",
     loadFailed: "Auslagen konnten nicht geladen werden",
     empty: "Keine Auslagen",
@@ -60,6 +70,12 @@ const copy = {
     reimbursedTotal: "Возмещено",
     outstanding: "Ещё не вернули",
     refresh: "Обновить",
+    all: "Все",
+    declined: "Отклонено",
+    state: "Статус",
+    month: "Месяц",
+    allMonths: "Все месяцы",
+    found: "Найдено",
     loading: "Загрузка…",
     loadFailed: "Не удалось загрузить расходы",
     empty: "Расходов нет",
@@ -296,7 +312,13 @@ export function MyExpensesPanel({
     };
   }, [reloadToken]);
 
-  const items = orderId ? myExpensesOfOrder(data?.items ?? [], orderId, patientId) : data?.items ?? [];
+  const [filter, setFilter] = useState<MyExpenseFilter>("all");
+  const [month, setMonth] = useState("");
+  const allItems = data?.items ?? [];
+  const filtered = !orderId && (filter !== "all" || month !== "");
+  const items = orderId ? myExpensesOfOrder(allItems, orderId, patientId) : filterMyExpenses(allItems, filter, month);
+  const foundSums = new Map<string, number>();
+  for (const item of items) foundSums.set(item.currency, (foundSums.get(item.currency) ?? 0) + Math.round(Number(item.amount_gross) * 100));
 
   return (
     <section
@@ -329,6 +351,28 @@ export function MyExpensesPanel({
         <p role="alert" className="border-b border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
           {labels.loadFailed}
         </p>
+      ) : null}
+      {!orderId && allItems.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-2 py-1.5" data-testid="my-expenses-filters">
+          <div role="group" aria-label={labels.state} className="flex flex-wrap gap-1">
+            {(["all", "pending_review", "notReimbursed", "reimbursed", "declined"] as const).map((value) => (
+              <Button key={value} type="button" size="sm" variant="ghost" className="h-8 rounded-md text-xs pointer-coarse:h-10" data-workspace-tab aria-pressed={filter === value} onClick={() => setFilter(value)}>{labels[value]}</Button>
+            ))}
+          </div>
+          <SelectField
+            className="ml-auto h-8 w-44"
+            aria-label={labels.month}
+            value={month || "all"}
+            onValueChange={(value) => setMonth(value === "all" ? "" : value)}
+            options={[{ value: "all", label: labels.allMonths }, ...myExpenseMonths(allItems).map((value) => ({ value, label: `${value.slice(5)}.${value.slice(0, 4)}` }))]}
+          />
+          {filtered ? (
+            <p className="w-full px-1 text-xs text-muted-foreground" data-testid="my-expenses-found">
+              {labels.found}: {items.length}
+              {[...foundSums].map(([currency, minor]) => <span key={currency}> · <span className="money text-foreground">{formatMoneyAmount(minor / 100, currency)}</span></span>)}
+            </p>
+          ) : null}
+        </div>
       ) : null}
       {loading && !data ? (
         <div className="flex items-center justify-center gap-2 px-3.5 py-6 text-xs text-muted-foreground">

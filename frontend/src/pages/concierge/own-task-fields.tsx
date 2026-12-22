@@ -91,8 +91,38 @@ export function OwnTaskFields({
   files: ReactNode;
 }) {
   const labels = ownTaskCopy[lang];
+  // A purchase is named by what was bought: one field instead of two that say the same.
+  const purchase = done && workLog.serviceType === "purchase";
+  const titleField = purchase ? null : (
+    <ConciergeField label={done ? labels.whatDone : labels.what}>
+      <Input className="bg-field" value={value.title} maxLength={255} required placeholder={labels.whatPlaceholder} onChange={(event) => onChange({ title: event.target.value })} />
+    </ConciergeField>
+  );
+  const timeSection = (
+    <ConciergeDialogSection icon={CalendarClock} title={done ? labels.spent : labels.planning}>
+      <div className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <ConciergeField label={labels.when} className={done ? "sm:col-span-2" : undefined}>
+            <Input aria-label={labels.when} className="bg-field" type="datetime-local" value={value.startsAt} onChange={(event) => onChange({ startsAt: event.target.value })} />
+          </ConciergeField>
+          {done ? null : (
+            <ConciergeField label={labels.until}>
+              <Input aria-label={labels.until} className="bg-field" type="datetime-local" value={value.until} min={value.startsAt || undefined} onChange={(event) => onChange({ until: event.target.value })} />
+            </ConciergeField>
+          )}
+        </div>
+        {done ? <TaskWorkLogFields draft={workLog} lang={lang} part="time" onChange={onWorkLogChange} /> : null}
+        {done || workLog.serviceType === "transfer" ? null : (
+          <ConciergeField label={labels.place}>
+            <Input className="bg-field" value={value.location} maxLength={500} onChange={(event) => onChange({ location: event.target.value })} />
+          </ConciergeField>
+        )}
+      </div>
+    </ConciergeDialogSection>
+  );
   return (
     <div className="grid items-start gap-3 lg:grid-cols-2" data-testid="own-task-fields">
+      <div className="space-y-3">
       <ConciergeDialogSection icon={ClipboardPenLine} title={labels.main}>
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-1 rounded-md bg-muted/30 p-0.5">
@@ -102,16 +132,15 @@ export function OwnTaskFields({
               </Button>
             ))}
           </div>
-          <ConciergeField label={done ? labels.whatDone : labels.what}>
-            <Input className="bg-field" value={value.title} maxLength={255} required placeholder={labels.whatPlaceholder} onChange={(event) => onChange({ title: event.target.value })} />
-          </ConciergeField>
+          {done ? <TaskWorkLogFields draft={workLog} lang={lang} part="details" onChange={onWorkLogChange} /> : null}
+          {titleField}
           <ConciergeField label={labels.patient}>
             <NativeComboboxSelect className={selectClass} value={value.patientId} searchPlaceholder={labels.searchPatient} onChange={(event) => onChange({ patientId: event.target.value })}>
               <option value="">{labels.noPatient}</option>
               {patients.map((patient) => <option key={patient.id} value={patient.id}>{patient.name}</option>)}
             </NativeComboboxSelect>
           </ConciergeField>
-          <TaskWorkLogFields draft={workLog} lang={lang} part={done ? "details" : "plan"} onChange={onWorkLogChange} />
+          {done ? null : <TaskWorkLogFields draft={workLog} lang={lang} part="plan" onChange={onWorkLogChange} />}
           <ConciergeField label={taskWorkLogCopy[lang].internalComment}>
             <textarea
               className="min-h-20 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-base lg:text-sm pointer-coarse:text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
@@ -122,27 +151,10 @@ export function OwnTaskFields({
           </ConciergeField>
         </div>
       </ConciergeDialogSection>
+      {done ? timeSection : null}
+      </div>
       <div className="space-y-3">
-        <ConciergeDialogSection icon={CalendarClock} title={done ? labels.spent : labels.planning}>
-          <div className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <ConciergeField label={labels.when} className={done ? "sm:col-span-2" : undefined}>
-                <Input aria-label={labels.when} className="bg-field" type="datetime-local" value={value.startsAt} onChange={(event) => onChange({ startsAt: event.target.value })} />
-              </ConciergeField>
-              {done ? null : (
-                <ConciergeField label={labels.until}>
-                  <Input aria-label={labels.until} className="bg-field" type="datetime-local" value={value.until} min={value.startsAt || undefined} onChange={(event) => onChange({ until: event.target.value })} />
-                </ConciergeField>
-              )}
-            </div>
-            {done ? <TaskWorkLogFields draft={workLog} lang={lang} part="time" onChange={onWorkLogChange} /> : null}
-            {done || workLog.serviceType === "transfer" ? null : (
-              <ConciergeField label={labels.place}>
-                <Input className="bg-field" value={value.location} maxLength={500} onChange={(event) => onChange({ location: event.target.value })} />
-              </ConciergeField>
-            )}
-          </div>
-        </ConciergeDialogSection>
+        {done ? null : timeSection}
         {files}
       </div>
     </div>

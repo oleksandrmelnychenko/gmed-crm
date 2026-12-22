@@ -39,7 +39,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
 import { ApiRequestError, apiFetch, clearApiCache } from "@/lib/api";
-import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
+import { formatAppDate, formatAppDateTime, isoToBerlinLocalInput } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { hasCapability } from "@/lib/permissions";
 import type { Lang } from "@/lib/i18n";
@@ -91,7 +91,7 @@ import type {
   ConciergeExpenseMutationResponse,
   ConciergeExpenseSubmitInput,
 } from "./expense-receipt-model";
-import { conciergeExpenseSubmitErrorMessage, expenseDecisionReason } from "./expense-receipt-model";
+import { conciergeExpenseSubmitErrorMessage, expenseDecisionReason, expenseVatRate } from "./expense-receipt-model";
 import { ConciergeTaskAttachments } from "./task-attachments";
 import { ConciergeServiceBookingActionById } from "./provider-booking-dialog";
 import { openSubtaskCount, subtaskProgress } from "./task-workflow";
@@ -106,6 +106,13 @@ const copy = {
     loading: "Aufgabe wird geladen",
     unavailable: "Die Aufgabe wurde gelöscht oder ist nicht mehr verfügbar.",
     children: "Unteraufgaben und Termine",
+    vat: "MwSt.",
+    paidSelf: "Selbst bezahlt",
+    paidByPerson: "Ausgelegt von",
+    paidFromAdvance: "Aus GMED-Vorschuss",
+    paidPatient: "Vom Patienten bezahlt",
+    paidAgency: "Von GMED bezahlt",
+    unpaid: "Noch nicht bezahlt",
     emptyChildren: "Noch keine Unteraufgaben oder Termine",
     childrenDone: "Erledigt",
     overdue: "Überfällig",
@@ -218,6 +225,13 @@ const copy = {
     loading: "Загрузка задачи",
     unavailable: "Задача удалена или больше недоступна.",
     children: "Подзадачи и события",
+    vat: "НДС",
+    paidSelf: "Оплатил сам",
+    paidByPerson: "Оплатил сотрудник",
+    paidFromAdvance: "Из выданных GMED",
+    paidPatient: "Оплатил пациент",
+    paidAgency: "Оплатил GMED",
+    unpaid: "Ещё не оплачено",
     emptyChildren: "Подзадач и событий пока нет",
     childrenDone: "Выполнено",
     overdue: "Просрочено",
@@ -1111,6 +1125,32 @@ export function ConciergeTaskDetailDialog({
     }
   }
 
+  const expensePayerText = (item: ConciergeExpenseItem) => {
+    if (item.from_advance) return labels.paidFromAdvance;
+    if (item.paid_by_submitter) return item.submitted_by.id === user?.id ? labels.paidSelf : `${labels.paidByPerson}: ${item.submitted_by.display_name ?? "—"}`;
+    return { patient: labels.paidPatient, agency: labels.paidAgency, unpaid: labels.unpaid }[item.paid_by];
+  };
+  const expenseVatText = (item: ConciergeExpenseItem) => {
+    const rate = expenseVatRate(item);
+    return `${labels.vat} ${rate === null ? expenseMoney(item.amount_vat, item.currency) : `${rate} %`}`;
+  };
+  const childActions = onCreateChild && detail && detail.item.kind === "task" && canCollaborate && !detail.item.archived_at && !["completed", "cancelled"].includes(detail.item.status) ? (
+                    <>
+                      <Button type="button" size="sm" className="h-8" disabled={busy || hasUnsavedChanges} onClick={() => onCreateChild(detail.item, "task")}><Plus />{labels.subtask}</Button>
+                      <Button type="button" size="sm" className="h-8" disabled={busy || hasUnsavedChanges} onClick={() => onCreateChild(detail.item, "event")}><Plus />{labels.event}</Button>
+                    </>
+                  ) : undefined;
+  const childrenTable = detail ? (
+    <TaskChildrenTable
+      rows={childTasks}
+      parentId={detail.item.id}
+      lang={lang}
+      disabled={busy || hasUnsavedChanges}
+      onOpen={onOpenRelated}
+      actions={childActions}
+    />
+  ) : null;
+
   return (
     <>
       <Dialog
@@ -1134,21 +1174,7 @@ export function ConciergeTaskDetailDialog({
                   <ArrowLeft />{labels.parentTask}
                 </Button>
               ) : null}
-              {detail.item.kind === "task" && (onCreateChild || childTasks.length > 0) ? (
-                <TaskChildrenTable
-                  rows={childTasks}
-                  parentId={detail.item.id}
-                  lang={lang}
-                  disabled={busy || hasUnsavedChanges}
-                  onOpen={onOpenRelated}
-                  actions={onCreateChild && canCollaborate && !detail.item.archived_at && !["completed", "cancelled"].includes(detail.item.status) ? (
-                    <>
-                      <Button type="button" size="sm" className="h-8" disabled={busy || hasUnsavedChanges} onClick={() => onCreateChild(detail.item, "task")}><Plus />{labels.subtask}</Button>
-                      <Button type="button" size="sm" className="h-8" disabled={busy || hasUnsavedChanges} onClick={() => onCreateChild(detail.item, "event")}><Plus />{labels.event}</Button>
-                    </>
-                  ) : undefined}
-                />
-              ) : null}
+              {childTasks.length > 0 ? childrenTable : null}
               <TaskDetailSection
                 icon={ClipboardList}
                 title={labels.overview}
@@ -1168,9 +1194,9 @@ export function ConciergeTaskDetailDialog({
                   {workLogType ? TASK_WORK_LOG_DETAIL_KEYS[workLogType].map((key) => detail.item.service_details?.[key]
                     ? <TaskDetailRow key={key} label={workLogLabels[key]} value={detail.item.service_details[key]} />
                     : null) : null}
-                  {showWorkLog && detail.item.work_summary ? <TaskDetailRow label={workLogLabels.workDone} value={detail.item.work_summary} /> : null}
-                  {workLogSpent ? <TaskDetailRow label={workLogLabels.spentTime} value={workLogSpent} /> : null}
-                  {showWorkLog && typeof detail.item.mileage_km === "number" ? <TaskDetailRow label={workLogLabels.mileage} value={`${detail.item.mileage_km} ${workLogLabels.km}`} /> : null}
+                  {showWorkLog && detail.item.work_summary && detail.item.work_summary.trim() !== detail.item.service_details?.purchased_items?.trim() ? <TaskDetailRow label={workLogLabels.workDone} value={detail.item.work_summary} /> : null}
+                  {hasWorkLog || canRecordWorkLog ? <TaskDetailRow label={workLogLabels.spentTime} value={workLogSpent || "—"} /> : null}
+                  {hasWorkLog || canRecordWorkLog ? <TaskDetailRow label={workLogLabels.mileage} value={typeof detail.item.mileage_km === "number" ? `${detail.item.mileage_km} ${workLogLabels.km}` : "—"} /> : null}
                   {detail.item.purchase_limit ? (
                     <TaskDetailRow
                       label={labels.purchaseLimit}
@@ -1319,7 +1345,7 @@ export function ConciergeTaskDetailDialog({
                               </Badge>
                             </div>
                             <p className="mt-1 text-xs text-muted-foreground">
-                              {dateOnly(item.expense_date)} · {expenseMoney(item.amount_gross, item.currency)}
+                              {dateOnly(item.expense_date)} · {expensePayerText(item)} · {expenseVatText(item)}
                             </p>
                             {expenseDecisionReason(item) ? (
                               <p className="mt-1 whitespace-pre-wrap break-words text-xs text-foreground" data-testid="task-expense-decision-reason">
@@ -1327,6 +1353,8 @@ export function ConciergeTaskDetailDialog({
                               </p>
                             ) : null}
                           </div>
+                          <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          <span className="money mr-1 text-sm font-semibold text-foreground">{expenseMoney(item.amount_gross, item.currency)}</span>
                           {item.receipt ? (
                             <Button
                               type="button"
@@ -1341,6 +1369,7 @@ export function ConciergeTaskDetailDialog({
                           ) : (
                             <Badge variant="secondary" className="w-fit rounded-full text-[10px]">{labels.noReceipt}</Badge>
                           )}
+                          </div>
                         </article>
                       ))}
                       {expenseTotals.length > 0 ? (
@@ -1352,6 +1381,16 @@ export function ConciergeTaskDetailDialog({
                     </div>
                   )}
                 </TaskDetailSection>
+              ) : null}
+
+              {childTasks.length === 0 && childActions ? (
+                <section className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-card px-3 py-2" data-testid="task-children-empty">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                    <h3><SectionHeading icon={GitBranch}>{labels.children}</SectionHeading></h3>
+                    <span className="text-xs text-muted-foreground">{labels.emptyChildren}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">{childActions}</div>
+                </section>
               ) : null}
 
               <ConciergeTaskAttachments
@@ -1592,6 +1631,7 @@ export function ConciergeTaskDetailDialog({
         error={expenseError}
         submitting={submittingExpense}
         progress={expenseProgress}
+        workDay={isoToBerlinLocalInput(detail?.item.starts_at ?? detail?.item.due_at ?? null)}
         vendorSuggestions={[
           ...(detail?.item.provider_name ? [{
             id: `provider:${detail.item.provider_id ?? detail.item.provider_name}`,

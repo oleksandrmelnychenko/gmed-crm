@@ -11,6 +11,7 @@ import {
   calculateConciergeExpenseVatFromGross,
   conciergeExpenseConsequencePreview,
   expenseDecisionReason,
+  expenseVatRate,
   postedReceiptTotals,
   purchaseLimitExceededTotal,
   moneyStringToMinorUnits,
@@ -153,5 +154,14 @@ describe("purchase limit", () => {
     expect(purchaseLimitExceededTotal(purchase, "100,01")).toBe("400.01");
     expect(purchaseLimitExceededTotal(purchase, "")).toBeNull();
     expect(purchaseLimitExceededTotal(null, "9999")).toBeNull();
+  });
+});
+
+describe("expenseVatRate", () => {
+  it("reads the rate back from the stored sums and has none for a mixed receipt", () => {
+    expect(expenseVatRate({ amount_net: "6.30", amount_vat: "1.20" })).toBe(19);
+    expect(expenseVatRate({ amount_net: "10.00", amount_vat: "0.70" })).toBe(7);
+    expect(expenseVatRate({ amount_net: "122.00", amount_vat: "0.00" })).toBe(0);
+    expect(expenseVatRate({ amount_net: "100.00", amount_vat: "12.35" })).toBeNull();
   });
 });

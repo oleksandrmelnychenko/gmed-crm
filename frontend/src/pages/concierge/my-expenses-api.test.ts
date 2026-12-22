@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { myExpenseChips, myExpensePayer, myExpensesOfOrder, type MyExpenseItem } from "./my-expenses-api";
+import { filterMyExpenses, myExpenseChips, myExpenseMonths, myExpensePayer, myExpensesOfOrder, type MyExpenseFilter, type MyExpenseItem } from "./my-expenses-api";
 
 function expense(patch: Partial<MyExpenseItem>): MyExpenseItem {
   return {
@@ -58,5 +58,28 @@ describe("receipts of an order page", () => {
     ];
     expect(myExpensesOfOrder(items, "o1", "p1").map((item) => item.id)).toEqual(["own", "fresh"]);
     expect(myExpensesOfOrder(items, "o1", null).map((item) => item.id)).toEqual(["own"]);
+  });
+});
+
+describe("filterMyExpenses", () => {
+  const item = (patch: Partial<MyExpenseItem>): MyExpenseItem => ({
+    id: "x", task_id: null, task_title: "", patient_name: "", vendor: "v", expense_date: "2026-12-17",
+    amount_gross: "10.00", currency: "EUR", paid_by: "agency", paid_by_submitter: true, status: "pending_review",
+    reimbursed: false, reimbursed_on: null, created_at: null, ...patch,
+  });
+  const items = [
+    item({ id: "pending" }),
+    item({ id: "back", status: "posted", reimbursed: true, expense_date: "2026-11-02" }),
+    item({ id: "no", status: "rejected" }),
+  ];
+  const ids = (filter: MyExpenseFilter, month = "") => filterMyExpenses(items, filter, month).map((row) => row.id);
+
+  it("narrows by state and by the month of the receipt", () => {
+    expect(ids("all")).toEqual(["pending", "back", "no"]);
+    expect(ids("notReimbursed")).toEqual(["pending"]);
+    expect(ids("reimbursed")).toEqual(["back"]);
+    expect(ids("declined")).toEqual(["no"]);
+    expect(ids("all", "2026-12")).toEqual(["pending", "no"]);
+    expect(myExpenseMonths(items)).toEqual(["2026-12", "2026-11"]);
   });
 });

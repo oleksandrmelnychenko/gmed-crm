@@ -6,6 +6,7 @@ import {
   quickExpenseAmounts,
   quickExpenseOrder,
   quickExpenseTaskTitle,
+  receiptDateOf,
   QUICK_EXPENSE_TITLE_MAX,
   requestOutcomeUnknown,
 } from "./quick-expense-model";
@@ -47,10 +48,23 @@ describe("quick expense repeats", () => {
     expect(nextQuickExpenseAttempt(first, changed, "2026-12-22", newId).requestId).not.toBe(first.requestId);
   });
 
-  it("keeps id and day while an earlier send is unanswered, so no second receipt appears", () => {
+  it("keeps the id while an earlier send is unanswered, so no second receipt appears", () => {
     const first = { ...nextQuickExpenseAttempt(null, payload, "2026-12-22", newId), unanswered: true };
     const second = nextQuickExpenseAttempt(first, changed, "2026-12-23", newId);
-    expect(second).toMatchObject({ requestId: first.requestId, expenseDate: "2026-12-22", unanswered: true });
+    expect(second).toMatchObject({ requestId: first.requestId, expenseDate: "2026-12-23", unanswered: true });
+  });
+
+  it("sends a corrected receipt date as changed data", () => {
+    const first = nextQuickExpenseAttempt(null, payload, "2026-12-22", newId);
+    const second = nextQuickExpenseAttempt(first, payload, "2026-12-17", newId);
+    expect(second.expenseDate).toBe("2026-12-17");
+    expect(second.requestId).not.toBe(first.requestId);
+  });
+
+  it("takes the receipt date from the day of the work, but never from the future", () => {
+    expect(receiptDateOf("2026-12-17T16:31", "2026-12-22")).toBe("2026-12-17");
+    expect(receiptDateOf("2026-12-29T10:00", "2026-12-22")).toBe("2026-12-22");
+    expect(receiptDateOf("", "2026-12-22")).toBe("2026-12-22");
   });
 
   it("knows which failures leave the outcome open", () => {

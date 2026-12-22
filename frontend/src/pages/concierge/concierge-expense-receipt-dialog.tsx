@@ -49,6 +49,7 @@ import {
   ConciergeProfileDialogSection,
   conciergeDialogContentClassName,
 } from "./dialog-layout";
+import { receiptDateOf } from "./quick-expense-model";
 
 const copy = {
   de: {
@@ -125,7 +126,7 @@ const copy = {
     vendorSuggestions: "Партнёры и внутренние пользователи",
     vendorManual: "Другой исполнитель — ввести вручную",
     vendorManualPlaceholder: "Название партнёра или имя исполнителя",
-    expenseDate: "Дата документа",
+    expenseDate: "Дата чека",
     net: "Нетто",
     vat: "НДС, %",
     gross: "Брутто",
@@ -215,6 +216,7 @@ export function ConciergeExpenseReceiptDialog({
   submitting,
   progress,
   vendorSuggestions = [],
+  workDay = null,
   onOpenChange,
   onSubmit,
   onDownload,
@@ -229,6 +231,8 @@ export function ConciergeExpenseReceiptDialog({
   submitting: boolean;
   progress: number;
   vendorSuggestions?: Array<{ id: string; value: string; description: string }>;
+  /** When the work was done: the receipt starts with this date. */
+  workDay?: string | null;
   onOpenChange: (open: boolean) => void;
   onSubmit: (input: ConciergeExpenseSubmitInput) => Promise<ConciergeExpenseMutationResponse>;
   onDownload: (item: ConciergeExpenseItem) => Promise<void>;
@@ -336,7 +340,7 @@ export function ConciergeExpenseReceiptDialog({
           ? "manual"
           : "suggestion",
     );
-    setExpenseDate(todayInputValue());
+    setExpenseDate(receiptDateOf(workDay, todayInputValue()));
     setNetInput("");
     setGrossInput("");
     setAmountSource("net");
@@ -345,7 +349,7 @@ export function ConciergeExpenseReceiptDialog({
     setServiceDelivered(service.status === "completed");
     setNote("");
     setFormError("");
-  }, [open, service, vendorOptions]);
+  }, [open, service, vendorOptions, workDay]);
 
   function chooseFile(event: ChangeEvent<HTMLInputElement>) {
     const next = event.target.files?.[0] ?? null;

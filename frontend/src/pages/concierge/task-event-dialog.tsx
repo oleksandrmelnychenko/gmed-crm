@@ -54,6 +54,7 @@ import {
   uploadConciergeTaskAttachment,
 } from "./task-attachments";
 import { useOwnReceipt } from "./own-receipt";
+import { quickExpenseTaskTitle } from "./quick-expense-model";
 import { OwnTaskFields, ownTaskCopy } from "./own-task-fields";
 import { ConciergeSwitch, TaskWorkLogFields, taskWorkLogCopy } from "./task-work-log-fields";
 import { canRecordTaskWorkLog, rebaseTaskWorkLogDraft, sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput } from "./task-work-log-model";
@@ -442,7 +443,9 @@ export function ConciergeTaskEventDialog({
     : item;
   const canRecordWorkLog = isConcierge && canRecordTaskWorkLog(workLogTask, authUser?.id);
   // What he wrote as done is also the line the office reads on the patient's basket.
-  const workLogToSave = ownTask && alreadyDone ? { ...workLog, workSummary: title } : workLog;
+  const boughtItems = ownTask && alreadyDone && workLog.serviceType === "purchase" ? workLog.details.purchased_items.trim() : null;
+  const titleToSave = boughtItems === null ? title : boughtItems && quickExpenseTaskTitle("purchase", lang, boughtItems, "");
+  const workLogToSave = ownTask && alreadyDone ? { ...workLog, workSummary: (boughtItems ?? title).slice(0, 300) } : workLog;
   const [reminderAt, setReminderAt] = useState("");
   const [audience, setAudience] = useState<"internal" | "external">("internal");
   const [patientId, setPatientId] = useState("");
@@ -618,6 +621,7 @@ export function ConciergeTaskEventDialog({
   const receipt = useOwnReceipt({
     active: open && ownTask && alreadyDone,
     patientId: patientId || null,
+    workDay: startsAt,
     lang,
     disabled: submitting || uploadingPending,
   });
@@ -708,7 +712,7 @@ export function ConciergeTaskEventDialog({
         saved = await onSave({
           kind,
           title: item && localizeTaskTitle(title.trim(), lang) === localizeTaskTitle(item.title, lang)
-            ? item.title : title.trim(),
+            ? item.title : titleToSave.trim(),
           note: item && localizeTaskNote(note.trim(), lang) === localizeTaskNote(item.note, lang)
             ? item.note : note.trim() || null,
           concierge_service_id: showServiceLink
@@ -856,7 +860,11 @@ export function ConciergeTaskEventDialog({
                     if (patch.location !== undefined) setLocation(patch.location);
                     if (patch.note !== undefined) setNote(patch.note);
                   }}
-                  onWorkLogChange={setWorkLog}
+                  onWorkLogChange={(next) => {
+                    // What he already wrote as done is what he bought.
+                    const named = alreadyDone && next.serviceType === "purchase" && workLog.serviceType !== "purchase" && !next.details.purchased_items.trim() && title.trim();
+                    setWorkLog(named ? { ...next, details: { ...next.details, purchased_items: title.trim() } } : next);
+                  }}
                   files={alreadyDone ? receipt.fields : stagedFiles}
                 />
               ) : (
@@ -1053,7 +1061,7 @@ export function ConciergeTaskEventDialog({
 
           <ConciergeDialogFooter>
             <Button type="button" className="h-9 rounded-lg" variant="outline" disabled={dialogBusy} onClick={() => onOpenChange(false)}>{labels.cancel}</Button>
-            <Button type="submit" className="h-9 rounded-lg px-4" disabled={dialogBusy || !title.trim() || (showPurchaseLimit && purchaseLimitProblem !== null) || (kind === "event" && !startsAt) || (canAssign && !assigneeId) || (audience === "external" && !externalName.trim())}>
+            <Button type="submit" className="h-9 rounded-lg px-4" disabled={dialogBusy || !titleToSave.trim() || (showPurchaseLimit && purchaseLimitProblem !== null) || (kind === "event" && !startsAt) || (canAssign && !assigneeId) || (audience === "external" && !externalName.trim())}>
               {dialogBusy ? <LoaderCircle className="animate-spin" /> : null}{dialogBusy ? labels.saving : item ? labels.save : ownTask && alreadyDone ? ownLabels.save : labels.create}
             </Button>
           </ConciergeDialogFooter>

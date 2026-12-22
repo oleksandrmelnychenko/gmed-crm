@@ -65,6 +65,9 @@ export const copy = {
     patientSearch: "Patient suchen",
     type: "Art",
     amount: "Betrag",
+    receiptDate: "Belegdatum",
+    dateMissing: "Bitte das Belegdatum angeben.",
+    dateFuture: "Das Belegdatum darf nicht in der Zukunft liegen.",
     vendor: "Wo bezahlt",
     receipt: "Beleg",
     camera: "Foto aufnehmen",
@@ -107,6 +110,9 @@ export const copy = {
     patientSearch: "Поиск пациента",
     type: "Тип",
     amount: "Сумма",
+    receiptDate: "Дата чека",
+    dateMissing: "Укажите дату чека.",
+    dateFuture: "Дата чека не может быть в будущем.",
     vendor: "Где оплачено",
     receipt: "Чек",
     camera: "Сфотографировать",
@@ -216,6 +222,7 @@ export function QuickExpenseDialog({
   const [patientLocked, setPatientLocked] = useState(false);
   const [type, setType] = useState<ConciergeTaskServiceType | null>(null);
   const [grossInput, setGrossInput] = useState("");
+  const [expenseDate, setExpenseDate] = useState(() => appDateKey());
   const [vendor, setVendor] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [documentMissing, setDocumentMissing] = useState(false);
@@ -249,6 +256,7 @@ export function QuickExpenseDialog({
     setPatientLocked(Boolean(initialPatientId));
     setType(null);
     setGrossInput("");
+    setExpenseDate(appDateKey());
     setVendor("");
     setFile(null);
     setDocumentMissing(false);
@@ -365,6 +373,10 @@ export function QuickExpenseDialog({
       setError(labels.pickOrder);
       return;
     }
+    if (!expenseDate || expenseDate > appDateKey()) {
+      setError(expenseDate ? labels.dateFuture : labels.dateMissing);
+      return;
+    }
     setSaving(true);
     setProgress(0);
     setError("");
@@ -464,7 +476,7 @@ export function QuickExpenseDialog({
         documentMissing,
         file: documentMissing ? null : file,
       };
-      const attempt = nextQuickExpenseAttempt(expenseAttemptRef.current, payload, appDateKey(), () => crypto.randomUUID());
+      const attempt = nextQuickExpenseAttempt(expenseAttemptRef.current, payload, expenseDate, () => crypto.randomUUID());
       expenseAttemptRef.current = attempt;
       try {
         await uploadTaskExpense(taskId, {
@@ -623,6 +635,10 @@ export function QuickExpenseDialog({
                 />
                 <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center font-mono text-sm text-muted-foreground">{currency}</span>
               </div>
+            </ConciergeField>
+
+            <ConciergeField label={labels.receiptDate}>
+              <Input type="date" className="h-12" aria-label={labels.receiptDate} max={appDateKey()} value={expenseDate} disabled={locked} onChange={(event) => { setExpenseDate(event.target.value); setError(""); }} />
             </ConciergeField>
 
             <ConciergeField label={labels.vendor}>

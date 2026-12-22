@@ -32,6 +32,12 @@ export function quickExpenseTaskTitle(
 
 export type QuickExpenseAmounts = { net: string; vat: string; gross: string };
 
+/** The day on the receipt starts as the day of the work, never later than today. */
+export function receiptDateOf(workDay: string | null | undefined, today: string): string {
+  const day = /^\d{4}-\d{2}-\d{2}/.exec(workDay ?? "")?.[0] ?? today;
+  return day > today ? today : day;
+}
+
 export const QUICK_EXPENSE_VAT_RATES = ["19", "7", "0"] as const;
 export type QuickExpenseVatRate = (typeof QUICK_EXPENSE_VAT_RATES)[number];
 
@@ -77,14 +83,14 @@ export type QuickExpenseAttempt = {
 export function nextQuickExpenseAttempt(
   previous: QuickExpenseAttempt | null,
   payload: QuickExpensePayload,
-  today: string,
+  expenseDate: string,
   newId: () => string,
 ): QuickExpenseAttempt {
   const { file, ...fields } = payload;
-  const payloadKey = JSON.stringify([fields, file && [file.name, file.size, file.type, file.lastModified]]);
-  if (previous?.unanswered) return { ...previous, payloadKey };
-  if (previous?.payloadKey === payloadKey && previous.expenseDate === today) return previous;
-  return { requestId: newId(), expenseDate: today, payloadKey, unanswered: false };
+  const payloadKey = JSON.stringify([fields, expenseDate, file && [file.name, file.size, file.type, file.lastModified]]);
+  if (previous?.unanswered) return { ...previous, payloadKey, expenseDate };
+  if (previous?.payloadKey === payloadKey) return previous;
+  return { requestId: newId(), expenseDate, payloadKey, unanswered: false };
 }
 
 /** The request may have been carried out: no readable answer, or a server-side failure. */

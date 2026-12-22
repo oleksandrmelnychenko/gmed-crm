@@ -34,6 +34,7 @@ import {
   quickExpenseAmountProblem,
   quickExpenseAmounts,
   quickExpenseOrder,
+  receiptDateOf,
   requestOutcomeUnknown,
   type QuickExpenseAttempt,
   type QuickExpenseVatRate,
@@ -60,9 +61,11 @@ const copy = {
 type Order = NonNullable<QuickExpenseContext["eligible_orders"]>[number];
 
 /** The receipt inside the concierge's report: photo, amount, where and who paid. */
-export function useOwnReceipt({ active, patientId, lang, disabled }: {
+export function useOwnReceipt({ active, patientId, workDay, lang, disabled }: {
   active: boolean;
   patientId: string | null;
+  /** When the work was done: the receipt is dated by it until he says otherwise. */
+  workDay: string | null;
   lang: Lang;
   disabled: boolean;
 }): {
@@ -89,6 +92,8 @@ export function useOwnReceipt({ active, patientId, lang, disabled }: {
   const [balance, setBalance] = useState<string | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [orderId, setOrderId] = useState("");
+  const [pickedDate, setPickedDate] = useState<string | null>(null);
+  const receiptDate = pickedDate ?? receiptDateOf(workDay, appDateKey());
   const started = Boolean(file) || documentMissing || Boolean(gross.trim());
 
   useEffect(() => {
@@ -106,6 +111,7 @@ export function useOwnReceipt({ active, patientId, lang, disabled }: {
     setBalance(null);
     setOrders([]);
     setOrderId("");
+    setPickedDate(null);
     let cancelled = false;
     // Whoever has GMED's money in his hands usually pays with it.
     void getMyExpenses().catch(() => null).then((response) => {
@@ -139,6 +145,8 @@ export function useOwnReceipt({ active, patientId, lang, disabled }: {
     const amountProblem = gross.trim() ? quickExpenseAmountProblem(gross) : null;
     if (amountProblem) return moneyInputMessage(amountProblem, lang);
     if (!quickExpenseAmounts(gross, vatRate) || !vendor.trim()) return own.needFields;
+    if (!receiptDate) return labels.dateMissing;
+    if (receiptDate > appDateKey()) return labels.dateFuture;
     if (orders.length > 0 && !orderId) return labels.pickOrder;
     return null;
   }
@@ -172,7 +180,7 @@ export function useOwnReceipt({ active, patientId, lang, disabled }: {
       documentMissing,
       file: documentMissing ? null : file,
     };
-    const attempt = nextQuickExpenseAttempt(attemptRef.current, payload, appDateKey(), () => crypto.randomUUID());
+    const attempt = nextQuickExpenseAttempt(attemptRef.current, payload, receiptDate, () => crypto.randomUUID());
     attemptRef.current = attempt;
     try {
       await uploadTaskExpense(task.id, { ...payload, requestId: attempt.requestId, expenseDate: attempt.expenseDate }, () => undefined);
@@ -220,7 +228,10 @@ export function useOwnReceipt({ active, patientId, lang, disabled }: {
               <ConciergeField label={`${labels.amount}, EUR`}>
                 <Input className="money bg-field" inputMode="decimal" autoComplete="off" placeholder="0,00" value={gross} disabled={disabled} onChange={(event) => setGross(event.target.value)} />
               </ConciergeField>
-              <ConciergeField label={labels.vendor}>
+              <ConciergeField label={labels.receiptDate}>
+                <Input type="date" className="bg-field" aria-label={labels.receiptDate} max={appDateKey()} value={receiptDate} disabled={disabled} onChange={(event) => setPickedDate(event.target.value)} />
+              </ConciergeField>
+              <ConciergeField label={labels.vendor} className="sm:col-span-2">
                 <Input className="bg-field" value={vendor} maxLength={QUICK_EXPENSE_VENDOR_MAX} disabled={disabled} onChange={(event) => setVendor(event.target.value)} />
               </ConciergeField>
             </div>

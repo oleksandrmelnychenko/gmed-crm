@@ -121,6 +121,18 @@ export function conciergeExpenseSubmitErrorMessage(error: unknown, lang: Lang, f
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+/**
+ * «19 %» of a stored receipt. Only net and VAT are stored, so a sum that fits no
+ * whole rate (two rates on one receipt) has none and is named by its amount.
+ */
+export function expenseVatRate(item: Pick<ConciergeExpenseItem, "amount_net" | "amount_vat">): number | null {
+  const net = moneyStringToMinorUnits(item.amount_net);
+  const vat = moneyStringToMinorUnits(item.amount_vat);
+  if (net === null || vat === null || net <= 0) return null;
+  const rate = Math.round((vat / net) * 100);
+  return Math.abs((net * rate) / 100 - vat) <= 1 ? rate : null;
+}
+
 export function expenseDecisionReason(item: Pick<ConciergeExpenseItem, "status" | "history">) {
   if (item.status !== "rejected" && item.status !== "reversed") return null;
   const event = [...(item.history ?? [])].reverse().find((entry) => entry.action === item.status);
