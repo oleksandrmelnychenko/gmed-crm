@@ -875,6 +875,40 @@ async fn staff_who_may_not_talk_with_patients_cannot_be_added_to_a_patient_call(
 }
 
 #[tokio::test]
+async fn a_concierge_joins_a_patient_call_only_for_a_patient_he_works_for() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "add-concierge").await;
+    let (call_id, _) = connected_call(&test, &case).await;
+    // The patient's portal order is paused: no curator, no task, no active
+    // order makes the concierge a stranger to the patient.
+    let set_orders = |status: &'static str| {
+        sqlx::query("UPDATE orders SET status = $2 WHERE patient_id = $1")
+            .bind(case.patient)
+            .bind(status)
+            .execute(&test.pool)
+    };
+    set_orders("paused").await.unwrap();
+    let (concierge, concierge_bearer) = colleague(&test, "add-concierge", "concierge").await;
+    let (status, refused) = add(&test.app, &case.manager_bearer, call_id, concierge, None).await;
+    assert_refused(status, &refused, &[concierge]);
+    assert_eq!(call_count(&test.pool, concierge).await, 0);
+
+    set_orders("active").await.unwrap();
+    let (status, view) = add(&test.app, &case.manager_bearer, call_id, concierge, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let (status, joined) = join(&test.app, &concierge_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+
+    // He sits in calls others hold; the chat, and with it a call of his own
+    // to the patient, stays with the curators.
+    let (_, other_bearer) = colleague(&test, "add-concierge-own", "concierge").await;
+    let (status, own) = create_with(&test.app, &other_bearer, &[case.portal], None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "own call: {own}");
+}
+
+#[tokio::test]
 async fn any_colleague_may_be_added_to_a_staff_call() {
     let Some(test) = video_test().await else {
         return;

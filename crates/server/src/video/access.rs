@@ -472,6 +472,41 @@ async fn chat_rule_resolves(
     }
 }
 
+/// A concierge sits in a call with a patient he works for without being the
+/// patient's curator (owner's decision of 2026-12-22: «консєрж має право бути
+/// на дзвінках з пацієнтом»). The chat stays by assignment, so he cannot
+/// start such a call alone: somebody with the patient's chat brings him in.
+/// The call's login must still belong to the patient, the patient's
+/// processing must not be restricted, and he needs his own access to the
+/// patient (assignment, an open task, or the patient's active order) that no
+/// explicit deny takes away.
+async fn concierge_may_sit_in(
+    state: &AppState,
+    user_id: Uuid,
+    role: Role,
+    portal_user_id: Uuid,
+    patient_id: Uuid,
+) -> Result<bool, Response> {
+    if role != Role::Concierge {
+        return Ok(false);
+    }
+    if !portal_has_active_patient_access(&state.db, portal_user_id, patient_id)
+        .await
+        .map_err(|error| failed(error, "check portal login for a concierge in the call"))?
+        || !patient_processing_allows(state, patient_id).await?
+    {
+        return Ok(false);
+    }
+    if crate::access::staff_user_denied_patient_view(&state.db, user_id, role, patient_id)
+        .await
+        .map_err(|error| failed(error, "check explicit deny for a concierge in the call"))?
+    {
+        return Ok(false);
+    }
+    let auth = synthetic_auth(user_id, role, Some(patient_id));
+    patients::has_patient_access(state, &auth, patient_id).await
+}
+
 /// Whether `user_id` (as `role`) may be in a call with `parties`; the one
 /// rule of create, join and the reconciler. Neither the live session nor
 /// the account state of a participant is checked here beyond what the rule
@@ -553,7 +588,9 @@ async fn person_may_take_part_active(
         let Some(portal_user_id) = parties.portal_user_id else {
             return Ok(false);
         };
-        if !chat_rule_resolves(state, user_id, role, portal_user_id, patient_id).await? {
+        if !chat_rule_resolves(state, user_id, role, portal_user_id, patient_id).await?
+            && !concierge_may_sit_in(state, user_id, role, portal_user_id, patient_id).await?
+        {
             return Ok(false);
         }
         return cabinet_allows_direct_call(state, patient_id, user_id).await;
