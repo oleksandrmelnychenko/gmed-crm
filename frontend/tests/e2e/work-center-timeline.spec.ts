@@ -279,6 +279,8 @@ test("a concierge ticks a subtask off in the plain list below the task data", as
   const data = dialog.getByRole("heading", { name: "Данные задачи" });
   expect((await data.boundingBox())!.y).toBeLessThan((await list.boundingBox())!.y);
   await expect(list.getByRole("button", { name: "Фильтр", exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("heading", { name: "Комментарии" })).toBeVisible();
+  await expect(dialog.getByText("Чек-лист")).toHaveCount(0);
   const tick = list.getByRole("checkbox", { name: /Lebensmittel/ });
   await tick.click();
   await expect(tick).toHaveAttribute("aria-checked", "true");

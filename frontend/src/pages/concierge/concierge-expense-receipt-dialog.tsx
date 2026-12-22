@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   ContactRound,
   Paperclip,
@@ -32,6 +32,7 @@ import {
   calculateConciergeExpenseVatFromGross,
   conciergeExpenseConsequencePreview,
   expenseDecisionReason,
+  expenseHeading,
   expensePayerOf,
   expenseVatRate,
   moneyStringToMinorUnits,
@@ -53,7 +54,7 @@ import {
 } from "./dialog-layout";
 import { BillingSuggestionChoice, type BillingSuggestion } from "./billing-suggestion";
 import { ChosenFilePreview } from "./file-preview";
-import { receiptDateOf } from "./quick-expense-model";
+import { QUICK_EXPENSE_VAT_RATES, receiptDateOf } from "./quick-expense-model";
 
 const copy = {
   de: {
@@ -70,11 +71,7 @@ const copy = {
     fileUnsupported: "Nur PDF-, JPEG-, PNG- oder WEBP-Dateien sind erlaubt.",
     expense: "Ausgabedaten",
     vendor: "Wo bezahlt",
-    vendorPlaceholder: "Ort auswählen",
-    vendorSearch: "Partner oder Ausführenden suchen",
-    vendorSuggestions: "Partner und interne Benutzer",
-    vendorManual: "Anderer Ort – selbst eingeben",
-    vendorManualPlaceholder: "Geschäft, Taxi, Parkhaus …",
+    vendorPlaceholder: "Geschäft, Taxi, Parkhaus …",
     expenseDate: "Belegdatum",
     correctTitle: "Beleg korrigieren",
     removeFile: "Datei entfernen",
@@ -98,6 +95,9 @@ const copy = {
     afterDelivery: "wird nach Erbringung der Leistung gebucht",
     providerLiability: "Verbindlichkeit gegenüber Partner",
     companyPaid: "Zahlung / Ausgabe GMED",
+    reimbursement: "Erstattung an Mitarbeiter",
+    fromAdvance: "Aus GMED-Vorschuss bezahlt",
+    billingDecides: "Billing entscheidet",
     submit: "Zur Prüfung einreichen",
     submitting: "Ausgabe wird gesendet",
     cancel: "Schließen",
@@ -128,11 +128,7 @@ const copy = {
     fileUnsupported: "Разрешены только PDF, JPEG, PNG и WEBP.",
     expense: "Данные расхода",
     vendor: "Где оплачено",
-    vendorPlaceholder: "Выберите место",
-    vendorSearch: "Поиск партнёра или исполнителя",
-    vendorSuggestions: "Партнёры и внутренние пользователи",
-    vendorManual: "Другое место — ввести вручную",
-    vendorManualPlaceholder: "Магазин, такси, парковка…",
+    vendorPlaceholder: "Магазин, такси, парковка…",
     expenseDate: "Дата чека",
     correctTitle: "Исправить чек",
     removeFile: "Убрать файл",
@@ -156,6 +152,9 @@ const copy = {
     afterDelivery: "начисляется после оказания услуги",
     providerLiability: "Обязательство перед партнёром",
     companyPaid: "Оплата / расход GMED",
+    reimbursement: "К возмещению сотруднику",
+    fromAdvance: "Оплачено из выданных GMED",
+    billingDecides: "решает Billing",
     submit: "Отправить на проверку",
     submitting: "Отправка расхода",
     cancel: "Закрыть",
@@ -175,7 +174,6 @@ const copy = {
 } as const;
 
 const selectClass = "h-9 w-full rounded-md border border-input bg-field px-3 text-base lg:text-sm pointer-coarse:text-base outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30";
-const MANUAL_VENDOR_VALUE = "__manual_vendor__";
 
 function todayInputValue() {
   return appDateKey();
@@ -259,12 +257,12 @@ export function ConciergeExpenseReceiptDialog({
   const [documentMissing, setDocumentMissing] = useState(false);
   const [fileError, setFileError] = useState<ReceiptFileValidationError | null>(null);
   const [vendor, setVendor] = useState("");
-  const [vendorMode, setVendorMode] = useState<"suggestion" | "manual">("suggestion");
+  const vendorListId = useId();
   const [expenseDate, setExpenseDate] = useState(todayInputValue);
   const [expenseDateRefused, setExpenseDateRefused] = useState(false);
   const [netInput, setNetInput] = useState("");
   const [grossInput, setGrossInput] = useState("");
-  const [amountSource, setAmountSource] = useState<"net" | "gross">("net");
+  const [amountSource, setAmountSource] = useState<"net" | "gross">("gross");
   const [vatRate, setVatRate] = useState("19");
   // The stored sums stand until one of them is typed over: a receipt with two
   // VAT rates cannot be recalculated from one.
@@ -304,6 +302,8 @@ export function ConciergeExpenseReceiptDialog({
     ? calculateConciergeExpenseVatFromGross(grossInput, vatRate)
     : calculateConciergeExpenseVat(netInput, vatRate);
   const consequence = conciergeExpenseConsequencePreview(paidBy === "submitter" || paidBy === "advance" ? "agency" : paidBy, serviceDelivered, amountGross);
+  // Money of the concierge is owed back to him; it is no payment of GMED yet.
+  const paidLabel = { agency: labels.companyPaid, submitter: labels.reimbursement, advance: labels.fromAdvance, patient: null, unpaid: null }[paidBy];
   const currency = context?.task?.currency || context?.service?.currency || service?.currency || "EUR";
   const ownAdvance = context?.own_advance ?? null;
   const overLimitTotal = purchaseLimitExceededTotal(context?.purchase, amountGross);
@@ -346,23 +346,16 @@ export function ConciergeExpenseReceiptDialog({
     const ownName = correcting && correcting.vendor.trim() === correcting.submitted_by.display_name?.trim();
     const initialVendor = ownName ? "" : correcting?.vendor || service.provider_name || service.vendor_name || "";
     setVendor(initialVendor);
-    setVendorMode(
-      initialVendor && vendorOptions.some((suggestion) => suggestion.value === initialVendor)
-        ? "suggestion"
-        : initialVendor || vendorOptions.length === 0
-          ? "manual"
-          : "suggestion",
-    );
     setExpenseDate(correcting?.expense_date || receiptDateOf(workDay, todayInputValue()));
     setNetInput(correcting ? moneyInputText(correcting.amount_net) : "");
     setGrossInput(correcting ? moneyInputText(correcting.amount_gross) : "");
-    setAmountSource(correcting ? "gross" : "net");
+    setAmountSource("gross");
     setVatRate(correcting ? String(expenseVatRate(correcting) ?? "") : "19");
     setPaidBy(correcting ? expensePayerOf(correcting) : "unpaid");
     setServiceDelivered(correcting ? correcting.service_delivered : service.status === "completed");
     setNote(correcting?.note ?? "");
     setFormError("");
-  }, [correcting, open, service, vendorOptions, workDay]);
+  }, [correcting, open, service, workDay]);
 
   function chooseFile(event: ChangeEvent<HTMLInputElement>) {
     const next = event.target.files?.[0] ?? null;
@@ -416,7 +409,7 @@ export function ConciergeExpenseReceiptDialog({
       resetFileInputs();
       setNetInput("");
       setGrossInput("");
-      setAmountSource("net");
+      setAmountSource("gross");
       setVatRate("19");
       setNote("");
       setDocumentMissing(false);
@@ -520,7 +513,7 @@ export function ConciergeExpenseReceiptDialog({
                         {expenses.map((item) => (
                           <li key={item.id} className="py-2 first:pt-0 last:pb-0">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2"><Badge variant="outline" className={cn("rounded-full text-[10px]", statusTone(item.status))}>{labels[item.status]}</Badge><span className="text-xs font-medium">{item.vendor}</span></div>
+                              <div className="flex items-center gap-2"><Badge variant="outline" className={cn("rounded-full text-[10px]", statusTone(item.status))}>{labels[item.status]}</Badge><span className="text-xs font-medium">{expenseHeading(item).title}</span></div>
                               <span className="font-mono text-xs font-semibold">{formatMoney(item.amount_gross, item.currency)}</span>
                             </div>
                             <p className="mt-1 text-[11px] text-muted-foreground">{context?.patient?.display_name || service.patient_name || "—"} · {formatDate(item.submitted_at)}</p>
@@ -546,61 +539,48 @@ export function ConciergeExpenseReceiptDialog({
                   <ConciergeProfileDialogSection icon={Wallet} title={labels.expense}>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <ConciergeField label={labels.vendor} className="sm:col-span-2">
-                        <NativeComboboxSelect
-                          value={vendorMode === "manual" ? MANUAL_VENDOR_VALUE : vendor}
-                          searchPlaceholder={labels.vendorSearch}
+                        <Input
+                          value={vendor}
+                          list={vendorListId}
+                          maxLength={255}
+                          required
+                          autoComplete="off"
+                          placeholder={labels.vendorPlaceholder}
                           onChange={(event) => {
-                            const nextValue = event.target.value;
-                            if (nextValue === MANUAL_VENDOR_VALUE) {
-                              setVendorMode("manual");
-                              setVendor("");
-                            } else {
-                              setVendorMode("suggestion");
-                              setVendor(nextValue);
-                            }
+                            setVendor(event.target.value);
                             setFormError("");
                           }}
-                        >
-                          <option value="">{labels.vendorPlaceholder}</option>
-                          {vendorOptions.length > 0 ? (
-                            <optgroup label={labels.vendorSuggestions}>
-                              {vendorOptions.map((suggestion) => (
-                                <option
-                                  key={suggestion.id}
-                                  value={suggestion.value}
-                                  data-search-text={`${suggestion.value} ${suggestion.description}`}
-                                >
-                                  {suggestion.value}{suggestion.description ? ` · ${suggestion.description}` : ""}
-                                </option>
-                              ))}
-                            </optgroup>
-                          ) : null}
-                          <option value={MANUAL_VENDOR_VALUE}>{labels.vendorManual}</option>
-                        </NativeComboboxSelect>
-                        {vendorMode === "manual" ? (
-                          <Input
-                            value={vendor}
-                            maxLength={255}
-                            required
-                            autoFocus
-                            placeholder={labels.vendorManualPlaceholder}
-                            onChange={(event) => {
-                              setVendor(event.target.value);
-                              setFormError("");
-                            }}
-                          />
-                        ) : null}
+                        />
+                        <datalist id={vendorListId}>
+                          {vendorOptions.map((option) => <option key={option.id} value={option.value} />)}
+                        </datalist>
                       </ConciergeField>
                       <ConciergeField label={labels.expenseDate}><GuardedDateInput value={expenseDate} max={todayInputValue()} required onRefusedChange={setExpenseDateRefused} onChange={(event) => setExpenseDate(event.target.value)} /></ConciergeField>
                       <ConciergeField label={labels.currency}><Input readOnly value={currency} /></ConciergeField>
-                      <ConciergeField label={labels.net}><Input inputMode="decimal" placeholder="0,00" value={amountSource === "net" ? netInput : moneyInputText(amountNet)} required onChange={(event) => { setKeptAmounts(null); setAmountSource("net"); setNetInput(event.target.value); }} /></ConciergeField>
+                      <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
+                      <ConciergeField label={labels.gross}><Input inputMode="decimal" value={amountSource === "gross" ? grossInput : moneyInputText(amountGross)} placeholder="0,00" required onChange={(event) => { setKeptAmounts(null); setAmountSource("gross"); setGrossInput(event.target.value); }} /></ConciergeField>
                       <ConciergeField label={labels.vat}>
                         <div className="relative">
                           <Input className="pr-8" inputMode="decimal" placeholder={keptAmounts && !vatRate ? "—" : "19"} value={vatRate} required={!keptAmounts} onChange={(event) => { setKeptAmounts(null); setVatRate(event.target.value); }} />
                           <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground">%</span>
                         </div>
                       </ConciergeField>
-                      <ConciergeField label={labels.gross} className="sm:col-span-2"><Input inputMode="decimal" value={amountSource === "gross" ? grossInput : moneyInputText(amountGross)} placeholder="0,00" required onChange={(event) => { setKeptAmounts(null); setAmountSource("gross"); setGrossInput(event.target.value); }} /></ConciergeField>
+                        <div className="grid grid-cols-3 gap-2 sm:order-2 sm:self-end" role="group" aria-label={labels.vat}>
+                          {QUICK_EXPENSE_VAT_RATES.map((rate) => (
+                            <button
+                              key={rate}
+                              type="button"
+                              aria-pressed={vatRate === rate}
+                              disabled={submitting}
+                              className={cn("h-9 rounded-md border border-input bg-field px-2 font-mono text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:opacity-60 pointer-coarse:h-12", vatRate === rate && "border-primary bg-primary/10 font-medium")}
+                              onClick={() => { setKeptAmounts(null); setVatRate(rate); }}
+                            >
+                              {rate} %
+                            </button>
+                          ))}
+                        </div>
+                      <ConciergeField label={labels.net} className="sm:order-1"><Input inputMode="decimal" placeholder="0,00" value={amountSource === "net" ? netInput : moneyInputText(amountNet)} required onChange={(event) => { setKeptAmounts(null); setAmountSource("net"); setNetInput(event.target.value); }} /></ConciergeField>
+                      </div>
                       <ConciergeField label={labels.paidBy} className="sm:col-span-2">
                         <NativeComboboxSelect className={selectClass} value={paidBy} onChange={(event) => setPaidBy(event.target.value as ConciergeExpensePayer)}>
                           <option value="patient">{labels.paidPatient}</option>
@@ -631,8 +611,8 @@ export function ConciergeExpenseReceiptDialog({
                     <dl className="divide-y divide-border/60">
                       {([
                         [labels.patientReceivable, consequence.patientReceivableGross],
-                        [labels.providerLiability, consequence.providerLiabilityGross],
-                        [labels.companyPaid, consequence.companyPaidGross],
+                        ...(paidBy === "unpaid" ? [[labels.providerLiability, consequence.providerLiabilityGross] as const] : []),
+                        ...(paidLabel ? [[paidLabel, consequence.companyPaidGross] as const] : []),
                       ] as const).map(([label, value]) => (
                         <div key={label} className="flex items-center justify-between gap-3 py-2">
                           <dt className="text-xs text-muted-foreground">
@@ -640,8 +620,11 @@ export function ConciergeExpenseReceiptDialog({
                             {label === labels.patientReceivable && consequence.patientReceivableAfterDelivery
                               ? <span className="block text-[11px]">{labels.afterDelivery}</span>
                               : null}
+                            {label === labels.patientReceivable && suggestion === "agency" && paidBy !== "patient"
+                              ? <span className="block text-[11px]">{labels.billingDecides}</span>
+                              : null}
                           </dt>
-                          <dd className="font-mono text-xs font-semibold">{formatMoney(value, currency)}</dd>
+                          <dd className="money text-xs font-semibold">{formatMoney(value, currency)}</dd>
                         </div>
                       ))}
                     </dl>

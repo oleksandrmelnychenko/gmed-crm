@@ -1174,6 +1174,8 @@ export function ConciergeTaskDetailDialog({
                       <Button type="button" size="sm" className="h-8" disabled={busy || hasUnsavedChanges} onClick={() => onCreateChild(detail.item, "event")}><Plus />{labels.event}</Button>
                     </>
                   ) : undefined;
+  // The concierge ticks off subtasks; a checklist shows only once it has steps.
+  const showChecklist = !isConcierge || (detail?.checklist.length ?? 0) > 0;
   const childrenList = isConcierge && (childTasks.length > 0 || childActions) ? (
     <TaskChildrenList
       rows={childTasks}
@@ -1209,7 +1211,7 @@ export function ConciergeTaskDetailDialog({
         <ConciergeDialogHeader
           icon={ListChecks}
           title={detail ? localizeTaskTitle(detail.item.title, lang) : labels.loading}
-          meta={detail ? <><Badge variant="outline" className="rounded-full font-mono text-muted-foreground">{conciergeTaskCode(detail.item)}</Badge><Badge variant="outline" className={detail.item.archived_at ? "bg-muted text-muted-foreground" : taskStatusClassName(detail.item.status)}>{detail.item.archived_at ? labels.archivedStatus : labels[detail.item.status]}</Badge><Badge variant="secondary" className="rounded-full" data-testid="task-detail-checklist-progress" title={`${labels.checklist}: ${detail.item.checklist_completed}/${detail.item.checklist_total}`}>{labels.checklist}: {detail.item.checklist_completed}/{detail.item.checklist_total}</Badge></> : undefined}
+          meta={detail ? <><Badge variant="outline" className="rounded-full font-mono text-muted-foreground">{conciergeTaskCode(detail.item)}</Badge><Badge variant="outline" className={detail.item.archived_at ? "bg-muted text-muted-foreground" : taskStatusClassName(detail.item.status)}>{detail.item.archived_at ? labels.archivedStatus : labels[detail.item.status]}</Badge>{showChecklist ? <Badge variant="secondary" className="rounded-full" data-testid="task-detail-checklist-progress" title={`${labels.checklist}: ${detail.item.checklist_completed}/${detail.item.checklist_total}`}>{labels.checklist}: {detail.item.checklist_completed}/{detail.item.checklist_total}</Badge> : null}</> : undefined}
         />
         <ConciergeDialogBody>
           {error ? <p role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p> : null}
@@ -1457,8 +1459,8 @@ export function ConciergeTaskDetailDialog({
                 currentUserId={user?.id ?? null}
               />
 
-            <div className="grid items-start gap-3 lg:grid-cols-2">
-              <TaskDetailSection icon={ListChecks} title={labels.checklist} action={<Badge variant="secondary" className="rounded-full">{detail.item.checklist_completed}/{detail.item.checklist_total}</Badge>}>
+            <div className={cn("grid items-start gap-3", showChecklist && "lg:grid-cols-2")}>
+              {showChecklist ? <TaskDetailSection icon={ListChecks} title={labels.checklist} action={<Badge variant="secondary" className="rounded-full">{detail.item.checklist_completed}/{detail.item.checklist_total}</Badge>}>
                 <div className="divide-y divide-border/60">
                   {detail.checklist.length === 0 ? <p className="px-3 py-3 text-center text-xs text-muted-foreground">{labels.emptyChecklist}</p> : detail.checklist.map((item) => (
                     <div key={item.id} className="flex items-start gap-1.5 px-3 py-2 text-sm">
@@ -1514,7 +1516,7 @@ export function ConciergeTaskDetailDialog({
                   ))}
                   {canCollaborate && !detail.item.archived_at ? <div className="flex gap-1.5 p-2.5"><Input className="h-8" value={checklistLabel} maxLength={500} placeholder={labels.checklistPlaceholder} onChange={(event) => setChecklistLabel(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addChecklistItem(); } }} /><Button type="button" size="icon-sm" className="size-8" disabled={busy || !checklistLabel.trim()} aria-label={labels.addChecklist} onClick={() => void addChecklistItem()}><Plus /></Button></div> : null}
                 </div>
-              </TaskDetailSection>
+              </TaskDetailSection> : null}
 
               <TaskDetailSection icon={MessagesSquare} title={labels.comments} action={<Badge variant="secondary" className="rounded-full">{detail.comments.length}</Badge>}>
                 <div className="divide-y divide-border/60">
