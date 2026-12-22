@@ -104,6 +104,18 @@ export function vitalMetrics(lang: PortalLang, glucoseUnit: GlucoseUnit): VitalM
   ];
 }
 
+export const VITAL_PERIODS = ["week", "month", "quarter", "year", "all"] as const;
+export type VitalPeriod = (typeof VITAL_PERIODS)[number];
+
+const PERIOD_DAYS: Record<Exclude<VitalPeriod, "all">, number> = { week: 7, month: 30, quarter: 91, year: 365 };
+
+export function periodStart(period: VitalPeriod, now: number): number {
+  return period === "all" ? Number.NEGATIVE_INFINITY : now - PERIOD_DAYS[period] * 86_400_000;
+}
+
+/** One line of the history: the clinic's value or the patient's own one. */
+export type VitalHistoryRow = { key: string; t: number; measuredAt: string; text: string; own: OwnMeasurement | null };
+
 /** «5,4» and «5.4» are the same number at home. */
 export function measuredNumber(value: string): number | null {
   const text = value.trim().replace(",", ".");

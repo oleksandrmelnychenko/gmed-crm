@@ -137,6 +137,15 @@ export function workReportByConcierge(rows: readonly WorkReportRow[]) {
   return grouped(rows, (row) => row.conciergeId, (row) => row.conciergeName || null);
 }
 
+/** The latest day first, each with its own sum. */
+export function workReportByDay(rows: readonly WorkReportRow[]): (WorkReportTotals & { date: string; rows: WorkReportRow[] })[] {
+  const days = new Map<string, WorkReportRow[]>();
+  for (const row of rows) days.set(row.date, [...(days.get(row.date) ?? []), row]);
+  return [...days]
+    .sort(([left], [right]) => right.localeCompare(left))
+    .map(([date, dayRows]) => ({ date, rows: dayRows, ...workReportTotals(dayRows) }));
+}
+
 /** Work without a patient is one group with an empty key. */
 export function workReportByPatient(rows: readonly WorkReportRow[]) {
   return grouped(rows, (row) => row.patientId ?? "", (row) => row.patientName);

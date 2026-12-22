@@ -1,24 +1,15 @@
-import { Suspense, lazy, useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { Activity, Plus, Settings2 } from "lucide-react";
 
 import { appDateKeyOf, formatAppDateTime } from "@/lib/app-time-zone";
 import { Button } from "@/components/ui/button";
 import { portalText, usePortalLang } from "@/lib/portal-i18n";
 import { PortalSection as Section } from "./portal-page-layout";
-import { VitalEntriesDialog, VitalWidgetsDialog } from "./portal-vitals-dialogs";
-import { OWN_SERIES, glucoseIn, glucoseUnitLabel, saveGlucoseUnit, savedGlucoseUnit, vitalMetrics, type GlucoseUnit, type OwnMeasurements, type VitalMetricId } from "./portal-vitals-model";
-import type { PortalVitalsChartRow, PortalVitalsTrendsChartProps } from "./portal-vitals-trends-chart";
-
-const LazyPortalVitalsTrendsChart = lazy(async () => {
-  const [{ PortalVitalsTrendsChart }, recharts] = await Promise.all([
-    import("./portal-vitals-trends-chart"),
-    import("@/lib/chart-components"),
-  ]);
-  function BoundPortalVitalsTrendsChart(props: Omit<PortalVitalsTrendsChartProps, "recharts">) {
-    return <PortalVitalsTrendsChart {...props} recharts={recharts} />;
-  }
-  return { default: BoundPortalVitalsTrendsChart };
-});
+import { VitalsChart } from "./portal-vitals-lazy-chart";
+import { VitalPeriods } from "./portal-vitals-periods";
+import { VitalDetailDialog, VitalWidgetsDialog } from "./portal-vitals-dialogs";
+import { OWN_SERIES, glucoseIn, glucoseUnitLabel, periodStart, saveGlucoseUnit, savedGlucoseUnit, vitalMetrics, type GlucoseUnit, type OwnMeasurements, type VitalHistoryRow, type VitalPeriod, type VitalMetricId } from "./portal-vitals-model";
+import type { PortalVitalsChartRow } from "./portal-vitals-trends-chart";
 
 const DE_NUMBER_FORMAT = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
 const RU_NUMBER_FORMAT = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
@@ -65,18 +56,21 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged }: {
   const { portalLang } = usePortalLang();
   const [entriesOf, setEntriesOf] = useState<VitalMetricId | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [period, setPeriod] = useState<VitalPeriod>("all");
+  const [openedAt] = useState(() => Date.now());
   const [glucoseUnit, setGlucoseUnit] = useState<GlucoseUnit>(() => savedGlucoseUnit(portalLang));
   if (points.length === 0 && !own) return null;
   const de = portalLang === "de";
   const copy = portalText(portalLang, {
-    de: { title: "Verlauf der Messwerte", choose: "Messwerte", add: "Wert hinzufügen", empty: "Noch keine Werte" },
-    ru: { title: "Динамика показателей", choose: "Показатели", add: "Добавить значение", empty: "Значений пока нет" },
-    en: { title: "Measurements over time", choose: "Measurements", add: "Add a value", empty: "No values yet" },
-    es: { title: "Evolución de las mediciones", choose: "Mediciones", add: "Añadir un valor", empty: "Aún no hay valores" },
+    de: { title: "Verlauf der Messwerte", choose: "Messwerte", add: "Wert hinzufügen", empty: "Noch keine Werte", none: "Keine Werte im Zeitraum", since: "seit" },
+    ru: { title: "Динамика показателей", choose: "Показатели", add: "Добавить значение", empty: "Значений пока нет", none: "Нет значений за период", since: "с" },
+    en: { title: "Measurements over time", choose: "Measurements", add: "Add a value", empty: "No values yet", none: "No values in this period", since: "since" },
+    es: { title: "Evolución de las mediciones", choose: "Mediciones", add: "Añadir un valor", empty: "Aún no hay valores", none: "Sin valores en el período", since: "desde" },
   });
   const allMetrics = vitalMetrics(portalLang, glucoseUnit);
   const measured = [
     ...points.map((point) => ({
+      own: null as OwnMeasurements["entries"][number] | null,
       measured_at: point.measured_at,
       values: {
         weight_kg: num(point.weight_kg),
@@ -91,6 +85,7 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged }: {
     ...(own?.entries ?? []).map((entry) => {
       const [main, second] = OWN_SERIES[entry.metric];
       return {
+        own: entry,
         measured_at: entry.measured_at,
         values: { [main]: entry.metric === "glucose" ? glucoseIn(glucoseUnit, entry.value) : entry.value, ...(second ? { [second]: entry.value_secondary } : {}) } as Record<string, number | null>,
       };
@@ -101,32 +96,44 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged }: {
     const label = day(point.measured_at);
     dayCounts.set(label, (dayCounts.get(label) ?? 0) + 1);
   }
-  const rows: PortalVitalsChartRow[] = measured.map((point, index) => {
+  const rows: PortalVitalsChartRow[] = measured.map((point) => {
     const date = day(point.measured_at);
     const hasDuplicateDay = (dayCounts.get(date) ?? 0) > 1;
     return {
       ...point.values,
-      xKey: `${point.measured_at}-${index}`,
+      t: Date.parse(point.measured_at),
       date,
-      compactDate: shortDay(point.measured_at),
       tooltipLabel: hasDuplicateDay ? formatAppDateTime(point.measured_at) || date : date,
     };
   });
-  const rowByKey = new Map(rows.map((row) => [row.xKey, row]));
   const shown = own
     ? own.widgets.flatMap((id) => allMetrics.find((metric) => metric.id === id) ?? [])
     : allMetrics;
+  const from = periodStart(period, openedAt);
+  const rowsOf = (metric: (typeof allMetrics)[number]) => rows.filter((row) => metric.series.some((series) => typeof row[series.key] === "number"));
   const charts = shown
-    .map((metric) => ({
-      metric,
-      data: rows.filter((row) => metric.series.some((series) => typeof row[series.key] === "number")),
-    }))
-    .filter((chart) => own !== null || chart.data.length > 0);
+    .map((metric) => {
+      const all = rowsOf(metric);
+      return { metric, all, data: all.filter((row) => row.t >= from) };
+    })
+    .filter((chart) => own !== null || chart.all.length > 0);
   if (charts.length === 0 && !own) return null;
   const formatter = de ? DE_NUMBER_FORMAT : RU_NUMBER_FORMAT;
   const format = (value: number) => formatter.format(value);
   const lastGlucose = own?.entries.find((entry) => entry.metric === "glucose") ?? null;
   const otherUnit: GlucoseUnit = glucoseUnit === "mmol" ? "mgdl" : "mmol";
+  const formatDay = (time: number) => shortDay(new Date(time).toISOString());
+  const valueText = (metric: (typeof allMetrics)[number], row: PortalVitalsChartRow) => metric.series
+    .map((series) => row[series.key])
+    .filter((value): value is number => typeof value === "number")
+    .map(format)
+    .join("/");
+  const signed = (value: number) => `${value > 0 ? "+" : value < 0 ? "−" : "±"}${format(Math.abs(value))}`;
+  const history = (metric: (typeof allMetrics)[number]): VitalHistoryRow[] => measured
+    .map((point, index) => ({ point, row: rows[index] }))
+    .filter(({ row }) => metric.series.some((series) => typeof row[series.key] === "number"))
+    .map(({ point, row }, index) => ({ key: point.own?.id ?? `clinic-${index}-${row.t}`, t: row.t, measuredAt: point.measured_at, text: valueText(metric, row), own: point.own }))
+    .reverse();
   const openMetric = allMetrics.find((metric) => metric.id === entriesOf) ?? null;
 
   return (
@@ -135,24 +142,29 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged }: {
       icon={Activity}
       title={copy.title}
       data-testid="portal-vitals-trends"
-      accessory={own ? (
+      accessory={(
+        <div className="flex flex-wrap items-center justify-end gap-2">
+        <VitalPeriods lang={portalLang} value={period} onChange={setPeriod} />
+        {own ? (
         <Button type="button" variant="outline" size="sm" className="min-h-10 sm:min-h-8 pointer-coarse:min-h-11" onClick={() => setChoosing(true)}>
           <Settings2 />{copy.choose}
         </Button>
-      ) : undefined}
+        ) : null}
+        </div>
+      )}
     >
       <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-3 xl:grid-cols-4">
-        {charts.map(({ metric, data }) => {
-          const last = data.at(-1) ?? null;
-          const latest = metric.series
-            .map((series) => last?.[series.key])
-            .filter((value): value is number => typeof value === "number")
-            .map(format)
-            .join("/");
+        {charts.map(({ metric, data, all }) => {
+          const last = data.at(-1) ?? all.at(-1) ?? null;
+          const first = data[0];
+          const change = data.length > 1 && last
+            ? metric.series.map((series) => [last[series.key], first[series.key]]).filter((pair): pair is [number, number] => pair.every((value) => typeof value === "number")).map(([now, before]) => signed(now - before)).join("/")
+            : "";
+          const latest = last ? valueText(metric, last) : "";
           return (
-            <figure key={metric.id} data-testid={`portal-vitals-${metric.id}`} className="min-w-0 rounded-lg border border-border/50 bg-background px-3 py-2">
+            <figure key={metric.id} data-testid={`portal-vitals-${metric.id}`} className="min-w-0 cursor-pointer rounded-lg border border-border/50 bg-background px-3 py-2 transition-colors hover:border-border" onClick={(event: MouseEvent<HTMLElement>) => { if (!(event.target as HTMLElement).closest("button")) setEntriesOf(metric.id); }}>
               <figcaption className="flex flex-wrap items-baseline justify-between gap-x-3">
-                <span className="text-xs font-medium text-muted-foreground">{metric.title}</span>
+                <button type="button" className="text-left text-xs font-medium text-muted-foreground hover:text-foreground" onClick={() => setEntriesOf(metric.id)}>{metric.title}</button>
                 <span className="text-xs text-muted-foreground">{last?.date}</span>
               </figcaption>
               <div className="flex items-start justify-between gap-2">
@@ -162,24 +174,17 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged }: {
                 {metric.id === "glucose" && lastGlucose ? (
                   <span className="block text-xs font-normal text-muted-foreground">{format(glucoseIn(otherUnit, lastGlucose.value))} {glucoseUnitLabel(otherUnit, portalLang)}</span>
                 ) : null}
+                {change ? <span className="block text-xs font-normal text-muted-foreground">{change} {copy.since} {first.date}</span> : null}
               </p>
               {own && !metric.readOnly ? (
                 <Button type="button" className="mt-1 size-8 shrink-0 p-0 pointer-coarse:size-11" aria-label={`${copy.add}: ${metric.title}`} title={copy.add} onClick={() => setEntriesOf(metric.id)}><Plus /></Button>
               ) : null}
               </div>
-              {data.length > 1 ? (
+              {data.length > 0 ? (
                 <div className="mt-1 h-32 min-w-0 touch-pan-y sm:h-28">
-                  <Suspense fallback={<div className="h-full w-full rounded bg-muted/30" />}>
-                    <LazyPortalVitalsTrendsChart
-                      data={data}
-                      series={metric.series}
-                      unit={metric.unit}
-                      rowByKey={rowByKey}
-                      formatValue={format}
-                    />
-                  </Suspense>
+                  <VitalsChart data={data} series={metric.series} unit={metric.unit} formatDay={formatDay} formatValue={format} />
                 </div>
-              ) : null}
+              ) : last ? <p className="mt-1 text-xs text-muted-foreground">{copy.none}</p> : null}
               {last && metric.series.length > 1 ? (
                 <p className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-muted-foreground">
                   {metric.series.map((series) => (
@@ -195,11 +200,16 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged }: {
         })}
       </div>
     </Section>
-    {own && openMetric && onOwnChanged ? (
-      <VitalEntriesDialog
+    {openMetric ? (
+      <VitalDetailDialog
         key={openMetric.id}
         metric={openMetric}
-        entries={own.entries.filter((entry) => entry.metric === openMetric.id)}
+        history={history(openMetric).filter((row) => row.t >= from)}
+        chart={(
+          <VitalsChart data={rowsOf(openMetric).filter((row) => row.t >= from)} series={openMetric.series} unit={openMetric.unit} formatDay={formatDay} formatValue={format} />
+        )}
+        periods={<VitalPeriods lang={portalLang} value={period} onChange={setPeriod} />}
+        canAdd={own !== null && !openMetric.readOnly}
         lang={portalLang}
         glucoseUnit={glucoseUnit}
         onGlucoseUnitChange={(unit) => {
@@ -208,7 +218,7 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged }: {
         }}
         format={format}
         onClose={() => setEntriesOf(null)}
-        onChanged={onOwnChanged}
+        onChanged={onOwnChanged ?? (async () => undefined)}
       />
     ) : null}
     {own && choosing && onOwnChanged ? (
