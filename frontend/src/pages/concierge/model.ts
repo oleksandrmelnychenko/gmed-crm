@@ -1028,15 +1028,15 @@ export function sortConciergeTasks(tasks: ConciergeTask[]): ConciergeTask[] {
     if (leftTerminal !== rightTerminal) return leftTerminal - rightTerminal;
     const priorityDelta = (priorityOrder[left.priority] ?? 4) - (priorityOrder[right.priority] ?? 4);
     if (priorityDelta !== 0) return priorityDelta;
-    const leftDate = validDate(left.kind === "event" ? left.starts_at : left.due_at)?.getTime() ?? Number.POSITIVE_INFINITY;
-    const rightDate = validDate(right.kind === "event" ? right.starts_at : right.due_at)?.getTime() ?? Number.POSITIVE_INFINITY;
+    const leftDate = validDate(left.kind === "event" ? left.starts_at : left.due_at ?? left.starts_at)?.getTime() ?? Number.POSITIVE_INFINITY;
+    const rightDate = validDate(right.kind === "event" ? right.starts_at : right.due_at ?? right.starts_at)?.getTime() ?? Number.POSITIVE_INFINITY;
     if (leftDate !== rightDate) return leftDate - rightDate;
     return right.created_at.localeCompare(left.created_at);
   });
 }
 
 export function conciergeTaskScheduledAt(task: ConciergeTask): Date | null {
-  return validDate(task.kind === "event" ? task.starts_at : task.due_at);
+  return validDate(task.kind === "event" ? task.starts_at : task.due_at ?? task.starts_at);
 }
 
 export function conciergeTaskInterval(task: Pick<ConciergeTask, "kind" | "starts_at" | "ends_at" | "due_at">) {
@@ -1361,7 +1361,7 @@ export function buildConciergeRouteStops(
     });
   }
   for (const task of tasks) {
-    const scheduledAt = task.kind === "event" ? task.starts_at : task.due_at;
+    const scheduledAt = task.kind === "event" ? task.starts_at : task.due_at ?? task.starts_at;
     if (!scheduledAt || localDateKey(scheduledAt) !== dateKey || !isConciergeTaskActive(task)) {
       continue;
     }
@@ -1400,7 +1400,7 @@ export function buildConciergeAgenda(
     });
   }
   for (const task of tasks) {
-    const scheduledAt = task.kind === "event" ? task.starts_at : task.due_at;
+    const scheduledAt = task.kind === "event" ? task.starts_at : task.due_at ?? task.starts_at;
     if (!scheduledAt || !isConciergeTaskActive(task)) continue;
     items.push({
       id: task.id,

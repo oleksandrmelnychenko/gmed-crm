@@ -744,7 +744,6 @@ export function ConciergeTaskManagerPage() {
           }
         }}
         onSave={saveTask}
-        onAddReceipt={isConcierge ? openTaskExpense : undefined}
       />
 
       {reportRequest ? (

@@ -19,10 +19,9 @@ export const ownTaskCopy = {
     noPatient: "Ohne Patient",
     searchPatient: "Patient suchen",
     when: "Wann",
-    until: "Bis",
+    until: "Bis (optional)",
     place: "Ort",
     save: "Speichern",
-    saveWithReceipt: "Speichern und Beleg hinzufügen",
     statusFailed: "Die Aufgabe wurde gespeichert, aber noch nicht als erledigt markiert. Bitte erneut speichern.",
   },
   ru: {
@@ -36,10 +35,9 @@ export const ownTaskCopy = {
     noPatient: "Без пациента",
     searchPatient: "Найти пациента",
     when: "Когда",
-    until: "До",
+    until: "До (необязательно)",
     place: "Место",
     save: "Сохранить",
-    saveWithReceipt: "Сохранить и добавить чек",
     statusFailed: "Задача сохранена, но ещё не отмечена выполненной. Сохраните ещё раз.",
   },
 } as const;

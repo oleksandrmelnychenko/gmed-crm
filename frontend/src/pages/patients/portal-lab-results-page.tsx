@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useCallback, useDeferredValue, useEffect, useMemo, useState, type MouseEvent } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -210,7 +210,10 @@ const PortalLabMobileRow = memo(function PortalLabMobileRow({
 }: PortalLabRowProps) {
   return (
     <div className="px-3 py-2 [content-visibility:auto] [contain-intrinsic-size:auto_64px]">
-      <div className="flex items-start justify-between gap-2">
+      <div
+        className={cn("flex items-start justify-between gap-2", series && "cursor-pointer")}
+        onClick={series ? labRowClick(() => onToggleRowChart(item)) : undefined}
+      >
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-medium leading-snug text-foreground [overflow-wrap:anywhere]">
             {analyteLabel}
@@ -270,6 +273,18 @@ const PortalLabMobileRow = memo(function PortalLabMobileRow({
   );
 });
 
+/**
+ * The whole row opens its chart, not only the icon; the icon stays the way in
+ * for the keyboard. A click that ends a text selection is not one.
+ */
+function labRowClick(toggle: () => void) {
+  return (event: MouseEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest("button, a")) return;
+    if (window.getSelection()?.toString()) return;
+    toggle();
+  };
+}
+
 const PortalLabDesktopRow = memo(function PortalLabDesktopRow({
   item,
   series,
@@ -285,8 +300,10 @@ const PortalLabDesktopRow = memo(function PortalLabDesktopRow({
   return (
     <Fragment>
       <tr
+        onClick={series ? labRowClick(() => onToggleRowChart(item)) : undefined}
         className={cn(
           "transition-colors even:bg-muted/15 hover:bg-muted/35",
+          series && "cursor-pointer",
           chartOpen && "bg-primary/[0.04] even:bg-primary/[0.04]",
         )}
       >
@@ -622,6 +639,10 @@ export function PatientLabResultsPage() {
           const chartOpen = inlineChartRowId === row.latest.id && series !== null;
           return (
             <div key={row.key} className="px-3 py-2">
+              <div
+                className={cn(series && "cursor-pointer")}
+                onClick={series ? labRowClick(() => handleToggleRowChart(row.latest)) : undefined}
+              >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <p className="text-[13px] font-medium leading-snug text-foreground [overflow-wrap:anywhere]">
@@ -644,6 +665,7 @@ export function PatientLabResultsPage() {
                   </Fragment>
                 ))}
               </dl>
+              </div>
               {chartOpen && series ? (
                 <div className="mt-2">
                   <PortalLabChart series={series} lang={portalLang} compact />
@@ -672,7 +694,10 @@ export function PatientLabResultsPage() {
               const chartOpen = inlineChartRowId === row.latest.id && series !== null;
               return (
                 <Fragment key={row.key}>
-                  <tr className="group transition-colors hover:bg-muted/35">
+                  <tr
+                    className={cn("group transition-colors hover:bg-muted/35", series && "cursor-pointer")}
+                    onClick={series ? labRowClick(() => handleToggleRowChart(row.latest)) : undefined}
+                  >
                     <th scope="row" className={cn(LAB_BODY_CELL_CLASS, "sticky left-0 z-[1] bg-card text-left font-medium [overflow-wrap:anywhere] group-hover:bg-muted")}>
                       {tr(row.analyteName)}
                       {row.unit ? <span className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground">{row.unit}</span> : null}

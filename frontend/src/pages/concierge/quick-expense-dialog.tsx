@@ -56,7 +56,7 @@ import {
 } from "./quick-expense-model";
 import { sameTaskWorkLog } from "./task-work-log-model";
 
-const copy = {
+export const copy = {
   de: {
     title: "Schnelle Auslage",
     patient: "Patient",
@@ -144,26 +144,26 @@ const copy = {
 } as const;
 
 type Labels = (typeof copy)[Lang];
-type PaidBy = ConciergeExpenseSubmitInput["paidBy"];
+export type PaidBy = ConciergeExpenseSubmitInput["paidBy"];
 type QuickExpenseOrder = { id: string; order_number: string; currency?: string; status: string };
 /** The task context also lists the orders a receipt may go to; the shared type does not name them. */
-type QuickExpenseContext = ConciergeExpenseContext & { eligible_orders?: QuickExpenseOrder[] };
+export type QuickExpenseContext = ConciergeExpenseContext & { eligible_orders?: QuickExpenseOrder[] };
 type PatientOption = { id: string; name: string; pid: string };
 
-const PAID_BY_OPTIONS: Array<{ value: PaidBy; label: keyof Labels }> = [
+export const PAID_BY_OPTIONS: Array<{ value: PaidBy; label: keyof Labels }> = [
   { value: "submitter", label: "paidSelf" },
   { value: "patient", label: "paidPatient" },
   { value: "agency", label: "paidAgency" },
   { value: "unpaid", label: "unpaid" },
 ];
 
-const choiceClass =
+export const choiceClass =
   "flex min-h-12 w-full items-center justify-center rounded-md border border-input bg-field px-2 py-2 text-center text-sm leading-tight text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:opacity-60";
-const choiceActiveClass = "border-primary bg-primary/10 font-medium";
+export const choiceActiveClass = "border-primary bg-primary/10 font-medium";
 const textAreaClass =
   "min-h-20 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30";
 
-function fileErrorText(error: ReceiptFileValidationError | null, labels: Labels) {
+export function fileErrorText(error: ReceiptFileValidationError | null, labels: Labels) {
   if (error === "required") return labels.fileRequired;
   if (error === "too_large") return labels.fileTooLarge;
   if (error === "unsupported_type") return labels.fileUnsupported;

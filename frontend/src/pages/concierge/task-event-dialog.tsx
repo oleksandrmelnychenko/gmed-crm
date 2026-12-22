@@ -54,6 +54,7 @@ import {
   uploadConciergeTaskAttachment,
 } from "./task-attachments";
 import { cn } from "@/lib/utils";
+import { useOwnReceipt } from "./own-receipt";
 import { OwnTaskFields, ownTaskCopy } from "./own-task-fields";
 import { ConciergeSwitch, TaskWorkLogFields, taskWorkLogCopy } from "./task-work-log-fields";
 import { canRecordTaskWorkLog, rebaseTaskWorkLogDraft, sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput } from "./task-work-log-model";
@@ -376,7 +377,6 @@ export function ConciergeTaskEventDialog({
   error,
   onOpenChange,
   onSave,
-  onAddReceipt,
 }: {
   item: ConciergeTask | null;
   initialKind?: "task" | "event";
@@ -405,8 +405,6 @@ export function ConciergeTaskEventDialog({
   error: string;
   onOpenChange: (open: boolean) => void;
   onSave: (input: SaveConciergeOperationalItemInput) => Promise<ConciergeTask>;
-  /** The concierge reported finished work and has a receipt for it. */
-  onAddReceipt?: (task: ConciergeTask) => void;
 }) {
   const labels = copy[lang];
   const workLogLabels = taskWorkLogCopy[lang];
@@ -420,7 +418,6 @@ export function ConciergeTaskEventDialog({
   const ownTask = isConcierge && !item;
   const ownLabels = ownTaskCopy[lang];
   const [alreadyDone, setAlreadyDone] = useState(false);
-  const addReceiptRef = useRef(false);
   const workLogSavedRef = useRef(false);
   const workLogBaseRef = useRef<ConciergeTask | null>(null);
   const attachmentsAttemptedRef = useRef(false);
@@ -521,7 +518,8 @@ export function ConciergeTaskEventDialog({
     setTitle(item?.title ?? initialTitle);
     setNote(item?.note ?? "");
     setServiceId(item?.concierge_service_id ?? initialServiceId ?? "");
-    setDueAt(localDateTimeValue(item ? item.due_at : end));
+    // He seldom knows when he will be done: only a slot drawn in the calendar sets an end.
+    setDueAt(localDateTimeValue(item ? item.due_at : isConcierge && !initialEndDate ? null : end));
     setStartsAt(localDateTimeValue(item ? item.starts_at : start));
     setEndsAt(localDateTimeValue(item ? item.ends_at : end));
     setLocation(item?.location ?? "");
@@ -542,8 +540,7 @@ export function ConciergeTaskEventDialog({
     setExternalEmail(item?.external_assignee_email ?? "");
     setWorkLog(taskWorkLogDraft(item));
     setAlreadyDone(false);
-    addReceiptRef.current = false;
-  }, [assignees, currentUserId, initialAssigneeId, initialDate, initialDateHasTime, initialEndDate, initialKind, initialPatientId, initialProjectId, initialProviderId, initialServiceId, initialTitle, item, open, parentTask]);
+  }, [assignees, currentUserId, initialAssigneeId, initialDate, initialDateHasTime, initialEndDate, initialKind, initialPatientId, initialProjectId, initialProviderId, initialServiceId, initialTitle, isConcierge, item, open, parentTask]);
 
   useEffect(() => {
     if (!open || item || assigneeId || assignees.length === 0) return;
@@ -619,6 +616,13 @@ export function ConciergeTaskEventDialog({
     }
   }
 
+  const receipt = useOwnReceipt({
+    active: open && ownTask && alreadyDone,
+    patientId: patientId || null,
+    lang,
+    disabled: submitting || uploadingPending,
+  });
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (uploadingPending) return;
@@ -641,6 +645,11 @@ export function ConciergeTaskEventDialog({
         setScheduleError(record.field === "time" ? workLogLabels.timeInvalid : workLogLabels.mileageInvalid);
         return;
       }
+    }
+    const receiptProblem = ownTask && alreadyDone ? receipt.problem() : null;
+    if (receiptProblem) {
+      setScheduleError(receiptProblem);
+      return;
     }
     setScheduleError("");
     if (item && !createdTaskRef.current && needsOpenChecklistConfirmation(item, status)) {
@@ -756,6 +765,15 @@ export function ConciergeTaskEventDialog({
       }
       if (ownTask && alreadyDone) {
         try {
+          if (await receipt.submit(saved)) {
+            saved = (await apiFetch<ConciergeTaskDetail>(`/concierge-operational-items/${saved.id}`, { forceFresh: true })).item;
+            createdTaskRef.current = saved;
+          }
+        } catch (receiptError) {
+          setWorkLogError(receiptError instanceof ApiRequestError || !(receiptError instanceof Error) ? ownLabels.statusFailed : receiptError.message);
+          return;
+        }
+        try {
           // A task is completed from work, never straight from «open».
           for (const next of saved.status === "open" ? ["in_progress", "completed"] : saved.status === "in_progress" ? ["completed"] : []) {
             saved = await apiFetch<ConciergeTask>(`/concierge-operational-items/${saved.id}/status`, {
@@ -784,7 +802,6 @@ export function ConciergeTaskEventDialog({
         setPendingFiles((current) => current.filter((entry) => taskAttachmentFileKey(entry) !== uploadedKey));
       }
       onOpenChange(false);
-      if (ownTask && alreadyDone && addReceiptRef.current) onAddReceipt?.(saved);
     } catch {
       if (createdTaskRef.current) setPendingAttachmentError(labels.attachmentUploadFailed);
     } finally {
@@ -977,7 +994,7 @@ export function ConciergeTaskEventDialog({
                 <div>
                   <ConciergeTaskAttachments taskId={item.id} lang={lang} canModify={canModifyAttachments} />
                 </div>
-              ) : (
+              ) : ownTask && alreadyDone ? receipt.fields : (
                 <div>
                   <ConciergeTaskStagedAttachments
                     files={pendingFiles}
@@ -1034,12 +1051,7 @@ export function ConciergeTaskEventDialog({
 
           <ConciergeDialogFooter>
             <Button type="button" className="h-9 rounded-lg" variant="outline" disabled={dialogBusy} onClick={() => onOpenChange(false)}>{labels.cancel}</Button>
-            {ownTask && alreadyDone && onAddReceipt ? (
-              <Button type="submit" className="h-9 rounded-lg px-4" variant="outline" disabled={dialogBusy || !title.trim()} onClick={() => { addReceiptRef.current = true; }}>
-                {ownLabels.saveWithReceipt}
-              </Button>
-            ) : null}
-            <Button type="submit" onClick={() => { addReceiptRef.current = false; }} className="h-9 rounded-lg px-4" disabled={dialogBusy || !title.trim() || (showPurchaseLimit && purchaseLimitProblem !== null) || (kind === "event" && !startsAt) || (canAssign && !assigneeId) || (audience === "external" && !externalName.trim())}>
+            <Button type="submit" className="h-9 rounded-lg px-4" disabled={dialogBusy || !title.trim() || (showPurchaseLimit && purchaseLimitProblem !== null) || (kind === "event" && !startsAt) || (canAssign && !assigneeId) || (audience === "external" && !externalName.trim())}>
               {dialogBusy ? <LoaderCircle className="animate-spin" /> : null}{dialogBusy ? labels.saving : item ? labels.save : ownTask && alreadyDone ? ownLabels.save : labels.create}
             </Button>
           </ConciergeDialogFooter>

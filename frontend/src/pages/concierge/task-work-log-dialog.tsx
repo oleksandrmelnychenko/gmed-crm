@@ -20,6 +20,7 @@ import {
   type ConciergeTask,
   type ConciergeTaskDetail,
 } from "./model";
+import { useOwnReceipt } from "./own-receipt";
 import { TaskWorkLogFields, taskWorkLogCopy } from "./task-work-log-fields";
 import { rebaseTaskWorkLogDraft, sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput } from "./task-work-log-model";
 
@@ -64,6 +65,7 @@ export function TaskWorkLogDialog({
     setError("");
   }, [open, task.id]);
 
+  const receipt = useOwnReceipt({ active: open && finishing && Boolean(task.patient_id), patientId: task.patient_id, lang, disabled: saving });
   const record = taskWorkLogInput(draft);
   const recorded = taskWorkLogInput(initial);
   const dirty = !record.ok || !recorded.ok || !sameTaskWorkLog(record.input, recorded.input);
@@ -74,10 +76,32 @@ export function TaskWorkLogDialog({
       setError(record.field === "time" ? fieldLabels.timeInvalid : fieldLabels.mileageInvalid);
       return;
     }
+    const receiptProblem = receipt.problem();
+    if (receiptProblem) {
+      setError(receiptProblem);
+      return;
+    }
     setSaving(true);
     setError("");
     try {
-      onSaved(dirty ? await saveConciergeTaskWorkLog(base, record.input) : task);
+      let saved = task;
+      if (dirty) {
+        saved = await saveConciergeTaskWorkLog(base, record.input);
+        // A failed receipt keeps the form open: the record itself is stored.
+        setBase(saved);
+        setInitial(draft);
+      }
+      let receiptSent = false;
+      try {
+        receiptSent = await receipt.submit(task);
+      } catch (receiptError) {
+        setError(receiptError instanceof Error ? receiptError.message : labels.failed);
+        return;
+      }
+      if (receiptSent || saved === task) {
+        saved = (await apiFetch<ConciergeTaskDetail>(`/concierge-operational-items/${task.id}`, { forceFresh: true })).item;
+      }
+      onSaved(saved);
       onOpenChange(false);
     } catch (saveError) {
       if (isConciergeTaskStaleError(saveError)) {
@@ -112,6 +136,7 @@ export function TaskWorkLogDialog({
           <ConciergeDialogBody>
             {error ? <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
             <TaskWorkLogFields draft={draft} lang={lang} onChange={setDraft} />
+            {finishing && task.patient_id ? <div className="mt-3">{receipt.fields}</div> : null}
           </ConciergeDialogBody>
           <ConciergeDialogFooter>
             <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>{labels.cancel}</Button>

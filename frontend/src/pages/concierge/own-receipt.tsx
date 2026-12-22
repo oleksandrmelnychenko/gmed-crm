@@ -1,0 +1,289 @@
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { AlertCircle, Camera, FileText, ReceiptText, Upload, X } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { ApiRequestError, clearApiCache } from "@/lib/api";
+import { appDateKey } from "@/lib/app-time-zone";
+import type { Lang } from "@/lib/i18n";
+import { formatMoneyAmount, moneyInputMessage } from "@/lib/money";
+
+import { ConciergeDialogSection, ConciergeField } from "./dialog-layout";
+import { getTaskExpenseContext, uploadTaskExpense } from "./expense-receipt-api";
+import {
+  conciergeExpenseSubmitErrorMessage,
+  isExpenseRequestIdReused,
+  validateConciergeExpenseReceiptFile,
+} from "./expense-receipt-model";
+import type { ConciergeTask } from "./model";
+import { getMyExpenses } from "./my-expenses-api";
+import {
+  PAID_BY_OPTIONS,
+  choiceActiveClass,
+  choiceClass,
+  copy as quickCopy,
+  fileErrorText,
+  type PaidBy,
+  type QuickExpenseContext,
+} from "./quick-expense-dialog";
+import {
+  QUICK_EXPENSE_VAT_RATES,
+  QUICK_EXPENSE_VENDOR_MAX,
+  nextQuickExpenseAttempt,
+  quickExpenseAmountProblem,
+  quickExpenseAmounts,
+  quickExpenseOrder,
+  requestOutcomeUnknown,
+  type QuickExpenseAttempt,
+  type QuickExpenseVatRate,
+} from "./quick-expense-model";
+import { cn } from "@/lib/utils";
+
+const copy = {
+  de: {
+    vat: "MwSt.",
+    needPatient: "Für den Beleg bitte einen Patienten auswählen.",
+    needDocument: "Bitte den Beleg fotografieren oder „Kein Dokument“ ankreuzen.",
+    needFields: "Bitte Betrag und Zahlungsort des Belegs angeben.",
+    sentBefore: "Der Beleg war bereits gespeichert. Spätere Änderungen daran wurden nicht gesendet; bitte erneut speichern.",
+  },
+  ru: {
+    vat: "НДС",
+    needPatient: "Чтобы добавить чек, выберите пациента.",
+    needDocument: "Сфотографируйте чек или отметьте «Документа нет».",
+    needFields: "Укажите сумму чека и где оплачено.",
+    sentBefore: "Чек уже был сохранён. Более поздние изменения в нём не отправлены; нажмите сохранить ещё раз.",
+  },
+} as const;
+
+type Order = NonNullable<QuickExpenseContext["eligible_orders"]>[number];
+
+/** The receipt inside the concierge's report: photo, amount, where and who paid. */
+export function useOwnReceipt({ active, patientId, lang, disabled }: {
+  active: boolean;
+  patientId: string | null;
+  lang: Lang;
+  disabled: boolean;
+}): {
+  fields: ReactNode;
+  /** What keeps the receipt from being sent; null also when there is none. */
+  problem: () => string | null;
+  /** Sends the receipt once; throws an Error whose message is for the user. */
+  submit: (task: Pick<ConciergeTask, "id">) => Promise<boolean>;
+} {
+  const labels = quickCopy[lang];
+  const own = copy[lang];
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const uploadRef = useRef<HTMLInputElement>(null);
+  const attemptRef = useRef<QuickExpenseAttempt | null>(null);
+  const sentRef = useRef(false);
+  const paidTouchedRef = useRef(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [fileProblem, setFileProblem] = useState<ReturnType<typeof validateConciergeExpenseReceiptFile>>(null);
+  const [documentMissing, setDocumentMissing] = useState(false);
+  const [gross, setGross] = useState("");
+  const [vendor, setVendor] = useState("");
+  const [vatRate, setVatRate] = useState<QuickExpenseVatRate>("19");
+  const [paidBy, setPaidBy] = useState<PaidBy>("submitter");
+  const [balance, setBalance] = useState<string | null>(null);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [orderId, setOrderId] = useState("");
+  const started = Boolean(file) || documentMissing || Boolean(gross.trim());
+
+  useEffect(() => {
+    if (!active) return;
+    attemptRef.current = null;
+    sentRef.current = false;
+    paidTouchedRef.current = false;
+    setFile(null);
+    setFileProblem(null);
+    setDocumentMissing(false);
+    setGross("");
+    setVendor("");
+    setVatRate("19");
+    setPaidBy("submitter");
+    setBalance(null);
+    setOrders([]);
+    setOrderId("");
+    let cancelled = false;
+    // Whoever has GMED's money in his hands usually pays with it.
+    void getMyExpenses().catch(() => null).then((response) => {
+      const advance = response?.advances?.find((row) => row.currency === "EUR");
+      if (cancelled || !advance) return;
+      setBalance(advance.balance);
+      if (Number(advance.balance) > 0 && !paidTouchedRef.current) setPaidBy("advance");
+    });
+    return () => { cancelled = true; };
+  }, [active]);
+
+  useEffect(() => {
+    setOrders([]);
+    setOrderId("");
+  }, [patientId]);
+
+  useEffect(() => {
+    if (!file) {
+      setPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  function choose(event: ChangeEvent<HTMLInputElement>) {
+    const next = event.target.files?.[0] ?? null;
+    event.target.value = "";
+    if (!next) return;
+    const validation = validateConciergeExpenseReceiptFile(next);
+    setFileProblem(validation);
+    setFile(validation ? null : next);
+    if (!validation) setDocumentMissing(false);
+  }
+
+  function problem() {
+    if (!active || !started || sentRef.current) return null;
+    if (!patientId) return own.needPatient;
+    if (!file && !documentMissing) return own.needDocument;
+    const amountProblem = gross.trim() ? quickExpenseAmountProblem(gross) : null;
+    if (amountProblem) return moneyInputMessage(amountProblem, lang);
+    if (!quickExpenseAmounts(gross, vatRate) || !vendor.trim()) return own.needFields;
+    if (orders.length > 0 && !orderId) return labels.pickOrder;
+    return null;
+  }
+
+  async function submit(task: Pick<ConciergeTask, "id">) {
+    const amounts = quickExpenseAmounts(gross, vatRate);
+    if (!active || !started || sentRef.current || !amounts) return false;
+    const context: QuickExpenseContext = await getTaskExpenseContext(task.id).catch(() => {
+      throw new Error(`${labels.contextFailed}.`);
+    });
+    const currency = context.task?.currency || "EUR";
+    const eligible = context.mapped_order
+      ? []
+      : (context.eligible_orders ?? []).filter((order) => (order.currency || "EUR").toUpperCase() === currency.toUpperCase());
+    const order = quickExpenseOrder(eligible, orderId);
+    if (order.ask) {
+      setOrders(eligible);
+      throw new Error(labels.pickOrder);
+    }
+    const payload = {
+      orderId: order.orderId,
+      orderLeistungId: null,
+      vendor: vendor.trim(),
+      amountNet: amounts.net,
+      amountVat: amounts.vat,
+      amountGross: amounts.gross,
+      currency,
+      paidBy,
+      serviceDelivered: true,
+      note: null,
+      documentMissing,
+      file: documentMissing ? null : file,
+    };
+    const attempt = nextQuickExpenseAttempt(attemptRef.current, payload, appDateKey(), () => crypto.randomUUID());
+    attemptRef.current = attempt;
+    try {
+      await uploadTaskExpense(task.id, { ...payload, requestId: attempt.requestId, expenseDate: attempt.expenseDate }, () => undefined);
+    } catch (uploadError) {
+      if (isExpenseRequestIdReused(uploadError)) {
+        sentRef.current = true;
+        throw new Error(own.sentBefore, { cause: uploadError });
+      }
+      if (requestOutcomeUnknown(uploadError)) {
+        attemptRef.current = { ...attempt, unanswered: true };
+        throw new Error(labels.noAnswer, { cause: uploadError });
+      }
+      throw new Error(uploadError instanceof ApiRequestError
+        ? conciergeExpenseSubmitErrorMessage(uploadError, lang, labels.failed)
+        : labels.failed, { cause: uploadError });
+    }
+    sentRef.current = true;
+    clearApiCache(`/tasks/${task.id}/expenses`);
+    return true;
+  }
+
+  const fields = (
+    <ConciergeDialogSection icon={ReceiptText} title={labels.receipt}>
+      <div className="space-y-3" data-testid="own-receipt-fields">
+        <input ref={cameraRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" tabIndex={-1} aria-hidden="true" onChange={choose} />
+        <input ref={uploadRef} className="sr-only" type="file" accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp" tabIndex={-1} aria-hidden="true" onChange={choose} />
+        {file && previewUrl ? (
+          <div className="flex items-center gap-3 rounded-lg bg-muted/20 p-2">
+            {file.type.startsWith("image/")
+              ? <img src={previewUrl} alt={file.name} className="size-16 shrink-0 rounded-md object-cover" />
+              : <div className="flex size-16 shrink-0 items-center justify-center rounded-md bg-card"><FileText className="size-6" /></div>}
+            <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{file.name}</p>
+            <Button type="button" variant="ghost" className="size-11 shrink-0 p-0" disabled={disabled} aria-label={labels.removeFile} title={labels.removeFile} onClick={() => setFile(null)}><X /></Button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2">
+            <Button type="button" className="h-11" disabled={disabled || documentMissing} onClick={() => cameraRef.current?.click()}><Camera />{labels.camera}</Button>
+            <Button type="button" variant="outline" className="h-11" disabled={disabled || documentMissing} onClick={() => uploadRef.current?.click()}><Upload />{labels.chooseFile}</Button>
+          </div>
+        )}
+        {fileProblem ? <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive"><AlertCircle className="mt-0.5 size-3.5 shrink-0" />{fileErrorText(fileProblem, labels)}</p> : null}
+        {file ? null : (
+          <label className="flex min-h-9 cursor-pointer items-center gap-2.5 text-sm text-foreground">
+            <input type="checkbox" className="size-4 rounded border-input accent-primary" checked={documentMissing} disabled={disabled} onChange={(event) => { setDocumentMissing(event.target.checked); setFileProblem(null); }} />
+            {labels.documentMissing}
+          </label>
+        )}
+        {started ? (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <ConciergeField label={`${labels.amount}, EUR`}>
+                <Input className="money bg-field" inputMode="decimal" autoComplete="off" placeholder="0,00" value={gross} disabled={disabled} onChange={(event) => setGross(event.target.value)} />
+              </ConciergeField>
+              <ConciergeField label={labels.vendor}>
+                <Input className="bg-field" value={vendor} maxLength={QUICK_EXPENSE_VENDOR_MAX} disabled={disabled} onChange={(event) => setVendor(event.target.value)} />
+              </ConciergeField>
+            </div>
+            <Choices label={labels.paidBy} className="grid-cols-2">
+              {balance !== null ? (
+                <Choice active={paidBy === "advance"} disabled={disabled} className="col-span-2 flex-wrap gap-x-2" onClick={() => { paidTouchedRef.current = true; setPaidBy("advance"); }}>
+                  {labels.paidAdvance} <span className="money">{formatMoneyAmount(balance, "EUR")}</span>
+                </Choice>
+              ) : null}
+              {PAID_BY_OPTIONS.map((option) => (
+                <Choice key={option.value} active={paidBy === option.value} disabled={disabled} onClick={() => { paidTouchedRef.current = true; setPaidBy(option.value); }}>{labels[option.label]}</Choice>
+              ))}
+            </Choices>
+            <Choices label={own.vat} className="grid-cols-3">
+              {QUICK_EXPENSE_VAT_RATES.map((rate) => (
+                <Choice key={rate} active={vatRate === rate} disabled={disabled} className="font-mono" onClick={() => setVatRate(rate)}>{rate} %</Choice>
+              ))}
+            </Choices>
+            {orders.length > 0 ? (
+              <Choices label={labels.order} className="grid-cols-2">
+                {orders.map((order) => (
+                  <Choice key={order.id} active={orderId === order.id} disabled={disabled} className="font-mono" onClick={() => setOrderId(order.id)}>{order.order_number}</Choice>
+                ))}
+              </Choices>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </ConciergeDialogSection>
+  );
+
+  return { fields, problem, submit };
+}
+
+function Choices({ label, className, children }: { label: string; className: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-1 text-xs text-muted-foreground" role="group" aria-label={label}>
+      <span className="font-mono font-medium">{label}</span>
+      <div className={cn("grid gap-2", className)}>{children}</div>
+    </div>
+  );
+}
+
+function Choice({ active, disabled, className, onClick, children }: { active: boolean; disabled: boolean; className?: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" aria-pressed={active} disabled={disabled} className={cn(choiceClass, "min-h-10 text-sm", className, active && choiceActiveClass)} onClick={onClick}>
+      {children}
+    </button>
+  );
+}
