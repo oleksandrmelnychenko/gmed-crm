@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { AlertCircle, Camera, FileText, ReceiptText, Upload, X } from "lucide-react";
+import { AlertCircle, Camera, ReceiptText, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,7 @@ import type { Lang } from "@/lib/i18n";
 import { formatMoneyAmount, moneyInputMessage } from "@/lib/money";
 
 import { ConciergeDialogSection, ConciergeField } from "./dialog-layout";
+import { ChosenFilePreview } from "./file-preview";
 import { getTaskExpenseContext, uploadTaskExpense } from "./expense-receipt-api";
 import {
   conciergeExpenseSubmitErrorMessage,
@@ -79,7 +80,6 @@ export function useOwnReceipt({ active, patientId, lang, disabled }: {
   const sentRef = useRef(false);
   const paidTouchedRef = useRef(false);
   const [file, setFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [fileProblem, setFileProblem] = useState<ReturnType<typeof validateConciergeExpenseReceiptFile>>(null);
   const [documentMissing, setDocumentMissing] = useState(false);
   const [gross, setGross] = useState("");
@@ -121,16 +121,6 @@ export function useOwnReceipt({ active, patientId, lang, disabled }: {
     setOrders([]);
     setOrderId("");
   }, [patientId]);
-
-  useEffect(() => {
-    if (!file) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
 
   function choose(event: ChangeEvent<HTMLInputElement>) {
     const next = event.target.files?.[0] ?? null;
@@ -209,14 +199,8 @@ export function useOwnReceipt({ active, patientId, lang, disabled }: {
       <div className="space-y-3" data-testid="own-receipt-fields">
         <input ref={cameraRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" tabIndex={-1} aria-hidden="true" onChange={choose} />
         <input ref={uploadRef} className="sr-only" type="file" accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp" tabIndex={-1} aria-hidden="true" onChange={choose} />
-        {file && previewUrl ? (
-          <div className="flex items-center gap-3 rounded-lg bg-muted/20 p-2">
-            {file.type.startsWith("image/")
-              ? <img src={previewUrl} alt={file.name} className="size-16 shrink-0 rounded-md object-cover" />
-              : <div className="flex size-16 shrink-0 items-center justify-center rounded-md bg-card"><FileText className="size-6" /></div>}
-            <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{file.name}</p>
-            <Button type="button" variant="ghost" className="size-11 shrink-0 p-0" disabled={disabled} aria-label={labels.removeFile} title={labels.removeFile} onClick={() => setFile(null)}><X /></Button>
-          </div>
+        {file ? (
+          <ChosenFilePreview file={file} lang={lang} disabled={disabled} removeLabel={labels.removeFile} onRemove={() => setFile(null)} />
         ) : (
           <div className="grid grid-cols-2 gap-2">
             <Button type="button" className="h-11" disabled={disabled || documentMissing} onClick={() => cameraRef.current?.click()}><Camera />{labels.camera}</Button>

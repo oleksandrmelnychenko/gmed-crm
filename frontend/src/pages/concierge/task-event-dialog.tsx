@@ -53,7 +53,6 @@ import {
   taskAttachmentFileKey,
   uploadConciergeTaskAttachment,
 } from "./task-attachments";
-import { cn } from "@/lib/utils";
 import { useOwnReceipt } from "./own-receipt";
 import { OwnTaskFields, ownTaskCopy } from "./own-task-fields";
 import { ConciergeSwitch, TaskWorkLogFields, taskWorkLogCopy } from "./task-work-log-fields";
@@ -815,9 +814,24 @@ export function ConciergeTaskEventDialog({
     if (done && !initialDate) setStartsAt(localDateTimeValue(new Date()));
   };
 
+  const stagedFiles = (
+    <div>
+      <ConciergeTaskStagedAttachments
+        files={pendingFiles}
+        lang={lang}
+        disabled={dialogBusy}
+        externalError={pendingAttachmentError}
+        onChange={(files) => {
+          setPendingFiles(files);
+          setPendingAttachmentError("");
+        }}
+      />
+    </div>
+  );
+
   return (
     <Dialog requireChanges={Boolean(item)} open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn(conciergeDialogContentClassName, ownTask && "sm:max-w-xl")}>
+      <DialogContent className={conciergeDialogContentClassName}>
         <ConciergeDialogHeader icon={CalendarPlus} title={item ? labels.editTitle : ownTask ? ownLabels.title : labels.createTitle} />
 
         <form noValidate className="flex min-h-0 flex-col" onSubmit={(event) => void submit(event)}>
@@ -843,6 +857,7 @@ export function ConciergeTaskEventDialog({
                     if (patch.note !== undefined) setNote(patch.note);
                   }}
                   onWorkLogChange={setWorkLog}
+                  files={alreadyDone ? receipt.fields : stagedFiles}
                 />
               ) : (
               <div className="grid items-start gap-3 lg:grid-cols-[minmax(18rem,0.9fr)_minmax(0,1.1fr)]">
@@ -994,20 +1009,7 @@ export function ConciergeTaskEventDialog({
                 <div>
                   <ConciergeTaskAttachments taskId={item.id} lang={lang} canModify={canModifyAttachments} />
                 </div>
-              ) : ownTask && alreadyDone ? receipt.fields : (
-                <div>
-                  <ConciergeTaskStagedAttachments
-                    files={pendingFiles}
-                    lang={lang}
-                    disabled={dialogBusy}
-                    externalError={pendingAttachmentError}
-                    onChange={(files) => {
-                      setPendingFiles(files);
-                      setPendingAttachmentError("");
-                    }}
-                  />
-                </div>
-              )}
+              ) : ownTask ? null : stagedFiles}
               {item ? (
                 <div>
                   <ConciergeDialogSection icon={MessagesSquare} title={labels.comments}>

@@ -123,7 +123,7 @@ export function TaskWorkLogDialog({
 
   return (
     <Dialog open={open} dirty={dirty} onOpenChange={(next) => { if (!saving) onOpenChange(next); }}>
-      <DialogContent className={cn(conciergeDialogContentClassName, "sm:max-w-xl")}>
+      <DialogContent className={cn(conciergeDialogContentClassName, "sm:max-w-2xl")}>
         <ConciergeDialogHeader icon={ClipboardList} title={labels.title} />
         <form
           noValidate

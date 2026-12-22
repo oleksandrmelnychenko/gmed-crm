@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { AlertCircle, Camera, FileText, LoaderCircle, RefreshCw, Save, Upload, Wallet, X } from "lucide-react";
+import { AlertCircle, Camera, LoaderCircle, RefreshCw, Save, Upload, Wallet } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -19,6 +19,7 @@ import {
   ConciergeField,
   conciergeDialogContentClassName,
 } from "./dialog-layout";
+import { ChosenFilePreview } from "./file-preview";
 import { getTaskExpenseContext, getTaskExpenses, uploadTaskExpense } from "./expense-receipt-api";
 import { getMyExpenses } from "./my-expenses-api";
 import {
@@ -217,7 +218,6 @@ export function QuickExpenseDialog({
   const [grossInput, setGrossInput] = useState("");
   const [vendor, setVendor] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [documentMissing, setDocumentMissing] = useState(false);
   const [fileError, setFileError] = useState<ReceiptFileValidationError | null>(null);
   const [paidBy, setPaidBy] = useState<PaidBy>("submitter");
@@ -311,16 +311,6 @@ export function QuickExpenseDialog({
       });
     return () => { cancelled = true; };
   }, [open]);
-
-  useEffect(() => {
-    if (!file) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
 
   function resetFileInputs() {
     if (cameraInputRef.current) cameraInputRef.current.value = "";
@@ -660,22 +650,7 @@ export function QuickExpenseDialog({
                   <Upload />
                 </Button>
               </div>
-              {file && previewUrl ? (
-                <div className="flex items-center gap-3 rounded-lg bg-muted/20 p-2">
-                  {file.type.startsWith("image/") ? (
-                    <img src={previewUrl} alt={file.name} className="size-20 shrink-0 rounded-md object-cover" />
-                  ) : (
-                    <div className="flex size-20 shrink-0 items-center justify-center rounded-md bg-card"><FileText className="size-6 text-foreground" /></div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-foreground">{file.name}</p>
-                    <p className="font-mono text-[11px]">{(file.size / 1024).toFixed(1)} KB</p>
-                  </div>
-                  <Button type="button" variant="ghost" className="size-11 shrink-0 p-0" disabled={locked} aria-label={labels.removeFile} title={labels.removeFile} onClick={removeFile}>
-                    <X />
-                  </Button>
-                </div>
-              ) : null}
+              {file ? <ChosenFilePreview file={file} lang={lang} disabled={locked} removeLabel={labels.removeFile} onRemove={removeFile} /> : null}
               <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-foreground">
                 <input
                   type="checkbox"

@@ -8,6 +8,7 @@ import type { Lang } from "@/lib/i18n";
 import { useTaskRealtimeRefresh } from "./use-task-realtime";
 
 import { conciergeTaskErrorMessage } from "./model";
+import { FileThumbnail } from "./file-preview";
 
 export type ConciergeTaskAttachment = {
   id: string;
@@ -311,8 +312,8 @@ export function ConciergeTaskStagedAttachments({
         {files.length === 0 ? <p className="px-3 py-3 text-center text-xs text-muted-foreground">{labels.empty}</p> : null}
         {files.map((file) => (
           <div key={taskAttachmentFileKey(file)} className="flex items-center gap-2 px-3 py-2">
-            {file.type.startsWith("image/") ? <FileImage className="size-4 shrink-0 text-muted-foreground" /> : <FileText className="size-4 shrink-0 text-muted-foreground" />}
-            <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5"><p className="min-w-0 max-w-full truncate text-sm font-medium">{file.name}</p><p className="min-w-0 break-words text-xs text-muted-foreground">{formatTaskAttachmentSize(file.size)}</p></div>
+            <FileThumbnail file={file} />
+            <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5"><p className="min-w-0 max-w-full truncate text-sm font-medium" title={file.name}>{file.name}</p><p className="min-w-0 break-words text-xs text-muted-foreground">{formatTaskAttachmentSize(file.size)}</p></div>
             <Button type="button" size="icon-sm" variant="ghost" className="text-destructive hover:text-destructive" title={labels.remove} disabled={disabled} onClick={() => onChange(files.filter((item) => taskAttachmentFileKey(item) !== taskAttachmentFileKey(file)))}><Trash2 /></Button>
           </div>
         ))}

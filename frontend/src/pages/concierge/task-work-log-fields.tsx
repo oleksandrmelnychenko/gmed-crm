@@ -111,10 +111,10 @@ export function TaskWorkLogFields({
   draft: TaskWorkLogDraft;
   lang: Lang;
   /**
-   * `plan`: a task that lies ahead, nothing about the result. `own-report`: the
-   * concierge's own report, whose title already says what was done.
+   * `plan`: a task that lies ahead, nothing about the result. `details` and `time`:
+   * the two halves of the concierge's own report, whose title says what was done.
    */
-  part?: "all" | "plan" | "own-report";
+  part?: "all" | "plan" | "details" | "time";
   onChange: (draft: TaskWorkLogDraft) => void;
 }) {
   const labels = taskWorkLogCopy[lang];
@@ -122,6 +122,7 @@ export function TaskWorkLogFields({
     .filter((key) => part !== "plan" || key !== "purchased_items");
   return (
     <div className="space-y-3" data-testid="task-work-log-fields">
+      {part === "time" ? null : (
       <ConciergeField label={labels.serviceType}>
         <NativeComboboxSelect
           className={selectClass}
@@ -135,7 +136,8 @@ export function TaskWorkLogFields({
           ))}
         </NativeComboboxSelect>
       </ConciergeField>
-      {detailKeys.length > 0 ? (
+      )}
+      {detailKeys.length > 0 && part !== "time" ? (
         <div className="grid gap-3 sm:grid-cols-2">
           {detailKeys.map((key) => (
             <ConciergeField key={key} label={labels[key]} className={key === "purchased_items" ? "sm:col-span-2" : undefined}>
@@ -149,7 +151,7 @@ export function TaskWorkLogFields({
           ))}
         </div>
       ) : null}
-      {part === "plan" ? null : (
+      {part === "plan" || part === "details" ? null : (
         <>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="grid min-w-0 gap-1 text-xs font-normal text-muted-foreground">
@@ -189,7 +191,7 @@ export function TaskWorkLogFields({
               </span>
             </ConciergeField>
           </div>
-          {part === "own-report" ? null : (
+          {part === "time" ? null : (
             <ConciergeField label={labels.workSummary}>
               <Input
                 className="bg-field"
