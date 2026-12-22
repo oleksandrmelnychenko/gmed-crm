@@ -270,6 +270,24 @@ test("concierge creates a personal subtask on an assigned task and deletes only 
   await expect(dialog).not.toContainText("My concierge subtask");
 });
 
+test("a concierge ticks a subtask off in the plain list below the task data", async ({ page }) => {
+  const state = await mockWorkCenter(page, "ru", "concierge");
+  state.tasks.push({ ...state.tasks[0], id: "child-1", title: "Lebensmittel", parent_task_id: parentId, assigned_by: "tester", assigned_by_role: "concierge", status: "open" });
+  await openWorkCenter(page, `/task-manager?task=${parentId}`);
+  const dialog = page.getByRole("dialog");
+  const list = dialog.getByTestId("task-children-list");
+  const data = dialog.getByRole("heading", { name: "Данные задачи" });
+  expect((await data.boundingBox())!.y).toBeLessThan((await list.boundingBox())!.y);
+  await expect(list.getByRole("button", { name: "Фильтр", exact: true })).toHaveCount(0);
+  const tick = list.getByRole("checkbox", { name: /Lebensmittel/ });
+  await tick.click();
+  await expect(tick).toHaveAttribute("aria-checked", "true");
+  expect(state.statuses.map(entry => entry.status)).toEqual(["in_progress", "completed"]);
+  await expect(dialog.getByRole("heading", { name: "Timeline parent" })).toBeVisible();
+  await tick.click();
+  await expect(tick).toHaveAttribute("aria-checked", "false");
+});
+
 test("concierge creates and deletes a regular personal task", async ({ page }) => {
   const state = await mockWorkCenter(page, "ru", "concierge");
   await openWorkCenter(page, "/task-manager");

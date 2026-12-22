@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { needsOpenChecklistConfirmation, parentCompletionPath } from "./subtask-flow";
+import { needsOpenChecklistConfirmation, parentCompletionPath, subtaskTickPath } from "./subtask-flow";
 
 describe("parentCompletionPath", () => {
   const parent = { assigned_to: "assignee", assigned_by: "creator", assigned_by_role: "patient_manager" };
@@ -12,6 +12,21 @@ describe("parentCompletionPath", () => {
 
   it("does not offer completion to an assignee who cannot complete the parent", () => {
     expect(parentCompletionPath({ ...parent, status: "in_progress" }, "assignee", "concierge")).toBeNull();
+  });
+});
+
+describe("subtaskTickPath", () => {
+  const task = { assigned_to: "me", assigned_by: "me", assigned_by_role: "concierge" };
+  it("completes an own subtask in one tick and takes it back with the next", () => {
+    expect(subtaskTickPath({ ...task, status: "open" }, "me", "concierge")).toEqual(["in_progress", "completed"]);
+    expect(subtaskTickPath({ ...task, status: "completed" }, "me", "concierge")).toEqual(["in_progress"]);
+  });
+
+  it("hands a subtask of somebody else over for review", () => {
+    const given = { ...task, assigned_by: "pm", assigned_by_role: "patient_manager" };
+    expect(subtaskTickPath({ ...given, status: "open" }, "me", "concierge")).toEqual(["in_progress", "review"]);
+    expect(subtaskTickPath({ ...given, status: "completed" }, "me", "concierge")).toBeNull();
+    expect(subtaskTickPath({ ...given, assigned_to: "colleague", status: "open" }, "me", "concierge")).toBeNull();
   });
 });
 

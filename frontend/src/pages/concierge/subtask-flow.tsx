@@ -218,14 +218,49 @@ export function parentCompletionPath(
   return afterStart.includes("completed") ? ["in_progress", "completed"] : null;
 }
 
+type TickedTask = Pick<ConciergeTask, "status" | "assigned_to" | "assigned_by" | "assigned_by_role" | "can_manage">;
+
+/**
+ * The steps one tick in the subtask list stands for: done, or handed over for
+ * review where only the author may close the task. A second tick takes it back.
+ */
+export function subtaskTickPath(
+  task: TickedTask,
+  actorId: string | null | undefined,
+  actorRole: string | null | undefined,
+): Array<"in_progress" | "completed" | "review"> | null {
+  const direct = availableConciergeTaskStatuses(task, actorId, actorRole);
+  if (task.status === "completed" || task.status === "review") {
+    return direct.includes("in_progress") ? ["in_progress"] : null;
+  }
+  const completion = parentCompletionPath(task, actorId, actorRole);
+  if (completion) return completion;
+  if (direct.includes("review")) return ["review"];
+  if (!direct.includes("in_progress")) return null;
+  return availableConciergeTaskStatuses({ ...task, status: "in_progress" }, actorId, actorRole).includes("review")
+    ? ["in_progress", "review"]
+    : null;
+}
+
+export async function tickSubtask(
+  task: ConciergeTask,
+  actorId: string | null | undefined,
+  actorRole: string | null | undefined,
+): Promise<ConciergeTask> {
+  return walkTaskStatuses(task, subtaskTickPath(task, actorId, actorRole));
+}
+
 export async function completeParentTask(
   parent: ConciergeTask,
   actorId: string | null | undefined,
   actorRole: string | null | undefined,
 ): Promise<ConciergeTask> {
-  const steps = parentCompletionPath(parent, actorId, actorRole);
+  return walkTaskStatuses(parent, parentCompletionPath(parent, actorId, actorRole));
+}
+
+async function walkTaskStatuses(task: ConciergeTask, steps: string[] | null): Promise<ConciergeTask> {
   if (!steps) throw new Error("Invalid task status transition");
-  let current = parent;
+  let current = task;
   for (const status of steps) {
     current = await apiFetch<ConciergeTask>(`/concierge-operational-items/${current.id}/status`, {
       method: "POST",

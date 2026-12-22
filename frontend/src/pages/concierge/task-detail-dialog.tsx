@@ -95,9 +95,10 @@ import { conciergeExpenseSubmitErrorMessage, expenseDecisionReason, expenseHeadi
 import { ConciergeTaskAttachments } from "./task-attachments";
 import { ConciergeServiceBookingActionById } from "./provider-booking-dialog";
 import { openSubtaskCount, subtaskProgress } from "./task-workflow";
-import { closeOpenSubtasks, completableParentAfterChild, completeParentTask, needsOpenChecklistConfirmation, OpenChecklistCompletionDialog, ParentCloseChoiceDialog, skippedSubtasksNotice, subtaskCloseStatus, ParentCompletionSuggestionDialog, type OpenChecklistRequest, type ParentCloseRequest, type ParentCompletionSuggestion } from "./subtask-flow";
+import { closeOpenSubtasks, completableParentAfterChild, completeParentTask, needsOpenChecklistConfirmation, openChecklistCount, OpenChecklistCompletionDialog, ParentCloseChoiceDialog, skippedSubtasksNotice, subtaskCloseStatus, tickSubtask, ParentCompletionSuggestionDialog, type OpenChecklistRequest, type ParentCloseRequest, type ParentCompletionSuggestion } from "./subtask-flow";
 import { conciergeTaskHistoryDetail, conciergeTaskHistoryEventLabel } from "./task-history";
 import { billingSuggestionCopy } from "./billing-suggestion";
+import { TaskChildrenList } from "./task-children-list";
 import { TaskWorkLogDialog } from "./task-work-log-dialog";
 import { taskWorkLogCopy } from "./task-work-log-fields";
 import { TASK_WORK_LOG_DETAIL_KEYS, canRecordTaskWorkLog, formatSpentMinutes, needsWorkReport, taskExpenseTotals } from "./task-work-log-model";
@@ -565,6 +566,7 @@ export function ConciergeTaskDetailDialog({
     : false;
   const [notRequiredConfirmOpen, setNotRequiredConfirmOpen] = useState(false);
   const [parentCloseRequest, setParentCloseRequest] = useState<ParentCloseRequest | null>(null);
+  const [tickingId, setTickingId] = useState<string | null>(null);
   const [openChecklistRequest, setOpenChecklistRequest] = useState<OpenChecklistRequest | null>(null);
   const [completionSuggestion, setCompletionSuggestion] = useState<ParentCompletionSuggestion | null>(null);
   const canChangeStatus = detail
@@ -1034,6 +1036,29 @@ export function ConciergeTaskDetailDialog({
     }
   }
 
+  async function tickChild(task: ConciergeTask) {
+    if (busy) return;
+    // Something inside is still open: that is decided on the subtask itself.
+    const closing = task.status !== "completed" && task.status !== "review";
+    if (closing && onOpenRelated && (openChecklistCount(task) > 0 || openSubtaskCount(task, relatedTasks) > 0)) {
+      onOpenRelated(task);
+      return;
+    }
+    setBusy(true);
+    setTickingId(task.id);
+    setError("");
+    try {
+      await tickSubtask(task, user?.id, user?.role);
+    } catch (tickError) {
+      setError(conciergeTaskErrorMessage(tickError, lang, labels.status));
+    } finally {
+      clearApiCache("/concierge-operational-items");
+      onChanged();
+      setTickingId(null);
+      setBusy(false);
+    }
+  }
+
   async function completeParent(parent: ConciergeTask) {
     setBusy(true);
     setError("");
@@ -1149,6 +1174,19 @@ export function ConciergeTaskDetailDialog({
                       <Button type="button" size="sm" className="h-8" disabled={busy || hasUnsavedChanges} onClick={() => onCreateChild(detail.item, "event")}><Plus />{labels.event}</Button>
                     </>
                   ) : undefined;
+  const childrenList = isConcierge && (childTasks.length > 0 || childActions) ? (
+    <TaskChildrenList
+      rows={childTasks}
+      lang={lang}
+      userId={user?.id}
+      userRole={user?.role}
+      disabled={busy || hasUnsavedChanges}
+      tickingId={tickingId}
+      actions={childActions}
+      onTick={(task) => void tickChild(task)}
+      onOpen={onOpenRelated}
+    />
+  ) : null;
   const childrenTable = detail ? (
     <TaskChildrenTable
       rows={childTasks}
@@ -1183,7 +1221,7 @@ export function ConciergeTaskDetailDialog({
                   <ArrowLeft />{labels.parentTask}
                 </Button>
               ) : null}
-              {childTasks.length > 0 ? childrenTable : null}
+              {!isConcierge && childTasks.length > 0 ? childrenTable : null}
               <TaskDetailSection
                 icon={ClipboardList}
                 title={labels.overview}
@@ -1313,6 +1351,8 @@ export function ConciergeTaskDetailDialog({
                 </TaskDetailSection>
               ) : null}
 
+              {childrenList}
+
               {canReadTaskExpenses ? (
                 <TaskDetailSection
                   icon={ReceiptText}
@@ -1399,7 +1439,7 @@ export function ConciergeTaskDetailDialog({
                 </TaskDetailSection>
               ) : null}
 
-              {childTasks.length === 0 && childActions ? (
+              {!isConcierge && childTasks.length === 0 && childActions ? (
                 <section className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-card px-3 py-2" data-testid="task-children-empty">
                   <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                     <h3><SectionHeading icon={GitBranch}>{labels.children}</SectionHeading></h3>
