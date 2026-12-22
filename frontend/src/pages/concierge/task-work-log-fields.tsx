@@ -31,7 +31,6 @@ export const taskWorkLogCopy = {
     km: "km",
     internalComment: "Interner Kommentar",
     externalContractor: "Externer Dienstleister beteiligt",
-    hadExpenses: "Es gab Ausgaben",
     addRecord: "Arbeit erfassen",
     changeRecord: "Eintrag ändern",
     total: "Gesamt",
@@ -56,7 +55,6 @@ export const taskWorkLogCopy = {
     km: "км",
     internalComment: "Внутренний комментарий",
     externalContractor: "Привлечён внешний подрядчик",
-    hadExpenses: "Были расходы",
     addRecord: "Записать работу",
     changeRecord: "Изменить запись",
     total: "Итого",
@@ -107,14 +105,21 @@ export function ConciergeSwitch({
 export function TaskWorkLogFields({
   draft,
   lang,
+  part = "all",
   onChange,
 }: {
   draft: TaskWorkLogDraft;
   lang: Lang;
+  /**
+   * `plan`: a task that lies ahead, nothing about the result. `own-report`: the
+   * concierge's own report, whose title already says what was done.
+   */
+  part?: "all" | "plan" | "own-report";
   onChange: (draft: TaskWorkLogDraft) => void;
 }) {
   const labels = taskWorkLogCopy[lang];
-  const detailKeys = draft.serviceType ? TASK_WORK_LOG_DETAIL_KEYS[draft.serviceType] : [];
+  const detailKeys = (draft.serviceType ? TASK_WORK_LOG_DETAIL_KEYS[draft.serviceType] : [])
+    .filter((key) => part !== "plan" || key !== "purchased_items");
   return (
     <div className="space-y-3" data-testid="task-work-log-fields">
       <ConciergeField label={labels.serviceType}>
@@ -144,52 +149,58 @@ export function TaskWorkLogFields({
           ))}
         </div>
       ) : null}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="grid min-w-0 gap-1 text-xs font-normal text-muted-foreground">
-          <span className="font-mono font-medium">{labels.spentTime}</span>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="flex min-w-0 items-center gap-1.5">
-              <Input
-                className="bg-field"
-                inputMode="numeric"
-                value={draft.hours}
-                aria-label={`${labels.spentTime}: ${labels.hours}`}
-                onChange={(event) => onChange({ ...draft, hours: wholeNumberInput(event.target.value, 4) })}
-              />
-              <span className="shrink-0">{labels.hours}</span>
-            </label>
-            <label className="flex min-w-0 items-center gap-1.5">
-              <Input
-                className="bg-field"
-                inputMode="numeric"
-                value={draft.minutes}
-                aria-label={`${labels.spentTime}: ${labels.minutes}`}
-                onChange={(event) => onChange({ ...draft, minutes: wholeNumberInput(event.target.value, 2) })}
-              />
-              <span className="shrink-0">{labels.minutes}</span>
-            </label>
+      {part === "plan" ? null : (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid min-w-0 gap-1 text-xs font-normal text-muted-foreground">
+              <span className="font-mono font-medium">{labels.spentTime}</span>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex min-w-0 items-center gap-1.5">
+                  <Input
+                    className="bg-field"
+                    inputMode="numeric"
+                    value={draft.hours}
+                    aria-label={`${labels.spentTime}: ${labels.hours}`}
+                    onChange={(event) => onChange({ ...draft, hours: wholeNumberInput(event.target.value, 4) })}
+                  />
+                  <span className="shrink-0">{labels.hours}</span>
+                </label>
+                <label className="flex min-w-0 items-center gap-1.5">
+                  <Input
+                    className="bg-field"
+                    inputMode="numeric"
+                    value={draft.minutes}
+                    aria-label={`${labels.spentTime}: ${labels.minutes}`}
+                    onChange={(event) => onChange({ ...draft, minutes: wholeNumberInput(event.target.value, 2) })}
+                  />
+                  <span className="shrink-0">{labels.minutes}</span>
+                </label>
+              </div>
+            </div>
+            <ConciergeField label={labels.mileage}>
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Input
+                  className="bg-field"
+                  inputMode="numeric"
+                  value={draft.mileageKm}
+                  onChange={(event) => onChange({ ...draft, mileageKm: wholeNumberInput(event.target.value, 6) })}
+                />
+                <span className="shrink-0">{labels.km}</span>
+              </span>
+            </ConciergeField>
           </div>
-        </div>
-        <ConciergeField label={labels.mileage}>
-          <span className="flex min-w-0 items-center gap-1.5">
-            <Input
-              className="bg-field"
-              inputMode="numeric"
-              value={draft.mileageKm}
-              onChange={(event) => onChange({ ...draft, mileageKm: wholeNumberInput(event.target.value, 6) })}
-            />
-            <span className="shrink-0">{labels.km}</span>
-          </span>
-        </ConciergeField>
-      </div>
-      <ConciergeField label={labels.workSummary}>
-        <Input
-          className="bg-field"
-          value={draft.workSummary}
-          maxLength={300}
-          onChange={(event) => onChange({ ...draft, workSummary: event.target.value })}
-        />
-      </ConciergeField>
+          {part === "own-report" ? null : (
+            <ConciergeField label={labels.workSummary}>
+              <Input
+                className="bg-field"
+                value={draft.workSummary}
+                maxLength={300}
+                onChange={(event) => onChange({ ...draft, workSummary: event.target.value })}
+              />
+            </ConciergeField>
+          )}
+        </>
+      )}
     </div>
   );
 }

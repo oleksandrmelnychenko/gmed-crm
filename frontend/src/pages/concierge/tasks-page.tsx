@@ -32,6 +32,8 @@ import {
   type ConciergeTaskFilters,
   type ConciergeTaskStatus,
 } from "./model";
+import { TaskWorkLogDialog } from "./task-work-log-dialog";
+import { needsWorkReport } from "./task-work-log-model";
 import { ConciergeTaskDetailDialog } from "./task-detail-dialog";
 import {
   ConciergeTaskEventDialog,
@@ -127,6 +129,7 @@ export function ConciergeTaskManagerPage() {
   const [parentCloseRequest, setParentCloseRequest] = useState<ParentCloseRequest | null>(null);
   const [openChecklistRequest, setOpenChecklistRequest] = useState<OpenChecklistRequest | null>(null);
   const [completionSuggestion, setCompletionSuggestion] = useState<ParentCompletionSuggestion | null>(null);
+  const [reportRequest, setReportRequest] = useState<{ task: ConciergeTask; status: string } | null>(null);
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<ConciergeTask | null>(null);
   const [parentTask, setParentTask] = useState<ConciergeTask | null>(null);
@@ -281,6 +284,10 @@ export function ConciergeTaskManagerPage() {
           if (closeChildren) requestRefresh();
         },
       });
+      return null;
+    }
+    if (isConcierge && needsWorkReport(task, status, user?.id)) {
+      setReportRequest({ task, status });
       return null;
     }
     return applyTaskStatus(task, status);
@@ -737,8 +744,19 @@ export function ConciergeTaskManagerPage() {
           }
         }}
         onSave={saveTask}
-        onCreatedWithExpenses={isConcierge ? openTaskExpense : undefined}
+        onAddReceipt={isConcierge ? openTaskExpense : undefined}
       />
+
+      {reportRequest ? (
+        <TaskWorkLogDialog
+          task={reportRequest.task}
+          lang={lang}
+          open
+          finishing
+          onOpenChange={(open) => { if (!open) setReportRequest(null); }}
+          onSaved={(task) => void applyTaskStatus(task, reportRequest.status)}
+        />
+      ) : null}
 
       {isConcierge && user ? (
         <>

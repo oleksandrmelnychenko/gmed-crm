@@ -142,7 +142,6 @@ export function useConciergeCalendarTasks({
   const [tasks, setTasks] = useState<ConciergeTask[]>([]);
   const [version, setVersion] = useState(0);
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
-  const [openWithExpense, setOpenWithExpense] = useState(false);
   const [createSeed, setCreateSeed] = useState<CreateSeed | null>(null);
   const [lists, setLists] = useState<TaskLists | null>(null);
   const [saving, setSaving] = useState(false);
@@ -234,7 +233,7 @@ export function useConciergeCalendarTasks({
             type="button"
             className="flex w-full flex-col gap-1 rounded-xl border border-border/70 bg-card px-3 py-2.5 text-left transition-colors hover:bg-muted/40"
             data-testid="concierge-agenda-task"
-            onClick={() => { setOpenWithExpense(false); setOpenTaskId(id); }}
+            onClick={() => setOpenTaskId(id)}
           >
             <span className="font-mono text-xs tabular-nums text-muted-foreground">{time}</span>
             <span className="break-words text-sm font-semibold text-foreground">{localizeTaskTitle(String(event.title ?? ""), lang)}</span>
@@ -286,7 +285,6 @@ export function useConciergeCalendarTasks({
         return;
       }
       info.jsEvent.preventDefault();
-      setOpenWithExpense(false);
       setOpenTaskId(taskId);
     },
     [onAppointmentClick],
@@ -396,7 +394,6 @@ export function useConciergeCalendarTasks({
         taskId={openTaskId}
         lang={lang}
         open={Boolean(openTaskId)}
-        openExpenseOnLoad={openWithExpense}
         onOpenChange={(open) => {
           if (!open) setOpenTaskId(null);
         }}
@@ -425,10 +422,6 @@ export function useConciergeCalendarTasks({
           if (!open) setCreateSeed(null);
         }}
         onSave={saveTask}
-        onCreatedWithExpenses={(task) => {
-          setOpenWithExpense(true);
-          setOpenTaskId(task.id);
-        }}
       />
     </WritableScope>
   ) : null;

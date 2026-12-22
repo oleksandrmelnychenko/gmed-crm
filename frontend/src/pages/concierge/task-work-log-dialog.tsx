@@ -24,8 +24,8 @@ import { TaskWorkLogFields, taskWorkLogCopy } from "./task-work-log-fields";
 import { rebaseTaskWorkLogDraft, sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput } from "./task-work-log-model";
 
 const copy = {
-  de: { title: "Erbrachte Arbeit", cancel: "Abbrechen", save: "Speichern", failed: "Die Angaben konnten nicht gespeichert werden. Bitte erneut versuchen." },
-  ru: { title: "Выполненная работа", cancel: "Отмена", save: "Сохранить", failed: "Не удалось сохранить данные. Повторите попытку." },
+  de: { title: "Erbrachte Arbeit", cancel: "Abbrechen", save: "Speichern", finish: "Abschließen", failed: "Die Angaben konnten nicht gespeichert werden. Bitte erneut versuchen." },
+  ru: { title: "Выполненная работа", cancel: "Отмена", save: "Сохранить", finish: "Завершить", failed: "Не удалось сохранить данные. Повторите попытку." },
 } as const;
 
 /** The record of the work on a task the concierge does but may not edit. */
@@ -33,14 +33,17 @@ export function TaskWorkLogDialog({
   task,
   lang,
   open,
+  finishing = false,
   onOpenChange,
   onSaved,
 }: {
   task: ConciergeTask;
   lang: Lang;
   open: boolean;
+  /** The report comes right before the task is finished: saving also finishes it. */
+  finishing?: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaved: () => void;
+  onSaved: (task: ConciergeTask) => void;
 }) {
   const labels = copy[lang];
   const fieldLabels = taskWorkLogCopy[lang];
@@ -74,8 +77,7 @@ export function TaskWorkLogDialog({
     setSaving(true);
     setError("");
     try {
-      await saveConciergeTaskWorkLog(base, record.input);
-      onSaved();
+      onSaved(dirty ? await saveConciergeTaskWorkLog(base, record.input) : task);
       onOpenChange(false);
     } catch (saveError) {
       if (isConciergeTaskStaleError(saveError)) {
@@ -113,8 +115,8 @@ export function TaskWorkLogDialog({
           </ConciergeDialogBody>
           <ConciergeDialogFooter>
             <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>{labels.cancel}</Button>
-            <Button type="submit" disabled={saving || !dirty}>
-              {saving ? <LoaderCircle className="animate-spin" /> : null}{labels.save}
+            <Button type="submit" disabled={saving || (!dirty && !finishing)}>
+              {saving ? <LoaderCircle className="animate-spin" /> : null}{finishing ? labels.finish : labels.save}
             </Button>
           </ConciergeDialogFooter>
         </form>

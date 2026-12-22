@@ -156,6 +156,17 @@ export function canRecordTaskWorkLog(
     || (task.assigned_by === userId && task.assigned_to_role !== "concierge");
 }
 
+/** Finishing a task without a word about the work: the concierge is asked for it first. */
+export function needsWorkReport(
+  task: Pick<ConciergeTask, "assigned_to" | "assigned_by" | "assigned_to_role" | "work_summary">,
+  status: string,
+  userId: string | null | undefined,
+) {
+  return (status === "completed" || status === "review")
+    && !task.work_summary?.trim()
+    && canRecordTaskWorkLog(task, userId);
+}
+
 export function formatSpentMinutes(minutes: number | null | undefined, lang: Lang): string | null {
   const total = wholeNumber(minutes);
   if (total === null) return null;

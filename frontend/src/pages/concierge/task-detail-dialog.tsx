@@ -99,7 +99,7 @@ import { closeOpenSubtasks, completableParentAfterChild, completeParentTask, nee
 import { conciergeTaskHistoryDetail, conciergeTaskHistoryEventLabel } from "./task-history";
 import { TaskWorkLogDialog } from "./task-work-log-dialog";
 import { taskWorkLogCopy } from "./task-work-log-fields";
-import { TASK_WORK_LOG_DETAIL_KEYS, canRecordTaskWorkLog, formatSpentMinutes, taskExpenseTotals } from "./task-work-log-model";
+import { TASK_WORK_LOG_DETAIL_KEYS, canRecordTaskWorkLog, formatSpentMinutes, needsWorkReport, taskExpenseTotals } from "./task-work-log-model";
 
 const copy = {
   de: {
@@ -535,6 +535,7 @@ export function ConciergeTaskDetailDialog({
   const [expenseError, setExpenseError] = useState("");
   const [expenseDialogOpen, setExpenseDialogOpen] = useState(false);
   const [workLogOpen, setWorkLogOpen] = useState(false);
+  const [finishingStatus, setFinishingStatus] = useState<string | null>(null);
   const [submittingExpense, setSubmittingExpense] = useState(false);
   const [expenseProgress, setExpenseProgress] = useState(0);
   const canModify = detail ? canModifyConciergeTask(detail.item, user?.id, user?.role) : false;
@@ -967,12 +968,17 @@ export function ConciergeTaskDetailDialog({
       });
       return;
     }
+    if (isConcierge && needsWorkReport(detail.item, status, user?.id)) {
+      setFinishingStatus(status);
+      setWorkLogOpen(true);
+      return;
+    }
     await applyStatus(status, false);
   }
 
-  async function applyStatus(status: string, closeChildren: boolean) {
+  async function applyStatus(status: string, closeChildren: boolean, reported?: ConciergeTask) {
     if (!taskId || !detail) return;
-    const item = detail.item;
+    const item = reported ?? detail.item;
     setBusy(true);
     setError("");
     try {
@@ -1561,8 +1567,16 @@ export function ConciergeTaskDetailDialog({
           task={detail.item}
           lang={lang}
           open={open && workLogOpen}
-          onOpenChange={setWorkLogOpen}
-          onSaved={() => {
+          finishing={finishingStatus !== null}
+          onOpenChange={(next) => {
+            setWorkLogOpen(next);
+            if (!next) setFinishingStatus(null);
+          }}
+          onSaved={(saved) => {
+            if (finishingStatus) {
+              void applyStatus(finishingStatus, false, saved);
+              return;
+            }
             void load(true);
             onChanged();
           }}
