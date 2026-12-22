@@ -97,6 +97,8 @@ import {
   PatientRiskScoresSection,
   PatientVitalsHistorySection,
 } from "./clinical-tab/patient-vitals-risk-sections";
+import type { OwnMeasurement } from "../portal-vitals-model";
+import { PortalVitalsTrends } from "../portal-vitals-trends";
 
 export {
   CLINICAL_PROVIDER_QUERY,
@@ -177,6 +179,7 @@ export function PatientClinicalTab(props: {
   const [narrative, setNarrative] = useState<ClinicalNarrative | null>(null);
   const [recommendations, setRecommendations] = useState<PatientRecommendation[]>([]);
   const [vitalsHistory, setVitalsHistory] = useState<PatientVitalMeasurement[]>([]);
+  const [patientEntries, setPatientEntries] = useState<OwnMeasurement[]>([]);
   const [labResults, setLabResults] = useState<PatientLabResult[]>([]);
   const [labPeriodDraft, setLabPeriodDraft] = useState({ dateFrom: "", dateTo: "" });
   const [labPeriodApplied, setLabPeriodApplied] = useState({ dateFrom: "", dateTo: "" });
@@ -233,8 +236,9 @@ export function PatientClinicalTab(props: {
     Promise.all([
       fetchPatientClinical(patientId),
       fetchPatientRecommendations(patientId).catch(() => [] as PatientRecommendation[]),
-      apiFetch<{ items: PatientVitalMeasurement[] }>(`/patients/${patientId}/vitals`, { signal }).catch(() => ({
+      apiFetch<{ items: PatientVitalMeasurement[]; patient_entries?: OwnMeasurement[] }>(`/patients/${patientId}/vitals`, { signal }).catch(() => ({
         items: [] as PatientVitalMeasurement[],
+        patient_entries: [] as OwnMeasurement[],
       })),
       apiFetch<{ items: PatientLabResult[] }>(`/patients/${patientId}/lab-results`, { signal }).catch(() => ({
         items: [] as PatientLabResult[],
@@ -260,6 +264,7 @@ export function PatientClinicalTab(props: {
         setNarrative(clinical.narrative ?? null);
         setRecommendations(recs ?? []);
         setVitalsHistory(Array.isArray(vitals?.items) ? vitals.items : []);
+        setPatientEntries(Array.isArray(vitals?.patient_entries) ? vitals.patient_entries : []);
         const nextLabResults = Array.isArray(labs?.items) ? labs.items : [];
         setLabResults(nextLabResults);
         if (labPeriodPatientIdRef.current !== patientId) {
@@ -421,7 +426,7 @@ export function PatientClinicalTab(props: {
   }
 
   function reloadVitals() {
-    apiFetch<{ items: PatientVitalMeasurement[] }>(`/patients/${patientId}/vitals`)
+    apiFetch<{ items: PatientVitalMeasurement[]; patient_entries?: OwnMeasurement[] }>(`/patients/${patientId}/vitals`)
       .then((res) => setVitalsHistory(Array.isArray(res?.items) ? res.items : []))
       .catch(() => setVersion((current) => current + 1));
   }
@@ -778,6 +783,13 @@ export function PatientClinicalTab(props: {
         allDoctors={allDoctors}
       />
 
+      {patientEntries.length > 0 ? (
+        <PortalVitalsTrends
+          points={[]}
+          own={{ widgets: [...new Set(patientEntries.map((entry) => entry.metric))], entries: patientEntries }}
+          staff={{ lang: lang === "de" ? "de" : "ru" }}
+        />
+      ) : null}
       <PatientVitalsHistorySection
         patientId={patientId}
         vitalsHistory={vitalsHistory}

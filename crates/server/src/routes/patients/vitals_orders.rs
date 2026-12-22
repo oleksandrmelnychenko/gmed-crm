@@ -264,10 +264,22 @@ pub(super) async fn list_patient_vitals(
         })
         .collect::<Vec<_>>();
     let count = items.len();
+    // What the patient measured at home: apart from the record, read only.
+    let patient_entries =
+        crate::routes::me_measurements::export_self_measurements(&state.db, patient_uuid)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, patient_id = %patient_uuid, "Failed to load own measurements of the patient");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to load patient vitals",
+                )
+            })?;
 
     Ok(Json(json!({
         "items": items,
         "count": count,
+        "patient_entries": patient_entries,
     })))
 }
 

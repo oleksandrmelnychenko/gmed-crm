@@ -25,12 +25,14 @@ const contentClass = "max-h-[calc(var(--vvh,100dvh)-2rem)] overflow-y-auto";
  * One measurement in full: the large chart, a new own value and the history.
  * The clinic's values are read only, own ones are corrected or deleted here.
  */
-export function VitalDetailDialog({ metric, history, chart, periods, canAdd, lang, glucoseUnit, onGlucoseUnitChange, format, onClose, onChanged }: {
+export function VitalDetailDialog({ metric, history, chart, periods, canAdd, ownLabel, lang, glucoseUnit, onGlucoseUnitChange, format, onClose, onChanged }: {
   metric: VitalMetric;
   history: VitalHistoryRow[];
   chart: ReactNode;
   periods: ReactNode;
   canAdd: boolean;
+  /** Staff read the patient's value under another name than the patient. */
+  ownLabel?: string;
   lang: PortalLang;
   glucoseUnit: GlucoseUnit;
   onGlucoseUnitChange: (unit: GlucoseUnit) => void;
@@ -102,11 +104,6 @@ export function VitalDetailDialog({ metric, history, chart, periods, canAdd, lan
       <DialogContent className={`${contentClass} sm:max-w-2xl`} data-testid="portal-vital-entries">
         <DialogHeader><DialogTitle>{metric.title}{metric.unit ? `, ${metric.unit}` : ""}</DialogTitle></DialogHeader>
         <div className="space-y-2">
-          {periods}
-          {history.length > 0 ? <div className="h-56 min-w-0 touch-pan-y">{chart}</div> : <p className="py-4 text-center text-sm text-muted-foreground">{copy.none}</p>}
-        </div>
-        {canAdd ? (
-        <form noValidate className="space-y-3 border-t border-border/60 pt-3" onSubmit={submit}>
           {glucose ? (
             <div className="grid grid-cols-2 gap-1 rounded-md bg-muted/30 p-0.5">
               {(["mmol", "mgdl"] as const).map((unit) => (
@@ -120,6 +117,11 @@ export function VitalDetailDialog({ metric, history, chart, periods, canAdd, lan
               ))}
             </div>
           ) : null}
+          {periods}
+          {history.length > 0 ? <div className="h-56 min-w-0 touch-pan-y">{chart}</div> : <p className="py-4 text-center text-sm text-muted-foreground">{copy.none}</p>}
+        </div>
+        {canAdd ? (
+        <form noValidate className="space-y-3 border-t border-border/60 pt-3" onSubmit={submit}>
           <div className="grid gap-3 sm:grid-cols-2">
           <div className={pair ? "grid grid-cols-2 gap-3" : ""}>
             {metric.series.map((series, index) => (
@@ -158,7 +160,7 @@ export function VitalDetailDialog({ metric, history, chart, periods, canAdd, lan
                   <span className="w-20 shrink-0 text-sm font-semibold tabular-nums text-foreground">{text}</span>
                   <span className="min-w-0 flex-1 text-xs text-muted-foreground">
                     <span className="block tabular-nums">{formatAppDateTime(measuredAt)}</span>
-                    <span className="block">{own ? copy.own : copy.clinic}</span>
+                    <span className="block">{own ? ownLabel ?? copy.own : copy.clinic}</span>
                   </span>
                   {own && canAdd ? removing === own.id ? (
                     <>

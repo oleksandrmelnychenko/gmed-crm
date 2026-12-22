@@ -2,6 +2,7 @@ import { useState, type MouseEvent } from "react";
 import { Activity, Plus, Settings2 } from "lucide-react";
 
 import { appDateKeyOf, formatAppDateTime } from "@/lib/app-time-zone";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { portalText, usePortalLang } from "@/lib/portal-i18n";
 import { PortalSection as Section } from "./portal-page-layout";
@@ -48,12 +49,15 @@ function num(value: unknown): number | null {
  * own values to them; without it (a closed cabinet) only what the clinic
  * measured is shown.
  */
-export function PortalVitalsTrends({ points, own = null, onOwnChanged }: {
+export function PortalVitalsTrends({ points, own = null, onOwnChanged, staff }: {
   points: PortalVitalPoint[];
   own?: OwnMeasurements | null;
   onOwnChanged?: () => Promise<void>;
+  /** Staff read what the patient entered at home; nothing is changed here. */
+  staff?: { lang: "de" | "ru" };
 }) {
-  const { portalLang } = usePortalLang();
+  const portal = usePortalLang();
+  const portalLang = staff?.lang ?? portal.portalLang;
   const [entriesOf, setEntriesOf] = useState<VitalMetricId | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [period, setPeriod] = useState<VitalPeriod>("all");
@@ -140,12 +144,13 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged }: {
     <>
     <Section
       icon={Activity}
-      title={copy.title}
+      title={staff ? portalLang === "de" ? "Messwerte des Patienten" : "Измерения пациента" : copy.title}
       data-testid="portal-vitals-trends"
       accessory={(
         <div className="flex flex-wrap items-center justify-end gap-2">
+        {staff ? <Badge variant="outline" className="rounded-full border-amber-300 bg-amber-50 text-amber-800">{portalLang === "de" ? "Vom Patienten angegeben" : "Со слов пациента"}</Badge> : null}
         <VitalPeriods lang={portalLang} value={period} onChange={setPeriod} />
-        {own ? (
+        {own && !staff ? (
         <Button type="button" variant="outline" size="sm" className="min-h-10 sm:min-h-8 pointer-coarse:min-h-11" onClick={() => setChoosing(true)}>
           <Settings2 />{copy.choose}
         </Button>
@@ -176,7 +181,7 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged }: {
                 ) : null}
                 {change ? <span className="block text-xs font-normal text-muted-foreground">{change} {copy.since} {first.date}</span> : null}
               </p>
-              {own && !metric.readOnly ? (
+              {own && !staff && !metric.readOnly ? (
                 <Button type="button" className="mt-1 size-8 shrink-0 p-0 pointer-coarse:size-11" aria-label={`${copy.add}: ${metric.title}`} title={copy.add} onClick={() => setEntriesOf(metric.id)}><Plus /></Button>
               ) : null}
               </div>
@@ -209,7 +214,8 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged }: {
           <VitalsChart data={rowsOf(openMetric).filter((row) => row.t >= from)} series={openMetric.series} unit={openMetric.unit} formatDay={formatDay} formatValue={format} />
         )}
         periods={<VitalPeriods lang={portalLang} value={period} onChange={setPeriod} />}
-        canAdd={own !== null && !openMetric.readOnly}
+        canAdd={own !== null && !staff && !openMetric.readOnly}
+        ownLabel={staff ? portalLang === "de" ? "Patient" : "Пациент" : undefined}
         lang={portalLang}
         glucoseUnit={glucoseUnit}
         onGlucoseUnitChange={(unit) => {
