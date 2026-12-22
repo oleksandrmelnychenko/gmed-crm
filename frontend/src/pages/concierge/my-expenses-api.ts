@@ -37,6 +37,8 @@ export type MyExpenseItem = {
   status: MyExpenseStatus;
   reimbursed: boolean;
   reimbursed_on: string | null;
+  /** Who bears an approved cost; «open» until Billing has settled it. */
+  billing_outcome?: "open" | "patient" | "agency" | null;
   created_at: string | null;
 };
 

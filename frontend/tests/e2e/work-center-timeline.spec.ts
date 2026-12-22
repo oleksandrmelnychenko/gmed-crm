@@ -253,7 +253,7 @@ test("concierge creates a personal subtask on an assigned task and deletes only 
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("button", { name: "Удалить", exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Подзадача", exact: true }).click();
-  await dialog.getByRole("textbox", { name: "Название", exact: true }).fill("My concierge subtask");
+  await dialog.getByRole("textbox", { name: "Что нужно сделать", exact: true }).fill("My concierge subtask");
   await dialog.getByRole("button", { name: "Создать", exact: true }).click();
   await expect.poll(() => state.saves.length).toBe(1);
   expect(state.saves[0]).toMatchObject({ assigned_to: "tester", parent_task_id: parentId, kind: "task" });
@@ -275,7 +275,7 @@ test("concierge creates and deletes a regular personal task", async ({ page }) =
   await openWorkCenter(page, "/task-manager");
   await page.getByRole("button", { name: "Задача / событие", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox", { name: "Название", exact: true }).fill("My regular task");
+  await dialog.getByRole("textbox", { name: "Что нужно сделать", exact: true }).fill("My regular task");
   await dialog.getByRole("button", { name: "Создать", exact: true }).click();
   await expect.poll(() => state.saves.length).toBe(1);
   expect(state.saves[0].assigned_to).toBe("tester");
@@ -299,7 +299,7 @@ test("a concierge subtask defaults to self even when the owned parent is assigne
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("button", { name: "Удалить", exact: true })).toBeEnabled();
   await dialog.getByRole("button", { name: "Подзадача", exact: true }).click();
-  await dialog.getByRole("textbox", { name: "Название", exact: true }).fill("Personal follow-up");
+  await dialog.getByRole("textbox", { name: "Что нужно сделать", exact: true }).fill("Personal follow-up");
   await dialog.getByRole("button", { name: "Создать", exact: true }).click();
   await expect.poll(() => state.saves.length).toBe(1);
   expect(state.saves[0].assigned_to).toBe("tester");

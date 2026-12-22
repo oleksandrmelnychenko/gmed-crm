@@ -45,6 +45,8 @@ export type ConciergeExpenseItem = {
   paid_by_submitter?: boolean;
   /** Paid from money GMED gave him beforehand. */
   from_advance?: boolean;
+  /** Its author corrected it before the review. */
+  corrected?: boolean;
   service_delivered: boolean;
   note: string | null;
   receipt: ConciergeExpenseReceipt | null;
@@ -98,6 +100,10 @@ export function readsServiceReceipts(
 }
 
 const EXPENSE_SUBMIT_ERRORS: Record<string, Record<Lang, string>> = {
+  concierge_expense_already_reviewed: {
+    de: "Der Beleg wurde bereits geprüft und kann nicht mehr geändert werden.",
+    ru: "Чек уже проверен, изменить его нельзя.",
+  },
   concierge_expense_duplicate_receipt: {
     de: "Dieser Beleg wurde für diese Aufgabe oder Concierge-Leistung bereits eingereicht.",
     ru: "Этот чек уже отправлен по этой задаче или услуге Concierge.",
@@ -131,6 +137,12 @@ export function expenseVatRate(item: Pick<ConciergeExpenseItem, "amount_net" | "
   if (net === null || vat === null || net <= 0) return null;
   const rate = Math.round((vat / net) * 100);
   return Math.abs((net * rate) / 100 - vat) <= 1 ? rate : null;
+}
+
+/** Who paid, as the form offers it: the books keep an own-pocket receipt as paid by GMED. */
+export function expensePayerOf(item: Pick<ConciergeExpenseItem, "paid_by" | "paid_by_submitter" | "from_advance">): ConciergeExpensePayer {
+  if (item.from_advance) return "advance";
+  return item.paid_by_submitter ? "submitter" : item.paid_by;
 }
 
 export function expenseDecisionReason(item: Pick<ConciergeExpenseItem, "status" | "history">) {

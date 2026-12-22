@@ -100,6 +100,7 @@ pub fn router_with_deps<D: ConciergeExpensesDeps>(deps: D) -> Router<AppState> {
     let d5 = deps.clone();
     let d6 = deps.clone();
     let d7 = deps.clone();
+    let d8 = deps.clone();
     Router::new()
         .route("/concierge-expenses", get(list_expense_review_queue))
         .route("/concierge-expenses/mine", get(list_my_expenses))
@@ -132,6 +133,12 @@ pub fn router_with_deps<D: ConciergeExpensesDeps>(deps: D) -> Router<AppState> {
         .route(
             "/tasks/{task_id}/expenses/{expense_id}/receipt",
             get(move |state, auth, path| download_task_receipt(state, auth, path, d2.clone())),
+        )
+        .route(
+            "/tasks/{task_id}/expenses/{expense_id}/correct",
+            post(move |state, auth, path, multipart| {
+                correct_task_expense(state, auth, path, multipart, d8.clone())
+            }),
         )
         .route(
             "/tasks/{task_id}/expenses/{expense_id}/post",

@@ -35,6 +35,9 @@ const copy = {
     outstanding: "Noch offen",
     refresh: "Aktualisieren",
     all: "Alle",
+    outcome_open: "Kostenträger noch offen",
+    outcome_patient: "Zulasten des Patienten",
+    outcome_agency: "Zulasten der Agentur",
     declined: "Abgelehnt",
     state: "Status",
     month: "Monat",
@@ -71,6 +74,9 @@ const copy = {
     outstanding: "Ещё не вернули",
     refresh: "Обновить",
     all: "Все",
+    outcome_open: "Кто платит, ещё не решено",
+    outcome_patient: "В счёт пациенту",
+    outcome_agency: "За счёт агентства",
     declined: "Отклонено",
     state: "Статус",
     month: "Месяц",
@@ -232,6 +238,7 @@ function ExpenseRow({
         <p className="mt-1 break-words text-xs text-muted-foreground">
           {item.expense_date ? formatAppDate(item.expense_date) || item.expense_date : "—"}
           {context ? ` · ${context}` : ""}
+          {item.billing_outcome ? <span className="font-medium text-foreground"> · {labels[`outcome_${item.billing_outcome}`]}</span> : null}
         </p>
       </div>
       <div className="flex shrink-0 items-baseline justify-between gap-3 sm:flex-col sm:items-end sm:gap-0.5">

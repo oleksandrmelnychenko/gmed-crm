@@ -135,9 +135,11 @@ export async function uploadTaskExpense(
   taskId: string,
   input: ConciergeExpenseSubmitInput,
   onProgress: (progress: number) => void,
+  /** The own receipt this one corrects; sent without a file it keeps the file. */
+  correctedId: string | null = null,
 ) {
   let token = getAccessToken();
-  const path = `/tasks/${taskId}/expenses`;
+  const path = `/tasks/${taskId}/expenses${correctedId ? `/${correctedId}/correct` : ""}`;
   try {
     return await uploadExpenseAttempt(path, input, token, onProgress);
   } catch (error) {

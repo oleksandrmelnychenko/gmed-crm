@@ -8,6 +8,7 @@ const EXPENSE_ITEM_SELECT_SQL: &str = r#"SELECT submission.id, submission.concie
                   submission.amount_gross, submission.currency,
                   submission.paid_by, submission.paid_by_submitter,
                   submission.from_advance,
+                  submission.replaces_submission_id IS NOT NULL AS corrected,
                   receipt_task.purchase_limit,
                   CASE WHEN receipt_task.purchase_limit IS NOT NULL
                        THEN concierge_task_receipts_total(receipt_task.id)
@@ -226,6 +227,7 @@ fn expense_item_from_row(
         "paid_by": paid_by,
         "paid_by_submitter": row.try_get::<bool, _>("paid_by_submitter").unwrap_or(false),
         "from_advance": row.try_get::<bool, _>("from_advance").unwrap_or(false),
+        "corrected": row.try_get::<bool, _>("corrected").unwrap_or(false),
         "purchase_limit": row.try_get::<Option<Decimal>, _>("purchase_limit").unwrap_or_default().filter(|_| reads_limit).map(own_expense_money),
         "task_receipts_total": row.try_get::<Option<Decimal>, _>("task_receipts_total").unwrap_or_default().filter(|_| reads_limit).map(own_expense_money),
         "service_delivered": service_delivered,
@@ -374,16 +376,22 @@ pub(super) async fn list_expense_review_queue(
 
     let (total, rows) = match tokio::try_join!(
         async {
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM concierge_expense_submissions")
-                .fetch_one(&state.db)
-                .await
-                .map_err(|error| {
-                    tracing::error!(error = %error, "count Concierge expense review queue");
-                    err(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Failed to load expense review queue",
-                    )
-                })
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM concierge_expense_submissions submission
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM concierge_expense_submissions correction
+                     WHERE correction.replaces_submission_id = submission.id
+                 )",
+            )
+            .fetch_one(&state.db)
+            .await
+            .map_err(|error| {
+                tracing::error!(error = %error, "count Concierge expense review queue");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to load expense review queue",
+                )
+            })
         },
         async {
             sqlx::query(
@@ -420,6 +428,10 @@ pub(super) async fn list_expense_review_queue(
                        ORDER BY event.created_at DESC, event.id DESC
                        LIMIT 1
                    ) reversal ON true
+                   WHERE NOT EXISTS (
+                  SELECT 1 FROM concierge_expense_submissions correction
+                  WHERE correction.replaces_submission_id = submission.id
+              )
                    ORDER BY CASE
                                 WHEN reversal.id IS NOT NULL THEN 3
                                 WHEN initial.action = 'posted' THEN 1
@@ -513,10 +525,14 @@ pub(super) async fn list_expenses(
     let ids = match sqlx::query_as::<_, (Uuid, Option<Uuid>, Option<Uuid>)>(
         r#"SELECT submission.id, submission.concierge_service_id, submission.task_id
            FROM concierge_expense_submissions submission
-           WHERE submission.concierge_service_id = $1
+           WHERE (submission.concierge_service_id = $1
               OR submission.task_id IN (
                   SELECT task.id FROM tasks task
                   WHERE task.concierge_service_id = $1 AND task.deleted_at IS NULL
+              ))
+             AND NOT EXISTS (
+                  SELECT 1 FROM concierge_expense_submissions correction
+                  WHERE correction.replaces_submission_id = submission.id
               )
            ORDER BY submission.created_at DESC, submission.id DESC"#,
     )
@@ -574,9 +590,13 @@ pub(super) async fn list_task_expenses(
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
     let ids = match sqlx::query_scalar::<_, Uuid>(
-        r#"SELECT id FROM concierge_expense_submissions
-           WHERE task_id = $1
-           ORDER BY created_at DESC, id DESC"#,
+        r#"SELECT submission.id FROM concierge_expense_submissions submission
+           WHERE submission.task_id = $1
+             AND NOT EXISTS (
+                  SELECT 1 FROM concierge_expense_submissions correction
+                  WHERE correction.replaces_submission_id = submission.id
+              )
+           ORDER BY submission.created_at DESC, submission.id DESC"#,
     )
     .bind(task_id)
     .fetch_all(&state.db)
@@ -786,7 +806,17 @@ pub(super) async fn list_my_expenses(
                       AND (payout.id IS NOT NULL OR NOT paid.on_clearing),
                       false
                   ) AS reimbursed,
-                  COALESCE(payout.paid_on, paid.last_paid_on) AS last_paid_on
+                  COALESCE(payout.paid_on, paid.last_paid_on) AS last_paid_on,
+                  -- Who bears the cost, once Billing has settled it: a word,
+                  -- never an amount.
+                  CASE
+                      WHEN posted_invoice.id IS NULL OR submission.paid_by = 'patient' THEN NULL
+                      WHEN posted_invoice.invoice_scope = 'company' THEN 'agency'
+                      WHEN receivable.order_service_billed THEN 'patient'
+                      WHEN receivable.remaining_receivable_gross > 0 THEN 'open'
+                      WHEN receivable.allocated_receivable_gross > 0 THEN 'patient'
+                      WHEN receivable.waived_receivable_gross > 0 THEN 'agency'
+                  END AS billing_outcome
            FROM concierge_expense_submissions submission
            LEFT JOIN tasks task ON task.id = submission.task_id
            LEFT JOIN concierge_services service ON service.id = submission.concierge_service_id
@@ -816,6 +846,8 @@ pub(super) async fn list_my_expenses(
            LEFT JOIN external_invoices posted_invoice
              ON posted_invoice.id = initial.external_invoice_id
             AND reversal.id IS NULL
+           LEFT JOIN external_invoice_receivable_balances receivable
+             ON receivable.external_invoice_id = posted_invoice.id
            LEFT JOIN LATERAL (
                SELECT COALESCE(SUM(
                           CASE WHEN payment.transaction_type = 'payment'
@@ -838,6 +870,10 @@ pub(super) async fn list_my_expenses(
            LEFT JOIN concierge_expense_payouts payout
              ON payout.id = concierge_expense_active_payout(submission.id)
            WHERE submission.submitted_by = $1
+             AND NOT EXISTS (
+                  SELECT 1 FROM concierge_expense_submissions correction
+                  WHERE correction.replaces_submission_id = submission.id
+              )
            ORDER BY submission.expense_date DESC, submission.created_at DESC, submission.id DESC"#,
     )
     .bind(auth.user_id)
@@ -902,6 +938,7 @@ pub(super) async fn list_my_expenses(
             "status": status,
             "reimbursed": reimbursed,
             "reimbursed_on": reimbursed_on,
+            "billing_outcome": row.try_get::<Option<String>, _>("billing_outcome").unwrap_or_default(),
             "created_at": row.try_get::<chrono::DateTime<Utc>, _>("created_at").ok(),
         }));
     }

@@ -32,6 +32,8 @@ import {
   calculateConciergeExpenseVatFromGross,
   conciergeExpenseConsequencePreview,
   expenseDecisionReason,
+  expensePayerOf,
+  expenseVatRate,
   moneyStringToMinorUnits,
   purchaseLimitExceededTotal,
   validateConciergeExpenseReceiptFile,
@@ -72,6 +74,8 @@ const copy = {
     vendorManual: "Andere Person manuell eingeben",
     vendorManualPlaceholder: "Name des Partners oder Ausführenden",
     expenseDate: "Belegdatum",
+    correctTitle: "Beleg korrigieren",
+    saveCorrection: "Korrektur speichern",
     net: "Netto",
     vat: "MwSt., %",
     gross: "Brutto",
@@ -127,6 +131,8 @@ const copy = {
     vendorManual: "Другой исполнитель — ввести вручную",
     vendorManualPlaceholder: "Название партнёра или имя исполнителя",
     expenseDate: "Дата чека",
+    correctTitle: "Исправить чек",
+    saveCorrection: "Сохранить исправление",
     net: "Нетто",
     vat: "НДС, %",
     gross: "Брутто",
@@ -217,6 +223,7 @@ export function ConciergeExpenseReceiptDialog({
   progress,
   vendorSuggestions = [],
   workDay = null,
+  correcting = null,
   onOpenChange,
   onSubmit,
   onDownload,
@@ -233,6 +240,8 @@ export function ConciergeExpenseReceiptDialog({
   vendorSuggestions?: Array<{ id: string; value: string; description: string }>;
   /** When the work was done: the receipt starts with this date. */
   workDay?: string | null;
+  /** An own receipt that still waits for the review: the form changes it. */
+  correcting?: ConciergeExpenseItem | null;
   onOpenChange: (open: boolean) => void;
   onSubmit: (input: ConciergeExpenseSubmitInput) => Promise<ConciergeExpenseMutationResponse>;
   onDownload: (item: ConciergeExpenseItem) => Promise<void>;
@@ -254,6 +263,9 @@ export function ConciergeExpenseReceiptDialog({
   const [grossInput, setGrossInput] = useState("");
   const [amountSource, setAmountSource] = useState<"net" | "gross">("net");
   const [vatRate, setVatRate] = useState("19");
+  // The stored sums stand until one of them is typed over: a receipt with two
+  // VAT rates cannot be recalculated from one.
+  const [keptAmounts, setKeptAmounts] = useState<Pick<ConciergeExpenseItem, "amount_net" | "amount_vat" | "amount_gross"> | null>(null);
   const [paidBy, setPaidBy] = useState<ConciergeExpensePayer>("unpaid");
   const [serviceDelivered, setServiceDelivered] = useState(false);
   const [note, setNote] = useState("");
@@ -277,13 +289,13 @@ export function ConciergeExpenseReceiptDialog({
     });
   }, [partners, vendorSuggestions]);
 
-  const amountNet = amountSource === "net"
+  const amountNet = keptAmounts ? keptAmounts.amount_net : amountSource === "net"
     ? netInput
     : calculateConciergeExpenseNetFromGross(grossInput, vatRate);
-  const amountGross = amountSource === "gross"
+  const amountGross = keptAmounts ? keptAmounts.amount_gross : amountSource === "gross"
     ? grossInput
     : calculateConciergeExpenseGross(netInput, vatRate);
-  const amountVat = amountSource === "gross"
+  const amountVat = keptAmounts ? keptAmounts.amount_vat : amountSource === "gross"
     ? calculateConciergeExpenseVatFromGross(grossInput, vatRate)
     : calculateConciergeExpenseVat(netInput, vatRate);
   const consequence = conciergeExpenseConsequencePreview(paidBy === "submitter" || paidBy === "advance" ? "agency" : paidBy, serviceDelivered, amountGross);
@@ -298,13 +310,14 @@ export function ConciergeExpenseReceiptDialog({
     && grossMinor !== null
     && grossMinor > 0
     && netMinor + vatMinor === grossMinor;
+  const keepsFile = Boolean(correcting?.receipt) && !file && !documentMissing;
   const canSubmit = Boolean(
       service &&
       context &&
       vendor.trim() &&
       expenseDate &&
       !expenseDateRefused &&
-      (documentMissing || (file && !validateConciergeExpenseReceiptFile(file))) &&
+      (documentMissing || keepsFile || (file && !validateConciergeExpenseReceiptFile(file))) &&
       validMoney &&
       !submitting,
   );
@@ -325,13 +338,15 @@ export function ConciergeExpenseReceiptDialog({
       activeServiceIdRef.current = null;
       return;
     }
-    if (activeServiceIdRef.current === service.id) return;
-    activeServiceIdRef.current = service.id;
+    const subject = correcting ? `${service.id}:${correcting.id}` : service.id;
+    if (activeServiceIdRef.current === subject) return;
+    activeServiceIdRef.current = subject;
     requestIdRef.current = crypto.randomUUID();
     setFile(null);
-    setDocumentMissing(false);
+    setDocumentMissing(Boolean(correcting) && !correcting?.receipt);
     setFileError(null);
-    const initialVendor = service.provider_name || service.vendor_name || "";
+    setKeptAmounts(correcting);
+    const initialVendor = correcting?.vendor || service.provider_name || service.vendor_name || "";
     setVendor(initialVendor);
     setVendorMode(
       initialVendor && vendorOptions.some((suggestion) => suggestion.value === initialVendor)
@@ -340,16 +355,16 @@ export function ConciergeExpenseReceiptDialog({
           ? "manual"
           : "suggestion",
     );
-    setExpenseDate(receiptDateOf(workDay, todayInputValue()));
-    setNetInput("");
-    setGrossInput("");
-    setAmountSource("net");
-    setVatRate("19");
-    setPaidBy("unpaid");
-    setServiceDelivered(service.status === "completed");
-    setNote("");
+    setExpenseDate(correcting?.expense_date || receiptDateOf(workDay, todayInputValue()));
+    setNetInput(correcting ? moneyInputText(correcting.amount_net) : "");
+    setGrossInput(correcting ? moneyInputText(correcting.amount_gross) : "");
+    setAmountSource(correcting ? "gross" : "net");
+    setVatRate(correcting ? String(expenseVatRate(correcting) ?? "") : "19");
+    setPaidBy(correcting ? expensePayerOf(correcting) : "unpaid");
+    setServiceDelivered(correcting ? correcting.service_delivered : service.status === "completed");
+    setNote(correcting?.note ?? "");
     setFormError("");
-  }, [open, service, vendorOptions, workDay]);
+  }, [correcting, open, service, vendorOptions, workDay]);
 
   function chooseFile(event: ChangeEvent<HTMLInputElement>) {
     const next = event.target.files?.[0] ?? null;
@@ -371,7 +386,7 @@ export function ConciergeExpenseReceiptDialog({
       setFormError("");
       return;
     }
-    const validation = documentMissing ? null : validateConciergeExpenseReceiptFile(file);
+    const validation = documentMissing || keepsFile ? null : validateConciergeExpenseReceiptFile(file);
     if (validation || !service || !context || !canSubmit) {
       setFileError(validation);
       setFormError(labels.incomplete);
@@ -430,7 +445,7 @@ export function ConciergeExpenseReceiptDialog({
       <DialogContent className={conciergeDialogContentClassName}>
         <ConciergeDialogHeader
           icon={ReceiptText}
-          title={labels.title}
+          title={correcting ? labels.correctTitle : labels.title}
           meta={<Badge variant="outline" className="rounded-full font-mono text-[10px]">{service.patient_pid}</Badge>}
         />
 
@@ -483,6 +498,7 @@ export function ConciergeExpenseReceiptDialog({
                       />
                       <span className="font-medium text-foreground">{labels.documentMissing}</span>
                     </label>
+                    {keepsFile ? <p className="mt-2 min-w-0 truncate rounded-lg bg-muted/30 px-3 py-2 text-xs font-medium text-foreground" title={correcting?.receipt?.original_filename ?? undefined}>{correcting?.receipt?.original_filename}</p> : null}
                     {file && previewUrl ? (
                       <div className="mt-2 overflow-hidden rounded-lg bg-muted/20">
                         {file.type.startsWith("image/") ? (
@@ -586,20 +602,20 @@ export function ConciergeExpenseReceiptDialog({
                       </ConciergeField>
                       <ConciergeField label={labels.expenseDate}><GuardedDateInput value={expenseDate} max={todayInputValue()} required onRefusedChange={setExpenseDateRefused} onChange={(event) => setExpenseDate(event.target.value)} /></ConciergeField>
                       <ConciergeField label={labels.currency}><Input readOnly value={currency} /></ConciergeField>
-                      <ConciergeField label={labels.net}><Input inputMode="decimal" placeholder="0,00" value={amountSource === "net" ? netInput : moneyInputText(amountNet)} required onChange={(event) => { setAmountSource("net"); setNetInput(event.target.value); }} /></ConciergeField>
+                      <ConciergeField label={labels.net}><Input inputMode="decimal" placeholder="0,00" value={amountSource === "net" ? netInput : moneyInputText(amountNet)} required onChange={(event) => { setKeptAmounts(null); setAmountSource("net"); setNetInput(event.target.value); }} /></ConciergeField>
                       <ConciergeField label={labels.vat}>
                         <div className="relative">
-                          <Input className="pr-8" inputMode="decimal" placeholder="19" value={vatRate} required onChange={(event) => setVatRate(event.target.value)} />
+                          <Input className="pr-8" inputMode="decimal" placeholder={keptAmounts && !vatRate ? "—" : "19"} value={vatRate} required={!keptAmounts} onChange={(event) => { setKeptAmounts(null); setVatRate(event.target.value); }} />
                           <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground">%</span>
                         </div>
                       </ConciergeField>
-                      <ConciergeField label={labels.gross} className="sm:col-span-2"><Input inputMode="decimal" value={amountSource === "gross" ? grossInput : moneyInputText(amountGross)} placeholder="0,00" required onChange={(event) => { setAmountSource("gross"); setGrossInput(event.target.value); }} /></ConciergeField>
+                      <ConciergeField label={labels.gross} className="sm:col-span-2"><Input inputMode="decimal" value={amountSource === "gross" ? grossInput : moneyInputText(amountGross)} placeholder="0,00" required onChange={(event) => { setKeptAmounts(null); setAmountSource("gross"); setGrossInput(event.target.value); }} /></ConciergeField>
                       <ConciergeField label={labels.paidBy} className="sm:col-span-2">
                         <NativeComboboxSelect className={selectClass} value={paidBy} onChange={(event) => setPaidBy(event.target.value as ConciergeExpensePayer)}>
                           <option value="patient">{labels.paidPatient}</option>
                           <option value="agency">{labels.paidAgency}</option>
                           <option value="submitter">{labels.paidSelf}</option>
-                          {ownAdvance ? <option value="advance">{labels.paidAdvance} · {formatMoney(ownAdvance.balance, currency)}</option> : null}
+                          {ownAdvance || paidBy === "advance" ? <option value="advance">{labels.paidAdvance}{ownAdvance ? ` · ${formatMoney(ownAdvance.balance, currency)}` : ""}</option> : null}
                           <option value="unpaid">{labels.unpaid}</option>
                         </NativeComboboxSelect>
                       </ConciergeField>
@@ -647,7 +663,7 @@ export function ConciergeExpenseReceiptDialog({
           </ConciergeDialogBody>
           <div className="flex flex-col-reverse gap-2 border-t border-border/70 bg-card px-3 pt-2.5 pb-[max(0.625rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:flex-row sm:items-center sm:justify-end">
             <Button type="button" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>{labels.cancel}</Button>
-            <Button type="submit" disabled={submitting || loading || !context}>{submitting ? <LoaderCircle className="animate-spin" /> : <Upload />}{submitting ? labels.submitting : labels.submit}</Button>
+            <Button type="submit" disabled={submitting || loading || !context}>{submitting ? <LoaderCircle className="animate-spin" /> : <Upload />}{submitting ? labels.submitting : correcting ? labels.saveCorrection : labels.submit}</Button>
           </div>
         </form>
       </DialogContent>

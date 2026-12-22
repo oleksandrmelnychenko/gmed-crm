@@ -107,6 +107,8 @@ const copy = {
     unavailable: "Die Aufgabe wurde gelöscht oder ist nicht mehr verfügbar.",
     children: "Unteraufgaben und Termine",
     vat: "MwSt.",
+    correctExpense: "Beleg korrigieren",
+    corrected: "Korrigiert",
     paidSelf: "Selbst bezahlt",
     paidByPerson: "Ausgelegt von",
     paidFromAdvance: "Aus GMED-Vorschuss",
@@ -226,6 +228,8 @@ const copy = {
     unavailable: "Задача удалена или больше недоступна.",
     children: "Подзадачи и события",
     vat: "НДС",
+    correctExpense: "Исправить чек",
+    corrected: "Исправлен",
     paidSelf: "Оплатил сам",
     paidByPerson: "Оплатил сотрудник",
     paidFromAdvance: "Из выданных GMED",
@@ -548,6 +552,7 @@ export function ConciergeTaskDetailDialog({
   const [expenseLoading, setExpenseLoading] = useState(false);
   const [expenseError, setExpenseError] = useState("");
   const [expenseDialogOpen, setExpenseDialogOpen] = useState(false);
+  const [correctingExpense, setCorrectingExpense] = useState<ConciergeExpenseItem | null>(null);
   const [workLogOpen, setWorkLogOpen] = useState(false);
   const [finishingStatus, setFinishingStatus] = useState<string | null>(null);
   const [submittingExpense, setSubmittingExpense] = useState(false);
@@ -1088,10 +1093,11 @@ export function ConciergeTaskDetailDialog({
         taskId,
         input,
         setExpenseProgress,
+        correctingExpense?.id ?? null,
       );
       setExpenseItems((current) => [
         response.item,
-        ...current.filter((item) => item.id !== response.item.id),
+        ...current.filter((item) => item.id !== response.item.id && item.id !== correctingExpense?.id),
       ]);
       clearApiCache(`/tasks/${taskId}/expenses`);
       onChanged();
@@ -1314,7 +1320,7 @@ export function ConciergeTaskDetailDialog({
                       size="sm"
                       className="h-8"
                       disabled={expenseLoading || submittingExpense || !expenseSubject || Boolean(detail.item.archived_at)}
-                      onClick={() => setExpenseDialogOpen(true)}
+                      onClick={() => { setCorrectingExpense(null); setExpenseDialogOpen(true); }}
                     >
                       {expenseLoading ? <LoaderCircle className="animate-spin" /> : <ReceiptText />}
                       {labels.addExpense}
@@ -1345,7 +1351,7 @@ export function ConciergeTaskDetailDialog({
                               </Badge>
                             </div>
                             <p className="mt-1 text-xs text-muted-foreground">
-                              {dateOnly(item.expense_date)} · {expensePayerText(item)} · {expenseVatText(item)}
+                              {dateOnly(item.expense_date)} · {expensePayerText(item)} · {expenseVatText(item)}{item.corrected ? ` · ${labels.corrected}` : ""}
                             </p>
                             {expenseDecisionReason(item) ? (
                               <p className="mt-1 whitespace-pre-wrap break-words text-xs text-foreground" data-testid="task-expense-decision-reason">
@@ -1355,6 +1361,9 @@ export function ConciergeTaskDetailDialog({
                           </div>
                           <div className="flex shrink-0 flex-wrap items-center gap-2">
                           <span className="money mr-1 text-sm font-semibold text-foreground">{expenseMoney(item.amount_gross, item.currency)}</span>
+                          {item.status === "pending_review" && item.submitted_by.id === user?.id && !detail.item.archived_at ? (
+                            <Button type="button" size="icon-sm" variant="outline" className="size-8 pointer-coarse:size-10" aria-label={labels.correctExpense} title={labels.correctExpense} disabled={expenseLoading || submittingExpense || !expenseSubject} onClick={() => { setCorrectingExpense(item); setExpenseDialogOpen(true); }}><Pencil /></Button>
+                          ) : null}
                           {item.receipt ? (
                             <Button
                               type="button"
@@ -1631,6 +1640,7 @@ export function ConciergeTaskDetailDialog({
         error={expenseError}
         submitting={submittingExpense}
         progress={expenseProgress}
+        correcting={correctingExpense}
         workDay={isoToBerlinLocalInput(detail?.item.starts_at ?? detail?.item.due_at ?? null)}
         vendorSuggestions={[
           ...(detail?.item.provider_name ? [{

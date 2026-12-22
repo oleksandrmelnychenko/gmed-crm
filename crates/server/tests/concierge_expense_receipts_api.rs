@@ -4411,3 +4411,140 @@ async fn an_advance_pays_receipts_and_a_dearer_purchase_is_marked_not_refused() 
         assert!(row["task_receipts_total"].is_null(), "{row}");
     }
 }
+
+#[tokio::test]
+async fn an_author_corrects_a_receipt_only_until_it_is_reviewed() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(&context.pool, "concierge", &format!("correct-{tag}")).await;
+    let other_id = seed_user(&context.pool, "concierge", &format!("other-{tag}")).await;
+    let (_, _, service_id, _, _) =
+        seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
+    let task_id = linked_task_id(&context.pool, service_id).await;
+    let own = auth_header(concierge_id, "concierge");
+    let ceo = auth_header(context.admin_id, "ceo");
+    let day = gmed_server::app_time::today() - Duration::days(5);
+
+    let (status, first) = submit_fixture_expense(
+        &context.app,
+        &own,
+        service_id,
+        Uuid::new_v4(),
+        "submitter",
+        true,
+        day,
+        &tag,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let first_id = first["item"]["id"].as_str().unwrap().to_string();
+    let correct = |id: &str| format!("/api/v1/tasks/{task_id}/expenses/{id}/correct");
+    let mut fields = submission_fields(Uuid::new_v4(), "submitter", true, day - Duration::days(1));
+    for (name, value) in &mut fields {
+        match name.as_str() {
+            "amount_net" => *value = "10.00".to_string(),
+            "amount_vat" => *value = "1.90".to_string(),
+            "amount_gross" => *value = "11.90".to_string(),
+            _ => {}
+        }
+    }
+
+    // Nobody but the author, the CEO included.
+    for stranger in [&auth_header(other_id, "concierge"), &ceo] {
+        let (status, body) =
+            multipart_fields_request(&context.app, &correct(&first_id), stranger, &fields).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+
+    // Without a new file the receipt keeps its own; a repeat adds nothing.
+    let (status, second) =
+        multipart_fields_request(&context.app, &correct(&first_id), &own, &fields).await;
+    assert_eq!(status, StatusCode::CREATED, "{second}");
+    let second_id = second["item"]["id"].as_str().unwrap().to_string();
+    assert_ne!(second_id, first_id);
+    assert_eq!(second["item"]["amount_gross"], json!("11.90"));
+    assert_eq!(second["item"]["paid_by_submitter"], json!(true));
+    assert_eq!(second["item"]["corrected"], json!(true));
+    assert_eq!(
+        second["item"]["receipt"]["document_id"],
+        first["item"]["receipt"]["document_id"]
+    );
+    let (status, replay) =
+        multipart_fields_request(&context.app, &correct(&first_id), &own, &fields).await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+    assert_eq!(replay["item"]["id"], json!(second_id));
+
+    // Only the corrected receipt is listed and counted, for both sides.
+    let (_, listed) = json_request(
+        &context.app,
+        "GET",
+        &format!("/api/v1/tasks/{task_id}/expenses"),
+        &ceo,
+        None,
+    )
+    .await;
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed["items"][0]["id"], json!(second_id));
+    let (_, mine) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expenses/mine",
+        &own,
+        None,
+    )
+    .await;
+    assert_eq!(mine["items"].as_array().unwrap().len(), 1, "{mine}");
+    assert_eq!(mine["totals"][0]["spent_own"], json!("11.90"));
+    assert_eq!(mine["items"][0]["billing_outcome"], json!(null));
+    let total: rust_decimal::Decimal =
+        sqlx::query_scalar("SELECT concierge_task_receipts_total($1)")
+            .bind(task_id)
+            .fetch_one(&context.pool)
+            .await
+            .unwrap();
+    assert_eq!(total.to_string(), "11.90");
+
+    // The replaced receipt is closed: neither booked nor corrected again.
+    let post = |id: &str| format!("/api/v1/tasks/{task_id}/expenses/{id}/post");
+    let booking = |request_id: Uuid| json!({ "request_id": request_id });
+    let (status, body) = json_request(
+        &context.app,
+        "POST",
+        &post(&first_id),
+        &ceo,
+        Some(booking(Uuid::new_v4())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    fields[0].1 = Uuid::new_v4().to_string();
+    let (status, body) =
+        multipart_fields_request(&context.app, &correct(&first_id), &own, &fields).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // Once booked, the receipt is final and names who bears the cost.
+    let (status, body) = json_request(
+        &context.app,
+        "POST",
+        &post(&second_id),
+        &ceo,
+        Some(booking(Uuid::new_v4())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    fields[0].1 = Uuid::new_v4().to_string();
+    let (status, body) =
+        multipart_fields_request(&context.app, &correct(&second_id), &own, &fields).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], json!("concierge_expense_already_reviewed"));
+    let (_, mine) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expenses/mine",
+        &own,
+        None,
+    )
+    .await;
+    assert_eq!(mine["items"][0]["billing_outcome"], json!("open"), "{mine}");
+}

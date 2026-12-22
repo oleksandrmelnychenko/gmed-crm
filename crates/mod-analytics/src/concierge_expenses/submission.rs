@@ -1,5 +1,8 @@
 use super::*;
 
+/// Closes a receipt its author corrected; the lists leave it out.
+const CORRECTED_REASON: &str = "Vom Einreicher korrigiert";
+
 pub(super) async fn linked_expense_order_id(
     state: &AppState,
     service_id: Option<Uuid>,
@@ -161,6 +164,7 @@ pub(super) async fn submit_expense<D: ConciergeExpensesDeps>(
         state,
         auth,
         ExpenseScope::Service(service_id),
+        None,
         multipart,
         deps,
     )
@@ -174,13 +178,102 @@ pub(super) async fn submit_task_expense<D: ConciergeExpensesDeps>(
     multipart: Multipart,
     deps: D,
 ) -> Response {
-    submit_expense_for_scope(state, auth, ExpenseScope::Task(task_id), multipart, deps).await
+    submit_expense_for_scope(
+        state,
+        auth,
+        ExpenseScope::Task(task_id),
+        None,
+        multipart,
+        deps,
+    )
+    .await
+}
+
+/// The author corrects a receipt that still waits for the review. The record
+/// itself is append-only: the correction is a receipt of its own that names
+/// the one it replaces, and the replaced one is closed in the same step. Sent
+/// without a file it keeps the file and the order of the replaced receipt.
+pub(super) async fn correct_task_expense<D: ConciergeExpensesDeps>(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((task_id, expense_id)): Path<(Uuid, Uuid)>,
+    multipart: Multipart,
+    deps: D,
+) -> Response {
+    submit_expense_for_scope(
+        state,
+        auth,
+        ExpenseScope::Task(task_id),
+        Some(expense_id),
+        multipart,
+        deps,
+    )
+    .await
+}
+
+struct ReplacedReceipt {
+    concierge_service_id: Option<Uuid>,
+    order_id: Option<Uuid>,
+    order_leistung_id: Option<Uuid>,
+    document_id: Option<Uuid>,
+    sha256: Option<String>,
+}
+
+/// Locks the receipt to correct: the author's own one, not reviewed and not
+/// corrected before.
+async fn lock_replaced_receipt(
+    transaction: &mut Transaction<'_, Postgres>,
+    task_id: Uuid,
+    expense_id: Uuid,
+    author: Uuid,
+) -> Result<ReplacedReceipt, Response> {
+    let failed = |error: sqlx::Error| {
+        tracing::error!(error = %error, expense_id = %expense_id, "lock receipt to correct");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to submit expense",
+        )
+    };
+    let row = sqlx::query(
+        r#"SELECT concierge_service_id, order_id, order_leistung_id,
+                  receipt_document_id, receipt_sha256, submitted_by
+           FROM concierge_expense_submissions
+           WHERE id = $1 AND task_id = $2
+           FOR UPDATE"#,
+    )
+    .bind(expense_id)
+    .bind(task_id)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(failed)?
+    .ok_or_else(|| err(StatusCode::NOT_FOUND, "Expense not found"))?;
+    if row.try_get::<Uuid, _>("submitted_by").ok() != Some(author) {
+        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+    }
+    if has_initial_review(transaction, expense_id).await? {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "concierge_expense_already_reviewed",
+                "message": "Expense was already reviewed",
+            })),
+        )
+            .into_response());
+    }
+    Ok(ReplacedReceipt {
+        concierge_service_id: row.try_get("concierge_service_id").map_err(failed)?,
+        order_id: row.try_get("order_id").map_err(failed)?,
+        order_leistung_id: row.try_get("order_leistung_id").map_err(failed)?,
+        document_id: row.try_get("receipt_document_id").map_err(failed)?,
+        sha256: row.try_get("receipt_sha256").map_err(failed)?,
+    })
 }
 
 pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
     state: AppState,
     auth: AuthUser,
     scope: ExpenseScope,
+    replaces: Option<Uuid>,
     multipart: Multipart,
     deps: D,
 ) -> Response {
@@ -361,6 +454,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
                 sha256,
             })
         }
+        (false, _) if replaces.is_some() => None,
         (false, _) => {
             return err(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -369,6 +463,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
         }
     };
     let receipt_sha256 = receipt.as_ref().map(|value| value.sha256.as_str());
+    let keeps_file = replaces.is_some() && !document_missing && receipt.is_none();
     let mut payload_value = json!({
         "concierge_service_id": scope.service_id(),
         "task_id": scope.task_id(),
@@ -391,6 +486,9 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
     });
     if from_advance {
         payload_value["from_advance"] = json!(true);
+    }
+    if let Some(replaced_id) = replaces {
+        payload_value["replaces"] = json!(replaced_id);
     }
     let payload_hash = hash_json(&payload_value);
 
@@ -478,14 +576,43 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
         .await;
     }
 
+    let replaced = match replaces {
+        Some(replaced_id) => {
+            match lock_replaced_receipt(&mut transaction, task_id, replaced_id, auth.user_id).await
+            {
+                Ok(value) => Some(value),
+                Err(response) => return response,
+            }
+        }
+        None => None,
+    };
+    if keeps_file
+        && replaced
+            .as_ref()
+            .is_some_and(|value| value.document_id.is_none())
+    {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "receipt file is required unless document_missing is true",
+        );
+    }
+    if let Some(replaced) = replaced.as_ref() {
+        // The kept file is bound to this order.
+        input.order_id = replaced.order_id;
+        input.order_leistung_id = replaced.order_leistung_id;
+    }
+
     if let Some(receipt_sha256) = receipt_sha256 {
         let duplicate_result = sqlx::query_scalar::<_, Uuid>(
             r#"SELECT id FROM concierge_expense_submissions
                WHERE task_id = $1 AND receipt_sha256 = $2
+                 AND id IS DISTINCT FROM $3
+               LIMIT 1
                FOR UPDATE"#,
         )
         .bind(task_id)
         .bind(receipt_sha256)
+        .bind(replaces)
         .fetch_optional(&mut *transaction)
         .await;
         let duplicate_receipt = match duplicate_result {
@@ -510,7 +637,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
         }
     }
 
-    if input.order_id.is_none() {
+    if input.order_id.is_none() && replaced.is_none() {
         input.order_id = match sqlx::query_scalar::<_, Uuid>(
             r#"SELECT linked_order.id
                FROM tasks task
@@ -658,8 +785,15 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save receipt");
         }
         Some(document_id)
+    } else if keeps_file {
+        replaced.as_ref().and_then(|value| value.document_id)
     } else {
         None
+    };
+    let stored_sha256 = if keeps_file {
+        replaced.as_ref().and_then(|value| value.sha256.clone())
+    } else {
+        receipt_sha256.map(ToOwned::to_owned)
     };
 
     let expense_insert = sqlx::query(
@@ -668,17 +802,21 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
                order_leistung_id, receipt_document_id, vendor_name, expense_date,
                amount_net, amount_vat, amount_gross, currency, paid_by,
                service_delivered, note, payload_hash, receipt_sha256,
-               submitted_by, paid_by_submitter, from_advance
+               submitted_by, paid_by_submitter, from_advance, replaces_submission_id
            ) VALUES (
                $1, $2, $3, $4, $5, $6,
                $7, $8, $9, $10,
                $11, $12, $13, $14, $15,
                $16, $17, $18, $19,
-               $20, $21, $22
+               $20, $21, $22, $23
            )"#,
     )
     .bind(expense_id)
-    .bind(scope.service_id())
+    .bind(
+        replaced
+            .as_ref()
+            .map_or(scope.service_id(), |value| value.concierge_service_id),
+    )
     .bind(task_id)
     .bind(request_id)
     .bind(patient_id)
@@ -695,10 +833,11 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
     .bind(service_delivered)
     .bind(input.note.as_deref())
     .bind(&payload_hash)
-    .bind(receipt_sha256)
+    .bind(stored_sha256)
     .bind(auth.user_id)
     .bind(paid_by_submitter)
     .bind(from_advance)
+    .bind(replaces)
     .execute(&mut *transaction)
     .await;
     if let Err(error) = expense_insert {
@@ -707,6 +846,30 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
             deps.remove_document_blob(storage_key).await;
         }
         return err(StatusCode::CONFLICT, "Expense submission was rejected");
+    }
+    if let Some(replaced_id) = replaces
+        && let Err(error) = sqlx::query(
+            r#"INSERT INTO concierge_expense_review_events (
+                   id, expense_id, request_id, action, reason, payload_hash, decided_by
+               ) VALUES ($1, $2, $3, 'rejected', $4, $5, $6)"#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(replaced_id)
+        .bind(request_id)
+        .bind(CORRECTED_REASON)
+        .bind(&payload_hash)
+        .bind(auth.user_id)
+        .execute(&mut *transaction)
+        .await
+    {
+        tracing::error!(error = %error, expense_id = %replaced_id, "close corrected receipt");
+        if let Some(storage_key) = stored_blob_key.as_deref() {
+            deps.remove_document_blob(storage_key).await;
+        }
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to submit expense",
+        );
     }
     let notification_deliveries = match insert_finance_review_notifications(
         &mut transaction,
@@ -733,7 +896,11 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
     if let Err(error) = audit::write_in_transaction(
         &mut transaction,
         &audit::domain_event(
-            "submit_concierge_expense_receipt",
+            if replaces.is_some() {
+                "correct_concierge_expense_receipt"
+            } else {
+                "submit_concierge_expense_receipt"
+            },
             Some(auth.user_id),
             "concierge_expense",
             Some(expense_id),
@@ -748,6 +915,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
                 "currency": currency,
                 "paid_by": paid_by,
                 "from_advance": from_advance,
+                "replaces_expense_id": replaces,
                 "status": "pending_review",
             }),
         ),
