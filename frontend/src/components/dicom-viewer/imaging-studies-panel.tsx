@@ -215,6 +215,7 @@ export function ImagingStudiesPanel({
           detail: [item.modality, item.body_part, `${text.images}: ${item.instance_ids.length}`]
             .filter(Boolean)
             .join(" · "),
+          modality: item.modality,
           imageIds: item.instance_ids.map((id) => dicomImageId(imagingInstanceUrl(id))),
         }));
       setViewer({ title: studyTitle(study), series });
@@ -255,6 +256,8 @@ export function ImagingStudiesPanel({
   };
 
   const uploadState = uploadPhase && "state" in uploadPhase ? uploadPhase.state : null;
+  // Read is not yet sent: the last batch is still on its way at the end of the files.
+  const uploadPercent = Math.min(uploadPhase?.step === "done" ? 100 : 99, Math.round((uploadState?.read ?? 0) * 100));
   const nothingFound =
     uploadPhase?.step === "done" && uploadPhase.state.stored + uploadPhase.state.duplicates === 0;
 
@@ -426,12 +429,12 @@ export function ImagingStudiesPanel({
                       role="progressbar"
                       aria-valuemin={0}
                       aria-valuemax={100}
-                      aria-valuenow={Math.round(uploadState.read * 100)}
+                      aria-valuenow={uploadPercent}
                       className="h-1.5 overflow-hidden rounded-full bg-muted"
                     >
                       <div
                         className="h-full rounded-full bg-primary transition-[width]"
-                        style={{ width: `${Math.round(uploadState.read * 100)}%` }}
+                        style={{ width: `${uploadPercent}%` }}
                       />
                     </div>
                   </div>

@@ -26,13 +26,15 @@ async function initialise(): Promise<DicomRuntime> {
     import("@cornerstonejs/dicom-image-loader"),
   ]);
   await core.init();
+  // Decoded images of one long series; the library's own limit is larger than a phone has.
+  core.cache.setMaxCacheSize((navigator.maxTouchPoints > 0 && window.innerWidth < 1024 ? 384 : 1024) * 1024 * 1024);
   loader.init({
     maxWebWorkers: Math.max(1, Math.min(MAX_DECODE_WORKERS, Math.floor((navigator.hardwareConcurrency || 2) / 2))),
     beforeSend: async () => headerProvider(),
   });
   await tools.init();
   // Viewing only: no measuring or annotation tools are registered on purpose.
-  for (const tool of [tools.WindowLevelTool, tools.PanTool, tools.ZoomTool, tools.StackScrollTool]) {
+  for (const tool of [tools.WindowLevelTool, tools.PanTool, tools.ZoomTool]) {
     tools.addTool(tool);
   }
   return { core, tools };
