@@ -27,6 +27,8 @@ function expenseFormData(input: ConciergeExpenseSubmitInput) {
   form.set("amount_gross", input.amountGross);
   form.set("currency", input.currency);
   form.set("paid_by", input.paidBy);
+  // The patient has paid already: nobody is left to bill.
+  if (input.billingSuggestion && input.paidBy !== "patient") form.set("billing_suggestion", input.billingSuggestion);
   form.set("service_delivered", String(input.serviceDelivered));
   form.set("document_missing", String(input.documentMissing));
   if (input.note) form.set("note", input.note);

@@ -4609,3 +4609,78 @@ async fn a_mixed_up_photo_is_free_again_once_the_receipt_was_corrected() {
         assert_eq!(status, StatusCode::CONFLICT, "{photo}: {body}");
     }
 }
+
+#[tokio::test]
+async fn a_billing_suggestion_reaches_finance_and_decides_nothing() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(&context.pool, "concierge", &format!("suggest-{tag}")).await;
+    let billing_id = seed_user(&context.pool, "billing", &format!("suggest-{tag}")).await;
+    let (_, _, service_id, _, _) =
+        seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
+    let task_id = linked_task_id(&context.pool, service_id).await;
+    let own = auth_header(concierge_id, "concierge");
+    let billing = auth_header(billing_id, "billing");
+    let path = format!("/api/v1/tasks/{task_id}/expenses");
+    let day = gmed_server::app_time::today();
+    let send = async |paid_by: &str, suggestion: &str| {
+        let mut fields = submission_fields(Uuid::new_v4(), paid_by, true, day);
+        fields.push(("document_missing".to_string(), "true".to_string()));
+        fields.push(("billing_suggestion".to_string(), suggestion.to_string()));
+        multipart_fields_request(&context.app, &path, &own, &fields).await
+    };
+
+    let (status, body) = send("submitter", "company").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    // The patient paid himself: there is nothing to propose.
+    let (status, body) = send("patient", "agency").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["item"]["billing_suggestion"], json!(null));
+    let (status, body) = send("submitter", "agency").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let expense_id = body["item"]["id"].as_str().unwrap().to_string();
+
+    let (_, queue) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expenses?page_size=100",
+        &billing,
+        None,
+    )
+    .await;
+    let row = queue["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == json!(expense_id))
+        .unwrap();
+    assert_eq!(row["billing_suggestion"], json!("agency"));
+
+    // Approved like any other: who bears it stays open until Billing says so.
+    let (status, posted) = json_request(
+        &context.app,
+        "POST",
+        &format!("{path}/{expense_id}/post"),
+        &billing,
+        Some(json!({ "request_id": Uuid::new_v4() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+    let (_, mine) = json_request(
+        &context.app,
+        "GET",
+        "/api/v1/concierge-expenses/mine",
+        &own,
+        None,
+    )
+    .await;
+    let own_row = mine["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == json!(expense_id))
+        .unwrap();
+    assert_eq!(own_row["billing_outcome"], json!("open"), "{own_row}");
+}

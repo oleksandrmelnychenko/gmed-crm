@@ -51,6 +51,7 @@ import {
   ConciergeProfileDialogSection,
   conciergeDialogContentClassName,
 } from "./dialog-layout";
+import { BillingSuggestionChoice, type BillingSuggestion } from "./billing-suggestion";
 import { ChosenFilePreview } from "./file-preview";
 import { receiptDateOf } from "./quick-expense-model";
 
@@ -267,6 +268,7 @@ export function ConciergeExpenseReceiptDialog({
   const [vatRate, setVatRate] = useState("19");
   // The stored sums stand until one of them is typed over: a receipt with two
   // VAT rates cannot be recalculated from one.
+  const [suggestion, setSuggestion] = useState<BillingSuggestion | null>(null);
   const [storedFileRemoved, setStoredFileRemoved] = useState(false);
   const [keptAmounts, setKeptAmounts] = useState<Pick<ConciergeExpenseItem, "amount_net" | "amount_vat" | "amount_gross"> | null>(null);
   const [paidBy, setPaidBy] = useState<ConciergeExpensePayer>("unpaid");
@@ -340,6 +342,7 @@ export function ConciergeExpenseReceiptDialog({
     setFileError(null);
     setKeptAmounts(correcting);
     setStoredFileRemoved(false);
+    setSuggestion(correcting?.billing_suggestion ?? null);
     const ownName = correcting && correcting.vendor.trim() === correcting.submitted_by.display_name?.trim();
     const initialVendor = ownName ? "" : correcting?.vendor || service.provider_name || service.vendor_name || "";
     setVendor(initialVendor);
@@ -402,6 +405,7 @@ export function ConciergeExpenseReceiptDialog({
         amountGross: normalizeMoneyInput(amountGross) ?? amountGross,
         currency,
         paidBy,
+        billingSuggestion: suggestion,
         serviceDelivered,
         note: note.trim() || null,
         documentMissing,
@@ -606,6 +610,7 @@ export function ConciergeExpenseReceiptDialog({
                           <option value="unpaid">{labels.unpaid}</option>
                         </NativeComboboxSelect>
                       </ConciergeField>
+                      {paidBy === "patient" ? null : <BillingSuggestionChoice className="sm:col-span-2" value={suggestion} lang={lang} disabled={submitting} onChange={setSuggestion} />}
                       {overLimitTotal && context?.purchase ? (
                         <p role="status" data-testid="receipt-over-limit" className="flex items-start gap-2 rounded-lg sm:col-span-2 border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
                           <AlertCircle className="size-4 shrink-0" />

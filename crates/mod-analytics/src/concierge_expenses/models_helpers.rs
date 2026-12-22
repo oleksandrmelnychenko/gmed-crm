@@ -67,6 +67,7 @@ pub(super) struct ExpenseMultipart {
     pub(super) amount_gross: Option<Decimal>,
     pub(super) currency: Option<String>,
     pub(super) paid_by: Option<String>,
+    pub(super) billing_suggestion: Option<String>,
     pub(super) service_delivered: Option<bool>,
     pub(super) document_missing: Option<bool>,
     pub(super) note: Option<String>,

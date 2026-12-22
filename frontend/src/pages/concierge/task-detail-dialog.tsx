@@ -97,6 +97,7 @@ import { ConciergeServiceBookingActionById } from "./provider-booking-dialog";
 import { openSubtaskCount, subtaskProgress } from "./task-workflow";
 import { closeOpenSubtasks, completableParentAfterChild, completeParentTask, needsOpenChecklistConfirmation, OpenChecklistCompletionDialog, ParentCloseChoiceDialog, skippedSubtasksNotice, subtaskCloseStatus, ParentCompletionSuggestionDialog, type OpenChecklistRequest, type ParentCloseRequest, type ParentCompletionSuggestion } from "./subtask-flow";
 import { conciergeTaskHistoryDetail, conciergeTaskHistoryEventLabel } from "./task-history";
+import { billingSuggestionCopy } from "./billing-suggestion";
 import { TaskWorkLogDialog } from "./task-work-log-dialog";
 import { taskWorkLogCopy } from "./task-work-log-fields";
 import { TASK_WORK_LOG_DETAIL_KEYS, canRecordTaskWorkLog, formatSpentMinutes, needsWorkReport, taskExpenseTotals } from "./task-work-log-model";
@@ -1355,7 +1356,7 @@ export function ConciergeTaskDetailDialog({
                               </Badge>
                             </div>
                             <p className="mt-1 text-xs text-muted-foreground">
-                              {dateOnly(item.expense_date)} · {expensePayerText(item)} · {expenseVatText(item)}{item.corrected ? ` · ${labels.corrected}` : ""}
+                              {dateOnly(item.expense_date)} · {expensePayerText(item)} · {expenseVatText(item)}{item.billing_suggestion ? ` · ${billingSuggestionCopy[lang].label}: ${billingSuggestionCopy[lang][item.billing_suggestion]}` : ""}{item.corrected ? ` · ${labels.corrected}` : ""}
                             </p>
                             {heading.detail ? <p className="mt-0.5 break-words text-xs text-foreground">{heading.detail}</p> : null}
                             {expenseDecisionReason(item) ? (

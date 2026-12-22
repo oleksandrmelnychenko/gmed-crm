@@ -122,6 +122,18 @@ pub(super) async fn parse_expense_multipart(
             "amount_gross" => input.amount_gross = Some(parse_money(&value, "amount_gross")?),
             "currency" => input.currency = Some(normalize_currency(&value)?),
             "paid_by" => input.paid_by = Some(value.trim().to_ascii_lowercase()),
+            "billing_suggestion" if !value.trim().is_empty() => {
+                input.billing_suggestion = Some(match value.trim() {
+                    "patient" => "patient".to_string(),
+                    "agency" => "agency".to_string(),
+                    _ => {
+                        return Err(err(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "billing_suggestion must be patient or agency",
+                        ));
+                    }
+                })
+            }
             "service_delivered" => {
                 input.service_delivered = Some(match value.trim().to_ascii_lowercase().as_str() {
                     "true" | "1" | "yes" => true,
@@ -378,6 +390,12 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
             );
         }
     };
+    // The author's proposal for Billing; nothing is left to bill once the
+    // patient paid himself.
+    let billing_suggestion = input
+        .billing_suggestion
+        .take()
+        .filter(|_| paid_by != "patient");
     let service_delivered = match input.service_delivered {
         Some(value) => value,
         None => {
@@ -486,6 +504,9 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
     });
     if from_advance {
         payload_value["from_advance"] = json!(true);
+    }
+    if let Some(suggestion) = billing_suggestion.as_deref() {
+        payload_value["billing_suggestion"] = json!(suggestion);
     }
     if let Some(replaced_id) = replaces {
         payload_value["replaces"] = json!(replaced_id);
@@ -807,13 +828,14 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
                order_leistung_id, receipt_document_id, vendor_name, expense_date,
                amount_net, amount_vat, amount_gross, currency, paid_by,
                service_delivered, note, payload_hash, receipt_sha256,
-               submitted_by, paid_by_submitter, from_advance, replaces_submission_id
+               submitted_by, paid_by_submitter, from_advance, replaces_submission_id,
+               billing_suggestion
            ) VALUES (
                $1, $2, $3, $4, $5, $6,
                $7, $8, $9, $10,
                $11, $12, $13, $14, $15,
                $16, $17, $18, $19,
-               $20, $21, $22, $23
+               $20, $21, $22, $23, $24
            )"#,
     )
     .bind(expense_id)
@@ -843,6 +865,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
     .bind(paid_by_submitter)
     .bind(from_advance)
     .bind(replaces)
+    .bind(billing_suggestion.as_deref())
     .execute(&mut *transaction)
     .await;
     if let Err(error) = expense_insert {
@@ -921,6 +944,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
                 "paid_by": paid_by,
                 "from_advance": from_advance,
                 "replaces_expense_id": replaces,
+                "billing_suggestion": billing_suggestion,
                 "status": "pending_review",
             }),
         ),

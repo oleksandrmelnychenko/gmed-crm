@@ -9,6 +9,7 @@ const EXPENSE_ITEM_SELECT_SQL: &str = r#"SELECT submission.id, submission.concie
                   submission.paid_by, submission.paid_by_submitter,
                   submission.from_advance,
                   submission.replaces_submission_id IS NOT NULL AS corrected,
+                  submission.billing_suggestion,
                   receipt_task.purchase_limit,
                   CASE WHEN receipt_task.purchase_limit IS NOT NULL
                        THEN concierge_task_receipts_total(receipt_task.id)
@@ -227,6 +228,7 @@ fn expense_item_from_row(
         "paid_by": paid_by,
         "paid_by_submitter": row.try_get::<bool, _>("paid_by_submitter").unwrap_or(false),
         "from_advance": row.try_get::<bool, _>("from_advance").unwrap_or(false),
+        "billing_suggestion": row.try_get::<Option<String>, _>("billing_suggestion").unwrap_or_default(),
         "corrected": row.try_get::<bool, _>("corrected").unwrap_or(false),
         "purchase_limit": row.try_get::<Option<Decimal>, _>("purchase_limit").unwrap_or_default().filter(|_| reads_limit).map(own_expense_money),
         "task_receipts_total": row.try_get::<Option<Decimal>, _>("task_receipts_total").unwrap_or_default().filter(|_| reads_limit).map(own_expense_money),

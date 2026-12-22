@@ -19,6 +19,7 @@ import {
   ConciergeField,
   conciergeDialogContentClassName,
 } from "./dialog-layout";
+import { BillingSuggestionChoice, type BillingSuggestion } from "./billing-suggestion";
 import { ChosenFilePreview } from "./file-preview";
 import { getTaskExpenseContext, getTaskExpenses, uploadTaskExpense } from "./expense-receipt-api";
 import { getMyExpenses } from "./my-expenses-api";
@@ -232,6 +233,7 @@ export function QuickExpenseDialog({
   const [advanceBalance, setAdvanceBalance] = useState<string | null>(null);
   const [vatRate, setVatRate] = useState<QuickExpenseVatRate>("19");
   const [comment, setComment] = useState("");
+  const [suggestion, setSuggestion] = useState<BillingSuggestion | null>(null);
   const [orderChoices, setOrderChoices] = useState<QuickExpenseOrder[]>([]);
   const [orderId, setOrderId] = useState("");
   const [saving, setSaving] = useState(false);
@@ -266,6 +268,7 @@ export function QuickExpenseDialog({
     setAdvanceBalance(null);
     setVatRate("19");
     setComment("");
+    setSuggestion(null);
     setOrderChoices([]);
     setOrderId("");
     setProgress(0);
@@ -471,6 +474,7 @@ export function QuickExpenseDialog({
         amountGross: amounts.gross,
         currency: context.task?.currency || "EUR",
         paidBy,
+        billingSuggestion: suggestion,
         serviceDelivered: true,
         note: comment.trim() || null,
         documentMissing,
@@ -741,6 +745,8 @@ export function QuickExpenseDialog({
                 ))}
               </div>
             </div>
+
+            {paidBy === "patient" ? null : <BillingSuggestionChoice value={suggestion} lang={lang} disabled={locked} onChange={setSuggestion} />}
 
             <ConciergeField label={labels.comment}>
               <textarea

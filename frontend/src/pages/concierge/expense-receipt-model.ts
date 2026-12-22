@@ -1,4 +1,5 @@
 import type { Lang } from "@/lib/i18n";
+import type { BillingSuggestion } from "./billing-suggestion";
 import { normalizeMoneyInput } from "@/lib/money";
 
 export const CONCIERGE_EXPENSE_MAX_FILE_SIZE = 25 * 1024 * 1024;
@@ -47,6 +48,7 @@ export type ConciergeExpenseItem = {
   from_advance?: boolean;
   /** Its author corrected it before the review. */
   corrected?: boolean;
+  billing_suggestion?: BillingSuggestion | null;
   service_delivered: boolean;
   note: string | null;
   receipt: ConciergeExpenseReceipt | null;
@@ -248,6 +250,8 @@ export type ConciergeExpenseSubmitInput = {
   amountGross: string;
   currency: string;
   paidBy: ConciergeExpensePayer;
+  /** Who should bear the cost in the author's view; Billing decides. */
+  billingSuggestion?: BillingSuggestion | null;
   serviceDelivered: boolean;
   note: string | null;
   documentMissing: boolean;

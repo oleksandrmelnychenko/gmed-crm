@@ -8,6 +8,7 @@ import { appDateKey } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 import { formatMoneyAmount, moneyInputMessage } from "@/lib/money";
 
+import { BillingSuggestionChoice, type BillingSuggestion } from "./billing-suggestion";
 import { ConciergeDialogSection, ConciergeField } from "./dialog-layout";
 import { ChosenFilePreview } from "./file-preview";
 import { getTaskExpenseContext, uploadTaskExpense } from "./expense-receipt-api";
@@ -92,6 +93,7 @@ export function useOwnReceipt({ active, patientId, workDay, lang, disabled }: {
   const [balance, setBalance] = useState<string | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [orderId, setOrderId] = useState("");
+  const [suggestion, setSuggestion] = useState<BillingSuggestion | null>(null);
   const [pickedDate, setPickedDate] = useState<string | null>(null);
   const receiptDate = pickedDate ?? receiptDateOf(workDay, appDateKey());
   const started = Boolean(file) || documentMissing || Boolean(gross.trim());
@@ -112,6 +114,7 @@ export function useOwnReceipt({ active, patientId, workDay, lang, disabled }: {
     setOrders([]);
     setOrderId("");
     setPickedDate(null);
+    setSuggestion(null);
     let cancelled = false;
     // Whoever has GMED's money in his hands usually pays with it.
     void getMyExpenses().catch(() => null).then((response) => {
@@ -175,6 +178,7 @@ export function useOwnReceipt({ active, patientId, workDay, lang, disabled }: {
       amountGross: amounts.gross,
       currency,
       paidBy,
+      billingSuggestion: suggestion,
       serviceDelivered: true,
       note: null,
       documentMissing,
@@ -245,6 +249,7 @@ export function useOwnReceipt({ active, patientId, workDay, lang, disabled }: {
                 <Choice key={option.value} active={paidBy === option.value} disabled={disabled} onClick={() => { paidTouchedRef.current = true; setPaidBy(option.value); }}>{labels[option.label]}</Choice>
               ))}
             </Choices>
+            {paidBy === "patient" ? null : <BillingSuggestionChoice value={suggestion} lang={lang} disabled={disabled} onChange={setSuggestion} />}
             <Choices label={own.vat} className="grid-cols-3">
               {QUICK_EXPENSE_VAT_RATES.map((rate) => (
                 <Choice key={rate} active={vatRate === rate} disabled={disabled} className="font-mono" onClick={() => setVatRate(rate)}>{rate} %</Choice>

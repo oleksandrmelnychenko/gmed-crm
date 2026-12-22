@@ -350,6 +350,8 @@ export type CompanyConciergeExpenseItem = {
   paid_by_submitter?: boolean;
   /** Paid by the concierge from money GMED gave him beforehand. */
   from_advance?: boolean;
+  /** Who should bear the cost in the view of whoever filed the receipt. */
+  billing_suggestion?: "patient" | "agency" | null;
   purchase_limit?: string | null;
   /** All receipts of the task that count against its limit, this one included. */
   task_receipts_total?: string | null;

@@ -47,6 +47,7 @@ import { appDateKey, formatAppDate, formatAppDateTime } from "@/lib/app-time-zon
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
+import { billingSuggestionCopy } from "@/pages/concierge/billing-suggestion";
 import { runAsyncAction } from "./async-action";
 import { localizeCompanyFinanceError } from "./errors";
 import { useFinanceAutoRefresh } from "./use-finance-auto-refresh";
@@ -600,6 +601,7 @@ export function ConciergeExpenseReviewPanel({
     reversed: text.reversed,
   })[status], [text]);
 
+  const suggestionText = billingSuggestionCopy[lang];
   const payerLabel = useCallback((row: Pick<CompanyConciergeExpenseReviewRow, "paid_by" | "paid_by_submitter" | "from_advance">) => (
     row.from_advance ? text.advancePaid : row.paid_by_submitter ? text.submitterPaid : ({
       patient: text.patientPaid,
@@ -700,6 +702,16 @@ export function ConciergeExpenseReviewPanel({
       render: (row) => payerLabel(row),
     },
     {
+      id: "billing_suggestion",
+      label: suggestionText.label,
+      accessor: (row) => row.billing_suggestion ?? "",
+      filterType: "enum",
+      filterOptions: [{ value: "patient", label: suggestionText.patient }, { value: "agency", label: suggestionText.agency }],
+      sortable: true,
+      width: 170,
+      render: (row) => row.billing_suggestion ? suggestionText[row.billing_suggestion] : <span className="text-muted-foreground">—</span>,
+    },
+    {
       id: "status",
       label: text.status,
       accessor: (row) => row.status,
@@ -708,7 +720,7 @@ export function ConciergeExpenseReviewPanel({
       width: 150,
       render: statusBadge,
     },
-  ], [locale, payerLabel, statusBadge, text]);
+  ], [locale, payerLabel, statusBadge, suggestionText, text]);
 
   function closeExpense() {
     contextRequestRef.current += 1;
@@ -1045,6 +1057,7 @@ export function ConciergeExpenseReviewPanel({
                   <div className="min-w-0"><span className="block text-[10px] text-muted-foreground">{text.vendor}</span><span className="block truncate">{row.vendor}</span></div>
                   <div><span className="block text-[10px] text-muted-foreground">{text.expenseDate}</span>{formatDate(row.expense_date)}</div>
                   <div><span className="block text-[10px] text-muted-foreground">{text.payer}</span>{payerLabel(row)}</div>
+                  {row.billing_suggestion ? <div><span className="block text-[10px] text-muted-foreground">{suggestionText.label}</span>{suggestionText[row.billing_suggestion]}</div> : null}
                   <div><span className="block text-[10px] text-muted-foreground">{text.amount}</span><span className="money font-semibold">{formatMoney(row.amount_gross, row.currency, locale)}</span></div>
                 </div>
               </button>
@@ -1137,6 +1150,7 @@ export function ConciergeExpenseReviewPanel({
                         <div className="min-w-0"><span className="block text-[11px] text-muted-foreground">{text.vendor}</span><span className="block truncate font-medium">{selected.vendor}</span></div>
                         <div><span className="block text-[11px] text-muted-foreground">{text.expenseDate}</span>{formatDate(selected.expense_date)}</div>
                         <div><span className="block text-[11px] text-muted-foreground">{text.payer}</span>{payerLabel(selected)}</div>
+                        {selected.paid_by === "patient" ? null : <div data-testid="expense-billing-suggestion"><span className="block text-[11px] text-muted-foreground">{suggestionText.label}</span>{suggestionText[selected.billing_suggestion ?? "none"]}</div>}
                         <div><span className="block text-[11px] text-muted-foreground">{text.serviceDelivered}</span>{selected.service_delivered ? text.yes : text.no}</div>
                         <div><span className="block text-[11px] text-muted-foreground">{text.net}</span><span className="money">{formatMoney(selected.amount_net, selected.currency, locale)}</span></div>
                         <div><span className="block text-[11px] text-muted-foreground">{text.vat}</span><span className="money">{formatMoney(selected.amount_vat, selected.currency, locale)}</span></div>
