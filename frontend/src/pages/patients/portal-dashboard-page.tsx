@@ -91,6 +91,7 @@ import type {
 } from "@/pages/patients/model/portal-shared";
 import { cn } from "@/lib/utils";
 import { PortalPayOnlineButton } from "@/pages/patients/ui/portal-pay-online-button";
+import type { OwnMeasurements } from "@/pages/patients/ui/portal-vitals-model";
 import { PortalVitalsTrends, type PortalVitalPoint } from "@/pages/patients/ui/portal-vitals-trends";
 import { portalRequiredDocumentProgress } from "@/pages/patients/model/portal-required-documents";
 import { portalServiceContext } from "./model/portal-service-context";
@@ -394,6 +395,12 @@ function usePatientDashboardPageContent() {
     version,
   } = dashboardState;
   const [vitals, setVitals] = useState<PortalVitalPoint[]>([]);
+  const [ownVitals, setOwnVitals] = useState<OwnMeasurements | null>(null);
+  const loadOwnVitals = useCallback(async () => {
+    // Refused in a closed cabinet: the clinic's values stay, without own ones.
+    setOwnVitals(await apiFetch<OwnMeasurements>("/me/measurements", { cache: "no-store" }).catch(() => null));
+  }, []);
+  useEffect(() => { void loadOwnVitals(); }, [loadOwnVitals, version]);
   useEffect(() => {
     let cancelled = false;
     apiFetch<{ vitals_history?: PortalVitalPoint[] }>("/me/clinical", { cache: "no-store" })
@@ -1027,7 +1034,7 @@ urgentNextActionCount > 0 ? <CountBadge>{t.portal_dashboard_priority}: {urgentNe
         </div>
       </section>
 
-        {vitals.length > 0 ? <PortalVitalsTrends points={vitals} /> : null}
+        <PortalVitalsTrends points={vitals} own={ownVitals} onOwnChanged={loadOwnVitals} />
 
       <section className="grid items-start gap-3 lg:grid-cols-2">
         {recentServices.length > 0 ? (

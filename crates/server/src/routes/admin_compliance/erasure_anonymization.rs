@@ -629,6 +629,9 @@ pub(super) async fn anonymize_patient_record_in_tx(
     let erased_imaging_files = crate::routes::imaging::delete_patient_imaging_in_tx(tx, patient_id)
         .await
         .map_err(|e| failed(e, "remove medical images"))?;
+    crate::routes::me_measurements::delete_self_measurements_in_tx(tx, patient_id)
+        .await
+        .map_err(|e| failed(e, "remove own measurements"))?;
     let mut erased_video_calls =
         crate::video::privacy::delete_patient_calls_detailed_in_tx(tx, patient_id)
             .await

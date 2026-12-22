@@ -4,6 +4,7 @@ mod case_anamnesis_api;
 mod dsgvo_decisions_api;
 mod imaging_api;
 mod me_api;
+mod me_measurements_api;
 mod patient_birthdays_api;
 mod patient_clinical_api;
 mod patient_coming_of_age_api;

@@ -6,11 +6,8 @@ export type PortalVitalsChartRow = {
   date: string;
   compactDate: string;
   tooltipLabel: string;
-  weight_kg: number | null;
-  bmi: number | null;
-  bp_systolic: number | null;
-  bp_diastolic: number | null;
-  heart_rate: number | null;
+  /** The measured values by series key. */
+  [series: string]: string | number | null | undefined;
 };
 
 export type PortalVitalsTrendsChartProps = {

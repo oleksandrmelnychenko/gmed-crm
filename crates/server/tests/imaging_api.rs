@@ -12,12 +12,12 @@ use gmed_server::auth::jwt;
 const TEST_SECRET: &str = "test-secret-at-least-32-characters-long!!";
 const STUDY_UID: &str = "1.2.826.0.1.3680043.10.1337.100";
 
-fn bearer(user_id: Uuid, role: &str) -> String {
+pub(crate) fn bearer(user_id: Uuid, role: &str) -> String {
     let token = jwt::issue_access_token(TEST_SECRET, user_id, role, Uuid::new_v4()).unwrap();
     format!("Bearer {token}")
 }
 
-async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
+pub(crate) async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO users (email, password_hash, name, role)
            VALUES ($1, 'test-password-hash', $2, $3)
@@ -31,7 +31,7 @@ async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
     .unwrap()
 }
 
-async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
+pub(crate) async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by, languages)
            VALUES ($1, 'Synthetic', $2, '1985-03-04', 'diverse', $3, ARRAY['de']::text[])
@@ -45,7 +45,7 @@ async fn seed_patient(pool: &PgPool, created_by: Uuid, tag: &str) -> Uuid {
     .unwrap()
 }
 
-async fn assign(pool: &PgPool, patient_id: Uuid, user_id: Uuid, by: Uuid) {
+pub(crate) async fn assign(pool: &PgPool, patient_id: Uuid, user_id: Uuid, by: Uuid) {
     sqlx::query(
         "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
     )
@@ -90,7 +90,7 @@ async fn send(
     (status, bytes.to_vec())
 }
 
-async fn send_json(
+pub(crate) async fn send_json(
     app: &axum::Router,
     method: &str,
     path: &str,
