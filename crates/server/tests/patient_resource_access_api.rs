@@ -324,6 +324,67 @@ async fn concierge_reads_only_explicitly_selected_patient_with_field_policies_in
 }
 
 #[tokio::test]
+async fn concierge_reads_every_patient_with_an_active_order_and_no_other() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("concierge-active-order");
+    let concierge_id = seed_staff_user(&pool, &tag, "concierge").await;
+    let mut patients = Vec::new();
+    for status in ["active", "paused", "completed"] {
+        let patient_id = seed_patient(&pool, admin_id, &format!("{tag}-{status}")).await;
+        sqlx::query(
+            r#"INSERT INTO orders (order_number, patient_id, phase, status, created_by)
+               VALUES ($1, $2, 'execution', $3, $4)"#,
+        )
+        .bind(format!("ORD-{tag}-{status}"))
+        .bind(patient_id)
+        .bind(status)
+        .bind(admin_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        patients.push((status, patient_id));
+    }
+    let without_order = seed_patient(&pool, admin_id, &format!("{tag}-none")).await;
+    patients.push(("none", without_order));
+    let bearer = auth_header_for(concierge_id, "concierge");
+
+    let (status, list) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/patients?search={tag}"),
+        &bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    for (order_status, patient_id) in patients {
+        let open = order_status == "active";
+        assert_eq!(
+            response_contains_patient(&list, patient_id),
+            open,
+            "list, order {order_status}"
+        );
+        let (status, body) = json_request(
+            &app,
+            "GET",
+            &format!("/api/v1/patients/{patient_id}"),
+            &bearer,
+            None,
+        )
+        .await;
+        if open {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(body.get("clinical_warnings").is_none());
+            assert!(body.get("notes").is_none());
+        } else {
+            assert_eq!(status, StatusCode::FORBIDDEN, "order {order_status}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn direct_view_deny_overrides_assignment_and_profile_allow() {
     let Some((app, pool, admin_id)) = test_context().await else {
         return;

@@ -271,6 +271,8 @@ pub async fn load_active_patient_assignment_set(
         .collect())
 }
 
+/// A concierge works for the patients of his open tasks and for every
+/// patient who has an active order now (owner's decision of 2026-12-22).
 pub async fn has_active_concierge_task_patient_access(
     pool: &PgPool,
     patient_id: Uuid,
@@ -287,6 +289,10 @@ pub async fn has_active_concierge_task_patient_access(
               AND COALESCE(task.patient_id, service.patient_id) = $1
               AND task.deleted_at IS NULL
               AND task.archived_at IS NULL
+        ) OR EXISTS(
+            SELECT 1 FROM orders active_order
+            WHERE active_order.patient_id = $1
+              AND active_order.status = 'active'
         )"#,
     )
     .bind(patient_id)
@@ -310,7 +316,12 @@ pub async fn load_active_concierge_task_patient_access_set(
              AND task.assigned_to = $1
              AND COALESCE(task.patient_id, service.patient_id) IS NOT NULL
              AND task.deleted_at IS NULL
-             AND task.archived_at IS NULL"#,
+             AND task.archived_at IS NULL
+           UNION
+           SELECT active_order.patient_id
+           FROM orders active_order
+           WHERE active_order.status = 'active'
+             AND active_order.patient_id IS NOT NULL"#,
     )
     .bind(user_id)
     .fetch_all(pool)
