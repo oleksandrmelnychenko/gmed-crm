@@ -88,6 +88,7 @@
 	#                'wasm-unsafe-eval' for the pdf.js image decoders
 	#   style-src    'unsafe-inline' for style attributes set by UI libraries
 	#   img/font     own files, plus blob:/data: previews and inlined fonts
+	#   media-src    saved call recordings are played from blob: URLs
 	#   connect-src  own API; the same-origin WebSocket is spelled out for
 	#                browsers that do not treat it as 'self'; the local
 	#                GMED Scan bridge on this computer
@@ -102,7 +103,7 @@
 	# The header name comes from GMED_CSP_HEADER (docker-compose.hetzner.yml):
 	# set it to Content-Security-Policy-Report-Only in the env file to watch
 	# violations in the browser console without blocking anything.
-	header ?{$GMED_CSP_HEADER:Content-Security-Policy} "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' wss://{host} http://127.0.0.1:47913; frame-src 'self' blob:; worker-src 'self' blob:; object-src blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+	header ?{$GMED_CSP_HEADER:Content-Security-Policy} "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' wss://{host} http://127.0.0.1:47913; frame-src 'self' blob:; worker-src 'self' blob:; object-src blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 	# Video call signalling to the LiveKit service, prefix stripped. Only
 	# what livekit-client 2.26 requests is public: the WebSocket at

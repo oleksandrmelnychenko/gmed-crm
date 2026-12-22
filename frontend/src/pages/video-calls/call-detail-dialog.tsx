@@ -416,6 +416,7 @@ export function VideoCallDetailDialog({
                       {isAudioOnly ? (
                         <audio
                           src={mediaUrl}
+                          onError={() => setMediaError(true)}
                           controls
                           controlsList="nodownload"
                           onContextMenu={(event) => event.preventDefault()}
@@ -424,6 +425,7 @@ export function VideoCallDetailDialog({
                       ) : (
                         <video
                           src={mediaUrl}
+                          onError={() => setMediaError(true)}
                           controls
                           playsInline
                           controlsList="nodownload"
