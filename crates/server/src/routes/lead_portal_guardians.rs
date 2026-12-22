@@ -640,6 +640,15 @@ async fn issue_guardian_access(
     {
         return err(StatusCode::CONFLICT, "A deleted lead has no patient access");
     }
+    if lead
+        .try_get::<String, _>("qualification_status")
+        .is_ok_and(|status| status == "archived")
+    {
+        return err(
+            StatusCode::CONFLICT,
+            "An archived lead gets no patient access",
+        );
+    }
     let converted_patient: Option<Uuid> = lead.try_get("converted_patient_id").ok().flatten();
     if let Some(patient_id) = converted_patient {
         match crate::routes::patients::has_patient_edit_access(&state, &auth, patient_id).await {
@@ -753,7 +762,9 @@ async fn issue_guardian_access(
         r#"SELECT id, role, is_active, name,
                   EXISTS(SELECT 1 FROM patient_assignments pa
                          WHERE pa.user_id = users.id AND pa.revoked_at IS NULL) AS has_patient,
-                  EXISTS(SELECT 1 FROM audit_log a
+                  EXISTS(SELECT 1 FROM lead_archive_closed_logins c
+                         WHERE c.user_id = users.id)
+                  OR EXISTS(SELECT 1 FROM audit_log a
                          WHERE a.action = 'revoke_lead_guardian_access'
                            AND a.context ->> 'portal_user_id' = users.id::text
                            AND a.context ->> 'login_deactivated' = 'true'

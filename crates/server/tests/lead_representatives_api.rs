@@ -3451,71 +3451,120 @@ async fn set_billing_role(
     .await
 }
 
-#[tokio::test]
-async fn an_archived_request_keeps_its_logins_in_the_closed_cabinet() {
-    let Some(app) = test_app().await else { return };
-    let router = &app.suite.app;
-    let pm = app.staff("patient_manager");
-    let (adult, own_login) = adult_lead(&app, json!([])).await;
-    let mother = Uuid::new_v4();
-    let child = minor_lead(
-        &app,
-        json!([
-            { "id": mother, "name": "Anna Muster", "relation": "mother",
-              "email": address("anna.archived") }
-        ]),
+async fn move_lead(app: &TestApp, lead: Uuid, action: &str) {
+    let (path, payload) = match action {
+        "archive" => (
+            "failed-flow",
+            json!({ "resolution": "archive", "reason": "Kein Kontakt" }),
+        ),
+        _ => ("qualify", json!({ "status": "in_progress" })),
+    };
+    let (status, body) = json_request(
+        &app.suite.app,
+        "POST",
+        &format!("/api/v1/leads/{lead}/{path}"),
+        &app.staff("patient_manager"),
+        Some(payload),
     )
     .await;
-    let (_, parent) = guardian_login(&app, child, mother).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
 
-    for (lead, login) in [(adult, &own_login), (child, &parent)] {
-        let (status, body) = json_request(
-            router,
-            "POST",
-            &format!("/api/v1/leads/{lead}/failed-flow"),
-            &pm,
-            Some(json!({ "resolution": "archive", "reason": "Kein Kontakt" })),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
+async fn login_state(app: &TestApp, user_id: Uuid) -> (bool, String) {
+    sqlx::query_as("SELECT is_active, password_hash FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(&app.suite.pool)
+        .await
+        .unwrap()
+}
 
-        let (status, me) = json_request(router, "GET", "/api/v1/me", login, None).await;
-        assert_eq!(status, StatusCode::OK, "{me}");
-        assert_eq!(me["portal_mode"], "lead", "{me}");
-        let (status, list) =
-            json_request(router, "GET", "/api/v1/me/lead-requests", login, None).await;
-        assert_eq!(status, StatusCode::OK, "{list}");
-        assert_eq!(list["requests"], json!([]), "{list}");
-        assert_eq!(list["request_archived"], true, "{list}");
-        let (status, _) = json_request(
-            router,
-            "GET",
-            &format!("/api/v1/me/lead-requests/{lead}"),
-            login,
-            None,
-        )
-        .await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        let (status, refused) =
-            json_request(router, "GET", "/api/v1/me/invoices", login, None).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
-        assert_eq!(refused["code"], "lead_portal_only", "{refused}");
+#[tokio::test]
+async fn archiving_a_request_closes_its_logins_and_restoring_opens_them() {
+    let Some(app) = test_app().await else { return };
+    let router = &app.suite.app;
+    let (adult, own_login) = adult_lead(&app, json!([])).await;
+    let own_user: Uuid = sqlx::query_scalar("SELECT portal_user_id FROM leads WHERE id = $1")
+        .bind(adult)
+        .fetch_one(&app.suite.pool)
+        .await
+        .unwrap();
+    let mother = Uuid::new_v4();
+    let email = address("anna.archived");
+    let contacts =
+        || json!([{ "id": mother, "name": "Anna Muster", "relation": "mother", "email": email }]);
+    let child = minor_lead(&app, contacts()).await;
+    let (parent_user, parent) = guardian_login(&app, child, mother).await;
 
-        let (status, body) = json_request(
-            router,
-            "POST",
-            &format!("/api/v1/leads/{lead}/qualify"),
-            &pm,
-            Some(json!({ "status": "in_progress" })),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
+    for (lead, user, login) in [(adult, own_user, &own_login), (child, parent_user, &parent)] {
+        let (_, password) = login_state(&app, user).await;
+        move_lead(&app, lead, "archive").await;
+        assert!(!login_state(&app, user).await.0);
+        let (status, body) = json_request(router, "GET", "/api/v1/me", login, None).await;
+        assert!(
+            status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN,
+            "{status} {body}"
+        );
+
+        move_lead(&app, lead, "restore").await;
+        assert_eq!(login_state(&app, user).await, (true, password));
         let (status, list) =
             json_request(router, "GET", "/api/v1/me/lead-requests", login, None).await;
         assert_eq!(status, StatusCode::OK, "{list}");
         assert_eq!(list["requests"].as_array().map(Vec::len), Some(1), "{list}");
-        assert_eq!(list["request_archived"], false, "{list}");
     }
+
+    // Switched off by the administration afterwards: the archive has no say.
+    sqlx::query("UPDATE users SET is_active = false WHERE id = $1")
+        .bind(own_user)
+        .execute(&app.suite.pool)
+        .await
+        .unwrap();
+    move_lead(&app, adult, "archive").await;
+    move_lead(&app, adult, "restore").await;
+    assert!(!login_state(&app, own_user).await.0);
+}
+
+#[tokio::test]
+async fn archiving_keeps_the_login_of_a_parent_with_another_open_request() {
+    let Some(app) = test_app().await else { return };
+    let router = &app.suite.app;
+    let mother = Uuid::new_v4();
+    let email = address("anna.two-children");
+    let contacts =
+        || json!([{ "id": mother, "name": "Anna Muster", "relation": "mother", "email": email }]);
+    let first = minor_lead(&app, contacts()).await;
+    let (user, login) = guardian_login(&app, first, mother).await;
+    // The known parent gets the second child by the e-mail address.
+    let second = minor_lead(&app, contacts()).await;
+
+    move_lead(&app, first, "archive").await;
+    assert!(login_state(&app, user).await.0);
+    let (status, list) =
+        json_request(router, "GET", "/api/v1/me/lead-requests", &login, None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["requests"].as_array().map(Vec::len), Some(1), "{list}");
+
+    // The last open request closes it; either one back in work opens it.
+    move_lead(&app, second, "archive").await;
+    assert!(!login_state(&app, user).await.0);
+    let (status, refused) = json_request(
+        router,
+        "POST",
+        &format!("/api/v1/leads/{second}/portal-guardians"),
+        &app.staff("patient_manager"),
+        Some(json!({ "trusted_contact_id": mother })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    move_lead(&app, first, "restore").await;
+    assert!(login_state(&app, user).await.0);
+
+    // Closed again, a new request of the family opens it as well.
+    move_lead(&app, first, "archive").await;
+    assert!(!login_state(&app, user).await.0);
+    let third = minor_lead(&app, contacts()).await;
+    assert_eq!(guardian_login(&app, third, mother).await.0, user);
+    assert!(login_state(&app, user).await.0);
 }
 
 #[tokio::test]

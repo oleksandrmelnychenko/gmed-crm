@@ -1760,7 +1760,7 @@ async fn scenario_archived_request_is_reopened_and_converted() {
     let staff = app.staff_lead(lead).await;
     assert_eq!(staff["qualification_status"], "archived", "{staff}");
     app.ok(
-        StatusCode::NOT_FOUND,
+        StatusCode::UNAUTHORIZED,
         "GET",
         &request.base(),
         &request.anna,
@@ -1768,7 +1768,7 @@ async fn scenario_archived_request_is_reopened_and_converted() {
     )
     .await;
     app.ok(
-        StatusCode::NOT_FOUND,
+        StatusCode::UNAUTHORIZED,
         "POST",
         &format!("{}/personal-data", request.base()),
         &request.anna,

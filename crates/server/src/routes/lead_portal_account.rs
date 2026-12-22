@@ -262,7 +262,10 @@ pub(crate) async fn reusable_guardian_scoped_in_tx(
     accept_came_of_age: bool,
 ) -> Result<Option<ReusableGuardian>, sqlx::Error> {
     let Some(user) = sqlx::query(
-        "SELECT id, name, role, is_active FROM users WHERE lower(btrim(email)) = $1 FOR UPDATE",
+        "SELECT id, name, role, is_active,
+                EXISTS (SELECT 1 FROM lead_archive_closed_logins c WHERE c.user_id = users.id)
+                    AS closed_by_archive
+         FROM users WHERE lower(btrim(email)) = $1 FOR UPDATE",
     )
     .bind(email)
     .fetch_optional(&mut **tx)
@@ -271,6 +274,8 @@ pub(crate) async fn reusable_guardian_scoped_in_tx(
         return Ok(None);
     };
     let active: bool = user.try_get("is_active")?;
+    // Closed with an archived request only: a new one opens the login again.
+    let usable = active || user.try_get::<bool, _>("closed_by_archive")?;
     if user.try_get::<String, _>("role")? != "patient"
         || (!active && !accept_came_of_age)
         || !super::lead_portal_guardians::compatible_person_name(
@@ -299,7 +304,7 @@ pub(crate) async fn reusable_guardian_scoped_in_tx(
     if own_record {
         return Ok(None);
     }
-    let deactivated_by_coming_of_age = if active {
+    let deactivated_by_coming_of_age = if usable {
         if !guardian {
             return Ok(None);
         }
@@ -530,6 +535,7 @@ pub(crate) async fn create_for_lead_in_tx(
     .await?
     {
         let user_id = guardian.user_id;
+        reopen_archive_closed_login_in_tx(tx, user_id, lead_id, created_by).await?;
         if guardian.deactivated_by_coming_of_age {
             sqlx::query(
                 "UPDATE users SET is_active = true, updated_at = now()
@@ -694,6 +700,125 @@ where
         .fetch_optional(executor)
         .await
         .map(Option::flatten)
+}
+
+/// Closes the logins an archived lead was given, its own and those of the
+/// parents. Whoever has a patient record or another open request keeps his.
+pub(crate) async fn close_for_archive_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    lead_id: Uuid,
+    actor: Uuid,
+) -> Result<(), sqlx::Error> {
+    let logins: Vec<Uuid> = sqlx::query_scalar(
+        r#"SELECT u.id FROM users u
+           WHERE u.role = 'patient' AND u.is_active
+             AND u.id IN (
+                 SELECT portal_user_id FROM leads WHERE id = $1
+                 UNION
+                 SELECT user_id FROM lead_portal_access
+                 WHERE lead_id = $1 AND revoked_at IS NULL
+             )
+           ORDER BY u.id
+           FOR UPDATE"#,
+    )
+    .bind(lead_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for user_id in logins {
+        if crate::routes::lead_portal_guardians::has_other_active_links(tx, user_id, lead_id)
+            .await?
+        {
+            continue;
+        }
+        sqlx::query("UPDATE users SET is_active = false, updated_at = now() WHERE id = $1")
+            .bind(user_id)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query(
+            r#"INSERT INTO lead_archive_closed_logins (user_id, lead_id) VALUES ($1, $2)
+               ON CONFLICT (user_id) DO UPDATE SET lead_id = EXCLUDED.lead_id, closed_at = now()"#,
+        )
+        .bind(user_id)
+        .bind(lead_id)
+        .execute(&mut **tx)
+        .await?;
+        crate::auth::tokens::revoke_all_families_in_tx(tx, user_id, "lead_archived").await?;
+        sqlx::query(
+            "UPDATE pending_logins SET status = 'rejected', resolved_at = now()
+             WHERE user_id = $1 AND status IN ('pending', 'approved')",
+        )
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await?;
+        audit::write_in_transaction(
+            tx,
+            &audit::domain_event(
+                "close_lead_login_on_archive",
+                Some(actor),
+                "lead",
+                Some(lead_id),
+                json!({ "portal_user_id": user_id }),
+            ),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// A lead back in work: its logins open again with their old password, unless
+/// somebody else had switched them off.
+pub(crate) async fn reopen_after_archive_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    lead_id: Uuid,
+    actor: Uuid,
+) -> Result<(), sqlx::Error> {
+    let logins: Vec<Uuid> = sqlx::query_scalar(
+        r#"SELECT closed.user_id FROM lead_archive_closed_logins closed
+           WHERE closed.user_id IN (
+                 SELECT portal_user_id FROM leads WHERE id = $1
+                 UNION
+                 SELECT user_id FROM lead_portal_access
+                 WHERE lead_id = $1 AND revoked_at IS NULL
+             )"#,
+    )
+    .bind(lead_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for user_id in logins {
+        reopen_archive_closed_login_in_tx(tx, user_id, lead_id, actor).await?;
+    }
+    Ok(())
+}
+
+async fn reopen_archive_closed_login_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+    lead_id: Uuid,
+    actor: Uuid,
+) -> Result<(), sqlx::Error> {
+    let reopened = sqlx::query(
+        r#"UPDATE users u SET is_active = true, updated_at = now()
+           WHERE u.id = $1 AND u.role = 'patient' AND NOT u.is_active
+             AND EXISTS (SELECT 1 FROM lead_archive_closed_logins c WHERE c.user_id = u.id)"#,
+    )
+    .bind(user_id)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if reopened == 0 {
+        return Ok(());
+    }
+    audit::write_in_transaction(
+        tx,
+        &audit::domain_event(
+            "reopen_lead_login_after_archive",
+            Some(actor),
+            "lead",
+            Some(lead_id),
+            json!({ "portal_user_id": user_id, "password_changed": false }),
+        ),
+    )
+    .await
 }
 
 pub(crate) async fn disable_for_lead_in_tx(
@@ -1541,6 +1666,18 @@ async fn issue_lead_portal_access(
         .is_ok_and(|status| status == "deleted")
     {
         return err(StatusCode::CONFLICT, "A deleted lead has no patient access");
+    }
+    if lead
+        .try_get::<Option<Uuid>, _>("portal_user_id")
+        .is_ok_and(|user| user.is_none())
+        && lead
+            .try_get::<String, _>("qualification_status")
+            .is_ok_and(|status| status == "archived")
+    {
+        return err(
+            StatusCode::CONFLICT,
+            "An archived lead gets no patient access",
+        );
     }
 
     let portal_user: Option<Uuid> = lead.try_get("portal_user_id").ok().flatten();

@@ -347,6 +347,17 @@ pub(super) async fn qualify_lead(
     .await
     {
         Ok(r) if r.rows_affected() > 0 => {
+            if restores_archived_lead
+                && let Err(e) = crate::routes::lead_portal_account::reopen_after_archive_in_tx(
+                    &mut tx,
+                    lead_id,
+                    auth.user_id,
+                )
+                .await
+            {
+                tracing::error!(error = %e, lead_id = %lead_id, "reopen logins of a restored lead");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
             let reopened_order_ids = if restores_archived_lead {
                 match crate::routes::orders::reopen_withdrawn_lead_orders_in_tx(
                     &mut tx,
@@ -616,6 +627,7 @@ pub(super) async fn resolve_failed_lead(
             .await?;
             if result.rows_affected() > 0 {
                 crate::routes::lead_payer_link::revoke_for_archive(&mut tx, lead_id, auth.user_id).await?;
+                crate::routes::lead_portal_account::close_for_archive_in_tx(&mut tx, lead_id, auth.user_id).await?;
                 audit::write_in_transaction(&mut tx, &lead_audit).await?;
                 crate::routes::workflow_lifecycle::insert_event(&mut tx, lifecycle).await?;
             }

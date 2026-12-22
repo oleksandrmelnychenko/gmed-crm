@@ -52,6 +52,10 @@ const LEAD_ERROR_MESSAGES: Record<string, LeadErrorTranslation> = {
     "Доступ пациенту выдают только CEO или менеджер пациентов",
     "Den Patientenzugang vergeben nur CEO oder Patientenmanager",
   ],
+  "an archived lead gets no patient access": [
+    "Лид в архиве. Верните его в работу, чтобы открыть доступ",
+    "Der Lead ist archiviert. Holen Sie ihn zurück in Bearbeitung, um den Zugang zu öffnen",
+  ],
   "the patient account is deactivated": [
     "Доступ пациента отключён",
     "Der Patientenzugang ist deaktiviert",
