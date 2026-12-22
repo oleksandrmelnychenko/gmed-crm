@@ -135,8 +135,12 @@ export function expenseVatRate(item: Pick<ConciergeExpenseItem, "amount_net" | "
   const net = moneyStringToMinorUnits(item.amount_net);
   const vat = moneyStringToMinorUnits(item.amount_vat);
   if (net === null || vat === null || net <= 0) return null;
+  const miss = (rate: number) => Math.abs((net * rate) / 100 - vat);
+  // On a small sum a cent of rounding is a whole per cent: the usual rates go first.
+  const usual = [19, 7, 0].filter((rate) => miss(rate) <= 1).sort((left, right) => miss(left) - miss(right))[0];
+  if (usual !== undefined) return usual;
   const rate = Math.round((vat / net) * 100);
-  return Math.abs((net * rate) / 100 - vat) <= 1 ? rate : null;
+  return miss(rate) <= 1 ? rate : null;
 }
 
 /** Who paid, as the form offers it: the books keep an own-pocket receipt as paid by GMED. */

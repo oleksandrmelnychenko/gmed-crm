@@ -667,6 +667,7 @@ export function ConciergeTaskDetailDialog({
     const loadSequence = expenseLoadSequenceRef.current + 1;
     expenseLoadSequenceRef.current = loadSequence;
     setExpenseDialogOpen(false);
+    setCorrectingExpense(null);
     setExpenseSubject(null);
     setExpenseContext(null);
     setExpenseItems([]);
@@ -1661,6 +1662,8 @@ export function ConciergeTaskDetailDialog({
         ]}
         onOpenChange={(nextOpen) => {
           setExpenseDialogOpen(nextOpen);
+          // The next receipt is a new one again.
+          if (!nextOpen) setCorrectingExpense(null);
           if (!nextOpen) {
             setExpenseProgress(0);
             if (openExpenseOnLoad) onOpenChange(false);

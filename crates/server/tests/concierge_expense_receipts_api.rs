@@ -4476,6 +4476,20 @@ async fn an_author_corrects_a_receipt_only_until_it_is_reviewed() {
     assert_eq!(status, StatusCode::OK, "{replay}");
     assert_eq!(replay["item"]["id"], json!(second_id));
 
+    // The kept file still counts: the same photo is no second receipt.
+    let (status, body) = submit_fixture_expense(
+        &context.app,
+        &own,
+        service_id,
+        Uuid::new_v4(),
+        "submitter",
+        true,
+        day,
+        &tag,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
     // Only the corrected receipt is listed and counted, for both sides.
     let (_, listed) = json_request(
         &context.app,
@@ -4547,4 +4561,51 @@ async fn an_author_corrects_a_receipt_only_until_it_is_reviewed() {
     )
     .await;
     assert_eq!(mine["items"][0]["billing_outcome"], json!("open"), "{mine}");
+}
+
+#[tokio::test]
+async fn a_mixed_up_photo_is_free_again_once_the_receipt_was_corrected() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(&context.pool, "concierge", &format!("mixed-{tag}")).await;
+    let (_, _, service_id, _, _) =
+        seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
+    let task_id = linked_task_id(&context.pool, service_id).await;
+    let own = auth_header(concierge_id, "concierge");
+    let day = gmed_server::app_time::today() - Duration::days(2);
+    let send = async |path: String, photo: &str| {
+        multipart_request(
+            &context.app,
+            &path,
+            &own,
+            &submission_fields(Uuid::new_v4(), "submitter", true, day),
+            "receipt.pdf",
+            "application/pdf",
+            &pdf_receipt(&format!("{tag}-{photo}")),
+        )
+        .await
+    };
+    let new = format!("/api/v1/tasks/{task_id}/expenses");
+    let correct = |body: &Value| {
+        format!(
+            "/api/v1/tasks/{task_id}/expenses/{}/correct",
+            body["item"]["id"].as_str().unwrap()
+        )
+    };
+
+    let (status, wrong) = send(new.clone(), "x").await;
+    assert_eq!(status, StatusCode::CREATED, "{wrong}");
+    let (status, right) = send(correct(&wrong), "y").await;
+    assert_eq!(status, StatusCode::CREATED, "{right}");
+    // Corrected once more with the photo it already has.
+    let (status, again) = send(correct(&right), "y").await;
+    assert_eq!(status, StatusCode::CREATED, "{again}");
+    let (status, other) = send(new.clone(), "x").await;
+    assert_eq!(status, StatusCode::CREATED, "{other}");
+    for photo in ["x", "y"] {
+        let (status, body) = send(new.clone(), photo).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{photo}: {body}");
+    }
 }

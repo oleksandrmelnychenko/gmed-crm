@@ -162,6 +162,8 @@ describe("expenseVatRate", () => {
     expect(expenseVatRate({ amount_net: "6.30", amount_vat: "1.20" })).toBe(19);
     expect(expenseVatRate({ amount_net: "10.00", amount_vat: "0.70" })).toBe(7);
     expect(expenseVatRate({ amount_net: "122.00", amount_vat: "0.00" })).toBe(0);
+    // 1,00 € with 7 %: the sums alone would say 8 %.
+    expect(expenseVatRate({ amount_net: "0.93", amount_vat: "0.07" })).toBe(7);
     expect(expenseVatRate({ amount_net: "100.00", amount_vat: "12.35" })).toBeNull();
   });
 });

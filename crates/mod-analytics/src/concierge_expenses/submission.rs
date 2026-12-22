@@ -604,9 +604,14 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
 
     if let Some(receipt_sha256) = receipt_sha256 {
         let duplicate_result = sqlx::query_scalar::<_, Uuid>(
-            r#"SELECT id FROM concierge_expense_submissions
+            // A corrected receipt no longer holds its file.
+            r#"SELECT id FROM concierge_expense_submissions submission
                WHERE task_id = $1 AND receipt_sha256 = $2
                  AND id IS DISTINCT FROM $3
+                 AND NOT EXISTS (
+                     SELECT 1 FROM concierge_expense_submissions correction
+                     WHERE correction.replaces_submission_id = submission.id
+                 )
                LIMIT 1
                FOR UPDATE"#,
         )
