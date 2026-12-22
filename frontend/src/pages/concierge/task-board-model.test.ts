@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ConciergeTask, ConciergeTaskFilters } from "./model";
-import { boardStatuses, earlierCompletedTasks, nextTaskStatus, taskTimeLine } from "./task-board-model";
+import { boardStatuses, earlierCompletedTasks, nextTaskStatus, taskPeople, taskTimeLine } from "./task-board-model";
 
 const now = new Date("2026-12-21T10:00:00Z");
 const task = (patch: Partial<ConciergeTask>) => ({
@@ -19,6 +19,15 @@ describe("task board", () => {
     expect(nextTaskStatus(task({ status: "in_progress" }), ["in_progress", "on_hold", "review"])).toBe("review");
     expect(nextTaskStatus(task({}), ["open"])).toBeNull();
     expect(nextTaskStatus(task({ status: "completed" }), ["completed", "in_progress"])).toBeNull();
+  });
+
+  it("filters by everybody with a task in the list, archive and former colleagues included", () => {
+    expect(taskPeople([
+      task({ assigned_to: "gone", assigned_to_name: "Anna", archived_at: "2026-12-01T10:00:00Z" }),
+      task({ assigned_to: "c2", assigned_to_name: "Boris" }),
+    ], [{ id: "c2", name: "Boris" }, { id: "c3", name: "Clara" }])).toEqual([
+      { id: "gone", name: "Anna" }, { id: "c2", name: "Boris" }, { id: "c3", name: "Clara" },
+    ]);
   });
 
   it("says in words when a task is due", () => {

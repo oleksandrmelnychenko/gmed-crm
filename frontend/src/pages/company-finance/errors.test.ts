@@ -101,6 +101,15 @@ describe("Currency and unassigned supplier invoice errors", () => {
     expect(localizeCompanyFinanceError(overdraftChf, "de", "x")).not.toContain("€");
   });
 
+  it("names the return that keeps an advance from being reversed", () => {
+    const error = apiError(409, {
+      error: "The concierge already handed this money back; reverse the return first",
+      code: "concierge_advance_already_returned",
+    });
+    expect(localizeCompanyFinanceError(error, "ru", "x")).toBe("Консьерж уже вернул эти деньги: сначала отмените возврат");
+    expect(localizeCompanyFinanceError(error, "de", "x")).toBe("Der Concierge hat dieses Geld bereits zurückgegeben: zuerst die Rückgabe stornieren");
+  });
+
   it("localizes unassigned invoice update and cancellation errors in RU and DE", () => {
     const messages = [
       "An invoice with this supplier and number already exists",

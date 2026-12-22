@@ -8,6 +8,7 @@ import {
   filterConciergeTasks,
   isConciergeTaskOverdue,
   isConciergeTaskPastCompletedVisibility,
+  type ConciergeAssignee,
   type ConciergeTask,
   type ConciergeTaskFilters,
   type ConciergeTaskStatus,
@@ -25,6 +26,19 @@ export const taskStatusIcons = {
   completed: CircleCheck,
   cancelled: CircleX,
 } as const;
+
+/**
+ * Everybody a task list can be filtered by: who may get tasks, and who has any
+ * in the list, so the archive of a former colleague stays reachable.
+ */
+export function taskPeople(
+  tasks: readonly Pick<ConciergeTask, "assigned_to" | "assigned_to_name">[],
+  assignees: readonly Pick<ConciergeAssignee, "id" | "name">[],
+): { id: string; name: string }[] {
+  const people = new Map(tasks.map((task) => [task.assigned_to, task.assigned_to_name]));
+  for (const assignee of assignees) people.set(assignee.id, assignee.name);
+  return [...people].map(([id, name]) => ({ id, name })).sort((left, right) => left.name.localeCompare(right.name));
+}
 
 /** The one step a card offers as its button; the other moves are in its menu. */
 export function nextTaskStatus(

@@ -28,25 +28,32 @@ function whole(value: unknown): number {
 
 /**
  * The day a task's work counts for: the day it was completed, else its planned
- * day (an event's start, a task's deadline), else the day it was last changed.
+ * day (an event's start, a task's deadline), else the day the work was first
+ * recorded, so a later edit never moves it to another month. Only a record
+ * older than that field falls back to the last change.
  */
 export function workReportDate(
-  task: Pick<ConciergeTask, "kind" | "completed_at" | "starts_at" | "ends_at" | "due_at" | "updated_at">,
+  task: Pick<ConciergeTask, "kind" | "completed_at" | "starts_at" | "ends_at" | "due_at" | "work_logged_on" | "updated_at">,
 ): string {
   const planned = task.kind === "event"
     ? task.starts_at ?? task.ends_at ?? task.due_at
     : task.due_at ?? task.starts_at;
-  return isoToBerlinLocalInput(task.completed_at ?? planned ?? task.updated_at).slice(0, 10);
+  const moment = task.completed_at ?? planned;
+  if (!moment && task.work_logged_on) return task.work_logged_on;
+  return isoToBerlinLocalInput(moment ?? task.updated_at).slice(0, 10);
 }
 
 /**
- * Whose work it is. The concierge writes the record on a task he does or on
- * one he gave to somebody who is not a concierge; the roles come with the
- * task, so a concierge who has left keeps his past months.
+ * Whose work it is: the one who recorded it, also after the task was given to
+ * somebody else. A record older than that field goes by the roles: the
+ * concierge writes it on a task he does or on one he gave to somebody who is
+ * not a concierge. The roles come with the task, so a concierge who has left
+ * keeps his past months.
  */
 export function workReportConcierge(
-  task: Pick<ConciergeTask, "assigned_to" | "assigned_to_name" | "assigned_to_role" | "assigned_by" | "assigned_by_name" | "assigned_by_role">,
+  task: Pick<ConciergeTask, "assigned_to" | "assigned_to_name" | "assigned_to_role" | "assigned_by" | "assigned_by_name" | "assigned_by_role" | "work_logged_by" | "work_logged_by_name">,
 ): { id: string; name: string } | null {
+  if (task.work_logged_by) return { id: task.work_logged_by, name: task.work_logged_by_name ?? "" };
   if (task.assigned_to_role === "concierge") return { id: task.assigned_to, name: task.assigned_to_name };
   if (task.assigned_by_role === "concierge") return { id: task.assigned_by, name: task.assigned_by_name };
   return null;

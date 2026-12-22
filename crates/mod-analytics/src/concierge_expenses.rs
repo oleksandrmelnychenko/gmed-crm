@@ -24,6 +24,7 @@ use gmed_doc_engine::{
 };
 use gmed_domain::role::Role;
 use gmed_mod_finance_ops::company_financial_accounts;
+use gmed_ops_core::access;
 use gmed_server_core::{audit, auth::middleware::AuthUser, realtime, state::AppState};
 use gmed_shared::money::CommercialRounding;
 
@@ -33,6 +34,15 @@ pub trait ConciergeExpensesDeps: Clone + Send + Sync + 'static {
     fn external_invoice_service_required(&self) -> &'static str;
 
     fn coded_err(&self, status: StatusCode, code: &str, message: &str) -> Response;
+
+    /// The rule of the order pages: what a role does not open there, it is
+    /// not offered for a receipt either.
+    fn can_access_order(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        order_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, Response>> + Send;
 
     fn ensure_task_for_service(
         &self,
@@ -89,6 +99,7 @@ pub fn router_with_deps<D: ConciergeExpensesDeps>(deps: D) -> Router<AppState> {
     let d4 = deps.clone();
     let d5 = deps.clone();
     let d6 = deps.clone();
+    let d7 = deps.clone();
     Router::new()
         .route("/concierge-expenses", get(list_expense_review_queue))
         .route("/concierge-expenses/mine", get(list_my_expenses))
@@ -110,7 +121,7 @@ pub fn router_with_deps<D: ConciergeExpensesDeps>(deps: D) -> Router<AppState> {
         )
         .route(
             "/tasks/{task_id}/expense-context",
-            get(get_task_expense_context),
+            get(move |state, auth, path| get_task_expense_context(state, auth, path, d7.clone())),
         )
         .route(
             "/tasks/{task_id}/expenses",

@@ -46,6 +46,8 @@ export function ConciergeOrderWork({
   const { user } = useAuth();
   const [quickOpen, setQuickOpen] = useState(false);
   const [savedCount, setSavedCount] = useState(0);
+  // Apart from savedCount: that one is the list's key and would close the open card.
+  const [taskChanges, setTaskChanges] = useState(0);
   const [openedTaskId, setOpenedTaskId] = useState<string | null>(null);
 
   // The order itself is read-only for him; his own tasks and receipts are not.
@@ -64,6 +66,7 @@ export function ConciergeOrderWork({
         emptyText={labels.noTasks}
         openTaskId={openedTaskId}
         onOpenTaskHandled={() => setOpenedTaskId(null)}
+        onTaskChanged={() => setTaskChanges((current) => current + 1)}
       />
       <section
         className="overflow-hidden rounded-xl border border-border/70 bg-card"
@@ -86,7 +89,7 @@ export function ConciergeOrderWork({
             </Button>
           ) : null}
         </div>
-        <MyExpensesPanel orderId={orderId} patientId={patientId} reloadToken={savedCount} onOpenTask={setOpenedTaskId} />
+        <MyExpensesPanel orderId={orderId} patientId={patientId} reloadToken={savedCount + taskChanges} onOpenTask={setOpenedTaskId} />
       </section>
       {user ? (
         <QuickExpenseDialog

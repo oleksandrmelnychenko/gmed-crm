@@ -11,6 +11,35 @@ pub(super) struct WorkLogRequest {
     pub(super) work_summary: Option<String>,
     pub(super) spent_minutes: Option<i32>,
     pub(super) mileage_km: Option<i32>,
+    /// The task as his form loaded it: the record is sent whole, so an older
+    /// form would wipe what was written since.
+    pub(super) expected_updated_at: String,
+}
+
+const WORK_SUMMARY_BILLED_CODE: &str = "work_summary_billed";
+
+/// The text names the receipt's line on the patient invoice: once a receipt
+/// of the task is on one, the task keeps the text the patient was billed with.
+async fn summary_is_billed(
+    conn: &mut sqlx::PgConnection,
+    task_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (
+               SELECT 1
+               FROM concierge_expense_submissions receipt
+               JOIN external_invoices external
+                 ON external.source_concierge_expense_id = receipt.id
+               JOIN external_invoice_patient_invoice_allocations allocation
+                 ON allocation.external_invoice_id = external.id
+                AND allocation.reversed_at IS NULL
+               JOIN invoices invoice ON invoice.id = allocation.patient_invoice_id
+               WHERE receipt.task_id = $1 AND invoice.status <> 'cancelled'
+           )"#,
+    )
+    .bind(task_id)
+    .fetch_one(conn)
+    .await
 }
 
 const SERVICE_TYPES: [&str; 5] = ["transfer", "purchase", "escort", "booking", "other"];
@@ -52,9 +81,9 @@ fn validated_details(
     Ok((!clean.is_empty()).then_some(serde_json::Value::Object(clean)))
 }
 
-/// Only the concierge writes it, and only on a task he does or created:
-/// nobody else's form knows these fields, and the server does not take them
-/// from another role.
+/// Only the concierge writes it, and only on a task he does himself or gave
+/// to somebody who is not a concierge: the record of a colleague is his own,
+/// and the time report credits him. Nobody else's form knows these fields.
 pub(super) async fn update_work_log<D: ConciergeOperationalItemsDeps>(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -96,6 +125,20 @@ pub(super) async fn update_work_log<D: ConciergeOperationalItemsDeps>(
         }
     }
 
+    let expected_updated_at = match parse_datetime(
+        Some(&body.expected_updated_at),
+        "Invalid expected_updated_at (RFC3339)",
+    ) {
+        Ok(Some(value)) => value,
+        Ok(None) => {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "expected_updated_at is required",
+            );
+        }
+        Err(response) => return response,
+    };
+
     let mut tx = match state.db.begin().await {
         Ok(value) => value,
         Err(error) => {
@@ -104,8 +147,12 @@ pub(super) async fn update_work_log<D: ConciergeOperationalItemsDeps>(
         }
     };
     let task = match sqlx::query(
-        r#"SELECT task.assigned_to, task.assigned_by, task.archived_at IS NOT NULL AS archived
+        r#"SELECT task.assigned_to, task.assigned_by, task.archived_at IS NOT NULL AS archived,
+                  task.updated_at, assignee.role AS assigned_to_role,
+                  task.concierge_service_type, task.work_summary,
+                  task.spent_minutes, task.mileage_km
            FROM tasks task
+           JOIN users assignee ON assignee.id = task.assigned_to
            WHERE task.id = $1
              AND task.task_scope IN ('general', 'concierge_operational')
              AND task.deleted_at IS NULL
@@ -129,17 +176,75 @@ pub(super) async fn update_work_log<D: ConciergeOperationalItemsDeps>(
     let assigned_by = task
         .try_get::<Uuid, _>("assigned_by")
         .unwrap_or_else(|_| Uuid::nil());
+    let colleague_does_it = assigned_to != auth.user_id
+        && task
+            .try_get::<String, _>("assigned_to_role")
+            .is_ok_and(|role| role == "concierge");
     if auth.user_id != assigned_to && auth.user_id != assigned_by {
         // A task of somebody else is answered like a missing one.
         return err(StatusCode::NOT_FOUND, "Operational item not found");
     }
+    if colleague_does_it {
+        return err(
+            StatusCode::FORBIDDEN,
+            "The concierge who does the task records the work",
+        );
+    }
     if task.try_get::<bool, _>("archived").unwrap_or(false) {
         return err(StatusCode::CONFLICT, "An archived task cannot be changed");
+    }
+    if task.try_get::<DateTime<Utc>, _>("updated_at").ok() != Some(expected_updated_at) {
+        return err(
+            StatusCode::CONFLICT,
+            "Operational item was changed by another user",
+        );
+    }
+    let previous_service_type = task
+        .try_get::<Option<String>, _>("concierge_service_type")
+        .unwrap_or_default();
+    let previous_summary = task
+        .try_get::<Option<String>, _>("work_summary")
+        .unwrap_or_default();
+    let previous_minutes = task
+        .try_get::<Option<i32>, _>("spent_minutes")
+        .unwrap_or_default();
+    let previous_km = task
+        .try_get::<Option<i32>, _>("mileage_km")
+        .unwrap_or_default();
+    if work_summary != previous_summary {
+        match summary_is_billed(&mut tx, item_id).await {
+            Ok(false) => {}
+            Ok(true) => {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(serde_json::json!({
+                        "error": "Conflict",
+                        "code": WORK_SUMMARY_BILLED_CODE,
+                        "message": "The work is on a patient invoice; its description cannot change",
+                    })),
+                )
+                    .into_response();
+            }
+            Err(error) => {
+                tracing::error!(error = %error, item_id = %item_id, "check billed concierge work");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        }
     }
     if let Err(error) = sqlx::query(
         r#"UPDATE tasks
            SET concierge_service_type = $2, concierge_details = $3, work_summary = $4,
-               spent_minutes = $5, mileage_km = $6, updated_at = now()
+               spent_minutes = $5, mileage_km = $6,
+               work_logged_by = CASE
+                   WHEN $5::integer IS NULL AND $6::integer IS NULL THEN NULL
+                   WHEN $5 IS DISTINCT FROM spent_minutes OR $6 IS DISTINCT FROM mileage_km THEN $7
+                   ELSE work_logged_by
+               END,
+               work_logged_at = CASE
+                   WHEN $5::integer IS NULL AND $6::integer IS NULL THEN NULL
+                   ELSE COALESCE(work_logged_at, now())
+               END,
+               updated_at = now()
            WHERE id = $1"#,
     )
     .bind(item_id)
@@ -148,6 +253,7 @@ pub(super) async fn update_work_log<D: ConciergeOperationalItemsDeps>(
     .bind(work_summary.as_deref())
     .bind(body.spent_minutes)
     .bind(body.mileage_km)
+    .bind(auth.user_id)
     .execute(&mut *tx)
     .await
     {
@@ -162,8 +268,13 @@ pub(super) async fn update_work_log<D: ConciergeOperationalItemsDeps>(
     .bind(auth.user_id)
     .bind(serde_json::json!({
         "service_type": service_type,
+        "previous_service_type": previous_service_type,
+        "work_summary": work_summary,
+        "previous_work_summary": previous_summary,
         "spent_minutes": body.spent_minutes,
+        "previous_spent_minutes": previous_minutes,
         "mileage_km": body.mileage_km,
+        "previous_mileage_km": previous_km,
     }))
     .execute(&mut *tx)
     .await
@@ -171,17 +282,35 @@ pub(super) async fn update_work_log<D: ConciergeOperationalItemsDeps>(
         tracing::error!(error = %error, item_id = %item_id, "record concierge task work log history");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
+    // The text itself is in the task history, which an erasure can clean;
+    // the audit log cannot be cleaned and only says that it changed.
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "update_concierge_task_work_log",
+            Some(auth.user_id),
+            "task",
+            Some(item_id),
+            serde_json::json!({
+                "service_type": service_type,
+                "previous_service_type": previous_service_type,
+                "work_summary_changed": work_summary != previous_summary,
+                "spent_minutes": body.spent_minutes,
+                "previous_spent_minutes": previous_minutes,
+                "mileage_km": body.mileage_km,
+                "previous_mileage_km": previous_km,
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, item_id = %item_id, "audit concierge task work log");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
     if let Err(error) = tx.commit().await {
         tracing::error!(error = %error, item_id = %item_id, "commit concierge task work log");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "update_concierge_task_work_log",
-        Some(auth.user_id),
-        "task",
-        Some(item_id),
-        serde_json::json!({ "service_type": service_type }),
-    ));
     realtime::publish_concierge_operational_task_event(
         &state,
         Some(auth.user_id),

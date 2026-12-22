@@ -56,6 +56,16 @@ pub fn requires_patient_assignment(role: Role) -> bool {
     )
 }
 
+/// Who reads what the concierge recorded about his work on a task (what was
+/// done, the time, the kilometres) and what the purchase may cost: he himself
+/// and those who manage and bill it. Others who reach the task do not get it.
+pub fn reads_concierge_work(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Concierge | Role::Ceo | Role::CeoAssistant | Role::PatientManager | Role::Billing
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppointmentScope {
     pub all: bool,

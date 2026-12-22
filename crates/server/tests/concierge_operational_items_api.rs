@@ -4140,10 +4140,31 @@ async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it
         "spent_minutes": 135,
         "mileage_km": 42
     });
+    let versioned = |body: &Value, task: &Value| {
+        let mut body = body.clone();
+        body["expected_updated_at"] = task["updated_at"].clone();
+        body
+    };
 
-    let (status, saved) =
-        json_request(&ctx.app, "POST", &path, &concierge, Some(body.clone())).await;
+    let (status, saved) = json_request(
+        &ctx.app,
+        "POST",
+        &path,
+        &concierge,
+        Some(versioned(&body, &task)),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
+    // A form loaded before that would wipe the record: it is refused.
+    let (status, stale) = json_request(
+        &ctx.app,
+        "POST",
+        &path,
+        &concierge,
+        Some(versioned(&body, &task)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
     assert_eq!(saved["service_type"], "transfer", "{saved}");
     assert_eq!(
         saved["service_details"]["flight_number"], "LH 123",
@@ -4160,14 +4181,21 @@ async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it
 
     // Another role, even the CEO, does not write it; another concierge does
     // not reach a task that is not his.
-    let (status, refused) = json_request(&ctx.app, "POST", &path, &ceo, Some(body.clone())).await;
+    let (status, refused) = json_request(
+        &ctx.app,
+        "POST",
+        &path,
+        &ceo,
+        Some(versioned(&body, &saved)),
+    )
+    .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
     let (status, foreign) = json_request(
         &ctx.app,
         "POST",
         &path,
         &other_concierge,
-        Some(body.clone()),
+        Some(versioned(&body, &saved)),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{foreign}");
@@ -4177,7 +4205,14 @@ async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it
         json!({"service_type": null, "details": {"price": "10"}, "work_summary": null, "spent_minutes": null, "mileage_km": null}),
         json!({"service_type": null, "work_summary": null, "spent_minutes": -1, "mileage_km": null}),
     ] {
-        let (status, rejected) = json_request(&ctx.app, "POST", &path, &concierge, Some(bad)).await;
+        let (status, rejected) = json_request(
+            &ctx.app,
+            "POST",
+            &path,
+            &concierge,
+            Some(versioned(&bad, &saved)),
+        )
+        .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{rejected}");
     }
 
@@ -4205,7 +4240,7 @@ async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it
         "POST",
         &path,
         &concierge,
-        Some(json!({"service_type": "other", "work_summary": " ", "spent_minutes": null, "mileage_km": null})),
+        Some(versioned(&json!({"service_type": "other", "work_summary": " ", "spent_minutes": null, "mileage_km": null}), &updated)),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{cleared}");
@@ -4213,10 +4248,18 @@ async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it
     assert!(cleared["service_details"].is_null(), "{cleared}");
     assert!(cleared["work_summary"].is_null(), "{cleared}");
     assert!(cleared["spent_minutes"].is_null(), "{cleared}");
+    assert!(cleared["work_logged_by"].is_null(), "{cleared}");
 
     // Recorded again and handed to an interpreter: he reads the task, but
     // neither the record nor that it was written.
-    let (status, recorded) = json_request(&ctx.app, "POST", &path, &concierge, Some(body)).await;
+    let (status, recorded) = json_request(
+        &ctx.app,
+        "POST",
+        &path,
+        &concierge,
+        Some(versioned(&body, &cleared)),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{recorded}");
     let interpreter_id = seed_user(&ctx.pool, "interpreter", &format!("worklog-int-{tag}")).await;
     let interpreter = auth_header_for(interpreter_id, "interpreter");
@@ -4247,6 +4290,9 @@ async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it
         "work_summary",
         "spent_minutes",
         "mileage_km",
+        "work_logged_by",
+        "work_logged_by_name",
+        "work_logged_on",
     ] {
         assert!(seen["item"][field].is_null(), "{field}: {seen}");
     }
@@ -4273,6 +4319,127 @@ async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it
     assert_eq!(managed["item"]["spent_minutes"], 135, "{managed}");
     assert_eq!(managed["item"]["service_type"], "transfer", "{managed}");
     assert!(wrote_the_record(&managed), "{managed}");
+    // The time stays with the one who recorded it.
+    assert_eq!(
+        managed["item"]["work_logged_by"],
+        json!(concierge_id),
+        "{managed}"
+    );
+
+    // Before and after of every record: the text in the history, the numbers
+    // in the audit log, both written with the change.
+    let last = managed["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["event_type"] == "work_log_updated")
+        .unwrap();
+    assert_eq!(
+        last["payload"]["work_summary"], body["work_summary"],
+        "{last}"
+    );
+    assert!(last["payload"]["previous_work_summary"].is_null(), "{last}");
+    assert_eq!(last["payload"]["spent_minutes"], 135, "{last}");
+    let audited: Vec<Value> = sqlx::query_scalar(
+        r#"SELECT context FROM audit_log
+           WHERE action = 'update_concierge_task_work_log' AND entity_id = $1
+           ORDER BY id"#,
+    )
+    .bind(Uuid::parse_str(&task_id).unwrap())
+    .fetch_all(&ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(audited.len(), 3, "{audited:?}");
+    assert_eq!(audited[1]["previous_spent_minutes"], 135, "{audited:?}");
+    assert!(audited[1]["spent_minutes"].is_null(), "{audited:?}");
+    assert_eq!(audited[1]["work_summary_changed"], true, "{audited:?}");
+}
+
+#[tokio::test]
+async fn a_concierge_does_not_write_the_record_of_a_colleague() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let author_id = seed_user(&ctx.pool, "concierge", &format!("record-author-{tag}")).await;
+    let colleague_id = seed_user(&ctx.pool, "concierge", &format!("record-doer-{tag}")).await;
+    let driver_id = seed_user(&ctx.pool, "interpreter", &format!("record-int-{tag}")).await;
+    let author = auth_header_for(author_id, "concierge");
+    let colleague = auth_header_for(colleague_id, "concierge");
+    let ceo = auth_header_for(ctx.admin_id, "ceo");
+    let record = |task: &Value, minutes: i32| {
+        json!({
+            "service_type": null, "work_summary": null, "spent_minutes": minutes,
+            "mileage_km": null, "expected_updated_at": task["updated_at"],
+        })
+    };
+    let item = |task: &Value, action: &str| {
+        format!(
+            "/api/v1/concierge-operational-items/{}/{action}",
+            task["id"].as_str().unwrap()
+        )
+    };
+
+    let mut given = task_body("Pick up the keys", None);
+    given["assigned_to"] = json!(colleague_id);
+    let (status, given) = post_task(&ctx.app, &author, given).await;
+    assert_eq!(status, StatusCode::CREATED, "{given}");
+    let log = item(&given, "work-log");
+    let (status, done) =
+        json_request(&ctx.app, "POST", &log, &colleague, Some(record(&given, 60))).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let (status, refused) =
+        json_request(&ctx.app, "POST", &log, &author, Some(record(&done, 5))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+
+    // Handed over afterwards, the hour stays with the one who recorded it,
+    // on the day he did, until somebody records another time.
+    let mut handed = update_body(&done, None);
+    handed["assigned_to"] = json!(author_id);
+    let (status, handed) = json_request(
+        &ctx.app,
+        "POST",
+        &item(&given, "update"),
+        &ceo,
+        Some(handed),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{handed}");
+    assert_eq!(handed["work_logged_by"], json!(colleague_id), "{handed}");
+    assert_eq!(handed["work_logged_on"], done["work_logged_on"]);
+    let (status, same) =
+        json_request(&ctx.app, "POST", &log, &author, Some(record(&handed, 60))).await;
+    assert_eq!(status, StatusCode::OK, "{same}");
+    assert_eq!(same["work_logged_by"], json!(colleague_id), "{same}");
+    let (status, own) =
+        json_request(&ctx.app, "POST", &log, &author, Some(record(&same, 75))).await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert_eq!(own["work_logged_by"], json!(author_id), "{own}");
+
+    // Given to somebody who keeps no such record, the author keeps it.
+    let (status, driven) =
+        post_task(&ctx.app, &author, task_body("Drive to the hotel", None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{driven}");
+    let mut handed = update_body(&driven, None);
+    handed["assigned_to"] = json!(driver_id);
+    let (status, driven) = json_request(
+        &ctx.app,
+        "POST",
+        &item(&driven, "update"),
+        &ceo,
+        Some(handed),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{driven}");
+    let (status, kept) = json_request(
+        &ctx.app,
+        "POST",
+        &item(&driven, "work-log"),
+        &author,
+        Some(record(&driven, 30)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
 }
 
 #[tokio::test]
@@ -4819,4 +4986,24 @@ async fn the_purchase_limit_is_set_by_the_creator_and_survives_an_edit_without_i
     let (status, cleared) = json_request(&ctx.app, "POST", &update, &ceo, Some(cleared)).await;
     assert_eq!(status, StatusCode::OK, "{cleared}");
     assert!(cleared["purchase_limit"].is_null(), "{cleared}");
+
+    // An interpreter who does the task learns the limit neither from the
+    // task nor from its history.
+    let interpreter_id = seed_user(&ctx.pool, "interpreter", &format!("limit-int-{tag}")).await;
+    let interpreter = auth_header_for(interpreter_id, "interpreter");
+    let mut handed = edit(&cleared["updated_at"]);
+    handed["assigned_to"] = json!(interpreter_id);
+    handed["purchase_limit"] = json!("777.00");
+    let (status, handed) = json_request(&ctx.app, "POST", &update, &ceo, Some(handed)).await;
+    assert_eq!(status, StatusCode::OK, "{handed}");
+    let detail = format!("{items}/{}", task["id"].as_str().unwrap());
+    let (status, seen) = json_request(&ctx.app, "GET", &detail, &interpreter, None).await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert!(seen["item"]["purchase_limit"].is_null(), "{seen}");
+    assert!(
+        !seen["history"].to_string().contains("purchase_limit"),
+        "{seen}"
+    );
+    let (_, managed) = json_request(&ctx.app, "GET", &detail, &ceo, None).await;
+    assert!(managed["history"].to_string().contains("777"), "{managed}");
 }

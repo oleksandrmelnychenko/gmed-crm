@@ -3,6 +3,7 @@ import { ClipboardList, LoaderCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { apiFetch } from "@/lib/api";
 import type { Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -12,9 +13,15 @@ import {
   ConciergeDialogFooter,
   ConciergeDialogHeader,
 } from "./dialog-layout";
-import { conciergeTaskErrorMessage, saveConciergeTaskWorkLog, type ConciergeTask } from "./model";
+import {
+  conciergeTaskErrorMessage,
+  isConciergeTaskStaleError,
+  saveConciergeTaskWorkLog,
+  type ConciergeTask,
+  type ConciergeTaskDetail,
+} from "./model";
 import { TaskWorkLogFields, taskWorkLogCopy } from "./task-work-log-fields";
-import { sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput } from "./task-work-log-model";
+import { rebaseTaskWorkLogDraft, sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput } from "./task-work-log-model";
 
 const copy = {
   de: { title: "Erbrachte Arbeit", cancel: "Abbrechen", save: "Speichern", failed: "Die Angaben konnten nicht gespeichert werden. Bitte erneut versuchen." },
@@ -37,6 +44,8 @@ export function TaskWorkLogDialog({
 }) {
   const labels = copy[lang];
   const fieldLabels = taskWorkLogCopy[lang];
+  // The version the form was filled from, not a later one the parent may load.
+  const [base, setBase] = useState<Pick<ConciergeTask, "id" | "updated_at">>(task);
   const [initial, setInitial] = useState(() => taskWorkLogDraft(task));
   const [draft, setDraft] = useState(initial);
   const [error, setError] = useState("");
@@ -46,6 +55,7 @@ export function TaskWorkLogDialog({
   useEffect(() => {
     if (!open) return;
     const recorded = taskWorkLogDraft(task);
+    setBase(task);
     setInitial(recorded);
     setDraft(recorded);
     setError("");
@@ -64,10 +74,21 @@ export function TaskWorkLogDialog({
     setSaving(true);
     setError("");
     try {
-      await saveConciergeTaskWorkLog(task.id, record.input);
+      await saveConciergeTaskWorkLog(base, record.input);
       onSaved();
       onOpenChange(false);
     } catch (saveError) {
+      if (isConciergeTaskStaleError(saveError)) {
+        const fresh = await apiFetch<ConciergeTaskDetail>(`/concierge-operational-items/${task.id}`, { forceFresh: true })
+          .catch(() => null);
+        setError(fresh ? fieldLabels.stale : labels.failed);
+        if (!fresh) return;
+        const recorded = taskWorkLogDraft(fresh.item);
+        setBase(fresh.item);
+        setInitial(recorded);
+        setDraft(rebaseTaskWorkLogDraft(draft, initial, recorded));
+        return;
+      }
       setError(conciergeTaskErrorMessage(saveError, lang, labels.failed));
     } finally {
       setSaving(false);

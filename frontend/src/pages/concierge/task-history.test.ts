@@ -46,6 +46,17 @@ describe("task history detail (concierge QA 2026-11-12 A F1)", () => {
     expect(conciergeTaskHistoryDetail(event("expense_submitted", { vendor_name: "Taxi Berlin" }), "de")).toBe("Taxi Berlin");
   });
 
+  it("shows the work record before and after", () => {
+    expect(conciergeTaskHistoryDetail(event("work_log_updated", {
+      previous_service_type: null, service_type: "escort",
+      previous_work_summary: "Alt", work_summary: "Neu",
+      previous_spent_minutes: 60, spent_minutes: 90,
+      previous_mileage_km: 5, mileage_km: 5,
+    }), "ru")).toBe("Тип услуги: — → Сопровождение · Что сделано: «Alt» → «Neu» · Затрачено времени: 1 ч → 1 ч 30 мин");
+    expect(conciergeTaskHistoryDetail(event("work_log_updated", { previous_mileage_km: 5, mileage_km: null }), "de")).toBe("Kilometer: 5 km → —");
+    expect(conciergeTaskHistoryDetail(event("work_log_updated", { spent_minutes: 90, mileage_km: 5 }), "de")).toBeNull();
+  });
+
   it("marks a task the system created", () => {
     expect(conciergeTaskHistoryDetail(event("created", { system: true, concierge_service_id: "s-1" }), "ru"))
       .toBe("создана автоматически из консьерж-сервиса");

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { AlertCircle, Camera, FileText, LoaderCircle, Save, Upload, Wallet, X } from "lucide-react";
+import { AlertCircle, Camera, FileText, LoaderCircle, RefreshCw, Save, Upload, Wallet, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ApiRequestError, apiFetch, clearApiCache } from "@/lib/api";
+import { moneyInputMessage } from "@/lib/money";
 import { appDateKey } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
@@ -18,12 +19,14 @@ import {
   ConciergeField,
   conciergeDialogContentClassName,
 } from "./dialog-layout";
-import { getTaskExpenseContext, uploadTaskExpense } from "./expense-receipt-api";
+import { getTaskExpenseContext, getTaskExpenses, uploadTaskExpense } from "./expense-receipt-api";
 import { getMyExpenses } from "./my-expenses-api";
 import {
   conciergeExpenseSubmitErrorMessage,
+  isExpenseRequestIdReused,
   validateConciergeExpenseReceiptFile,
   type ConciergeExpenseContext,
+  type ConciergeExpenseItem,
   type ConciergeExpenseSubmitInput,
   type ReceiptFileValidationError,
 } from "./expense-receipt-model";
@@ -31,22 +34,31 @@ import {
   CONCIERGE_TASK_SERVICE_TYPES,
   conciergeTaskErrorMessage,
   conciergeTaskServiceTypeLabel,
+  isConciergeTaskStaleError,
   saveConciergeTaskWorkLog,
   type ConciergeTask,
+  type ConciergeTaskDetail,
   type ConciergeTaskServiceType,
+  type ConciergeTaskWorkLogInput,
 } from "./model";
 import {
   QUICK_EXPENSE_COMMENT_MAX,
   QUICK_EXPENSE_VENDOR_MAX,
   QUICK_EXPENSE_VAT_RATES,
+  nextQuickExpenseAttempt,
+  quickExpenseAmountProblem,
   quickExpenseAmounts,
+  quickExpenseOrder,
   quickExpenseTaskTitle,
+  requestOutcomeUnknown,
+  type QuickExpenseAttempt,
   type QuickExpenseVatRate,
 } from "./quick-expense-model";
+import { sameTaskWorkLog } from "./task-work-log-model";
 
 const copy = {
   de: {
-    title: "Schnelle Ausgabe",
+    title: "Schnelle Auslage",
     patient: "Patient",
     patientPlaceholder: "Patient auswählen",
     patientSearch: "Patient suchen",
@@ -80,6 +92,12 @@ const copy = {
     contextFailed: "Aufgabe erstellt, Daten für die Ausgabe nicht geladen",
     expenseFailed: "Aufgabe erstellt, Ausgabe nicht gespeichert",
     failed: "Speichern fehlgeschlagen.",
+    noAnswer: "Keine Antwort vom Server: Die Auslage ist möglicherweise schon gespeichert. Bitte erneut speichern.",
+    taskNoAnswer: "Keine Antwort vom Server. Bitte erneut speichern.",
+    savedBefore: "Der erste Beleg wurde bereits gespeichert",
+    changesNotSent: "Die geänderten Angaben wurden nicht übernommen.",
+    patientsFailed: "Patienten konnten nicht geladen werden.",
+    retry: "Erneut laden",
   },
   ru: {
     title: "Быстрый расход",
@@ -116,12 +134,18 @@ const copy = {
     contextFailed: "Задача создана, данные для расхода не загружены",
     expenseFailed: "Задача создана, расход не сохранён",
     failed: "Не удалось сохранить.",
+    noAnswer: "Сервер не ответил: расход, возможно, уже сохранён. Нажмите «Сохранить» ещё раз.",
+    taskNoAnswer: "Сервер не ответил. Нажмите «Сохранить» ещё раз.",
+    savedBefore: "Первый чек уже сохранён",
+    changesNotSent: "Изменённые данные не отправлены.",
+    patientsFailed: "Не удалось загрузить пациентов.",
+    retry: "Повторить",
   },
 } as const;
 
 type Labels = (typeof copy)[Lang];
 type PaidBy = ConciergeExpenseSubmitInput["paidBy"];
-type QuickExpenseOrder = { id: string; order_number: string; currency: string; status: string };
+type QuickExpenseOrder = { id: string; order_number: string; currency?: string; status: string };
 /** The task context also lists the orders a receipt may go to; the shared type does not name them. */
 type QuickExpenseContext = ConciergeExpenseContext & { eligible_orders?: QuickExpenseOrder[] };
 type PatientOption = { id: string; name: string; pid: string };
@@ -144,12 +168,6 @@ function fileErrorText(error: ReceiptFileValidationError | null, labels: Labels)
   if (error === "too_large") return labels.fileTooLarge;
   if (error === "unsupported_type") return labels.fileUnsupported;
   return "";
-}
-
-/** The request may have reached the server: no status, or a server-side failure. */
-function outcomeUnknown(error: unknown) {
-  if (!(error instanceof ApiRequestError)) return true;
-  return typeof error.status !== "number" || error.status >= 500;
 }
 
 export type QuickExpenseDialogProps = {
@@ -182,14 +200,17 @@ export function QuickExpenseDialog({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const taskRequestIdRef = useRef("");
-  const expenseRequestIdRef = useRef("");
-  const taskIdRef = useRef<string | null>(null);
+  const expenseAttemptRef = useRef<QuickExpenseAttempt | null>(null);
+  const taskRef = useRef<Pick<ConciergeTask, "id" | "updated_at"> | null>(null);
+  const recordedWorkRef = useRef<ConciergeTaskWorkLogInput | null>(null);
+  /** The body of a creation that got no answer: the task may exist. */
   const taskBodyRef = useRef<Record<string, unknown> | null>(null);
   const taskOrderIdRef = useRef<string | null>(null);
   const contextRef = useRef<QuickExpenseContext | null>(null);
-  const orderChoicesRef = useRef<QuickExpenseOrder[]>([]);
 
   const [patients, setPatients] = useState<PatientOption[]>([]);
+  const [patientsFailed, setPatientsFailed] = useState(false);
+  const [patientsVersion, setPatientsVersion] = useState(0);
   const [patientId, setPatientId] = useState("");
   const [patientLocked, setPatientLocked] = useState(false);
   const [type, setType] = useState<ConciergeTaskServiceType | null>(null);
@@ -210,16 +231,20 @@ export function QuickExpenseDialog({
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
   const [currency, setCurrency] = useState("EUR");
+  /** An unanswered save had worked, and other data were sent after it. */
+  const [savedBefore, setSavedBefore] = useState<{ receipt: ConciergeExpenseItem | null } | null>(null);
+  const locked = saving || savedBefore !== null;
 
   useEffect(() => {
     if (!open) return;
     taskRequestIdRef.current = crypto.randomUUID();
-    expenseRequestIdRef.current = crypto.randomUUID();
-    taskIdRef.current = null;
+    expenseAttemptRef.current = null;
+    taskRef.current = null;
+    recordedWorkRef.current = null;
     taskBodyRef.current = null;
     taskOrderIdRef.current = null;
     contextRef.current = null;
-    orderChoicesRef.current = [];
+    setSavedBefore(null);
     setPatientId(initialPatientId ?? "");
     setPatientLocked(Boolean(initialPatientId));
     setType(null);
@@ -243,8 +268,8 @@ export function QuickExpenseDialog({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    setPatientsFailed(false);
     void apiFetch<PatientSummary[]>("/patients?active_only=true", { cacheTtlMs: 30_000 })
-      .catch(() => [] as PatientSummary[])
       .then((rows) => {
         if (cancelled) return;
         setPatients(rows.map((patient) => ({
@@ -252,9 +277,25 @@ export function QuickExpenseDialog({
           name: [patient.first_name, patient.last_name].filter(Boolean).join(" ") || patient.patient_id,
           pid: patient.patient_id,
         })).sort((left, right) => left.name.localeCompare(right.name)));
-      });
+      })
+      .catch(() => { if (!cancelled) setPatientsFailed(true); });
     return () => { cancelled = true; };
-  }, [open]);
+  }, [open, patientsVersion]);
+
+  // Without this list the order is still asked for once the task exists.
+  const orderGiven = Boolean(initialOrderId) && patientId === initialPatientId;
+  useEffect(() => {
+    if (!open || !patientId || orderGiven) return;
+    let cancelled = false;
+    void apiFetch<QuickExpenseOrder[]>(`/orders?patient_id=${encodeURIComponent(patientId)}`)
+      .then((rows) => {
+        if (cancelled || contextRef.current) return;
+        const orders = rows.filter((order) => order.status !== "cancelled");
+        setOrderChoices(orders.length > 1 ? orders : []);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [open, orderGiven, patientId]);
 
   // Whoever has GMED's money in his hands usually pays with it.
   useEffect(() => {
@@ -301,10 +342,28 @@ export function QuickExpenseDialog({
     resetFileInputs();
   }
 
+  async function recordWork(task: Pick<ConciergeTask, "id" | "updated_at">, input: ConciergeTaskWorkLogInput) {
+    if (recordedWorkRef.current && sameTaskWorkLog(recordedWorkRef.current, input)) return;
+    try {
+      taskRef.current = await saveConciergeTaskWorkLog(task, input);
+    } catch (workError) {
+      // His own task, a moment old: an earlier save whose answer was lost moved it on.
+      if (!isConciergeTaskStaleError(workError)) throw workError;
+      const { item } = await apiFetch<ConciergeTaskDetail>(`/concierge-operational-items/${task.id}`, { forceFresh: true });
+      taskRef.current = await saveConciergeTaskWorkLog(item, input);
+    }
+    recordedWorkRef.current = input;
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (saving) return;
+    if (locked) return;
     const amounts = quickExpenseAmounts(grossInput, vatRate);
+    const amountProblem = quickExpenseAmountProblem(grossInput);
+    if (amountProblem) {
+      setError(moneyInputMessage(amountProblem, lang));
+      return;
+    }
     const vendorName = vendor.trim();
     const fileProblem = documentMissing ? null : validateConciergeExpenseReceiptFile(file);
     if (!patientId || !type || !amounts || !vendorName || fileProblem) {
@@ -312,13 +371,18 @@ export function QuickExpenseDialog({
       setError(labels.incomplete);
       return;
     }
+    if (orderChoices.length > 0 && !orderChoices.some((order) => order.id === orderId)) {
+      setError(labels.pickOrder);
+      return;
+    }
     setSaving(true);
     setProgress(0);
     setError("");
     let failure: string = labels.taskFailed;
     let expenseStep = false;
+    let unanswered = false;
     try {
-      if (!taskIdRef.current) {
+      if (!taskRef.current) {
         // A retry after an unanswered request repeats the same body, so the
         // server answers with the task it already created.
         const body = taskBodyRef.current ?? {
@@ -349,25 +413,26 @@ export function QuickExpenseDialog({
             method: "POST",
             body: JSON.stringify(body),
           });
-          taskIdRef.current = saved.id;
+          taskRef.current = saved;
           taskOrderIdRef.current = saved.order_id ?? null;
-          taskBodyRef.current = body;
+          taskBodyRef.current = null;
           setPatientLocked(true);
           clearApiCache("/concierge-operational-items");
         } catch (createError) {
-          if (outcomeUnknown(createError)) {
+          // Once a send went unanswered, a later refusal does not say that the
+          // first one failed as well.
+          if (requestOutcomeUnknown(createError)) {
+            unanswered = true;
             taskBodyRef.current = body;
             setPatientLocked(true);
-          } else {
-            taskBodyRef.current = null;
           }
           throw createError;
         }
       }
-      const taskId = taskIdRef.current;
+      const taskId = taskRef.current.id;
 
       failure = labels.workLogFailed;
-      await saveConciergeTaskWorkLog(taskId, {
+      await recordWork(taskRef.current, {
         service_type: type,
         details: null,
         work_summary: comment.trim().slice(0, QUICK_EXPENSE_COMMENT_MAX) || null,
@@ -379,41 +444,63 @@ export function QuickExpenseDialog({
       if (!contextRef.current) {
         const context: QuickExpenseContext = await getTaskExpenseContext(taskId);
         contextRef.current = context;
-        const taskCurrency = (context.task?.currency || "EUR").toUpperCase();
-        setCurrency(taskCurrency);
-        const choices = taskOrderIdRef.current || context.mapped_order
-          ? []
-          : (context.eligible_orders ?? []).filter((order) => order.currency.toUpperCase() === taskCurrency);
-        orderChoicesRef.current = choices.length > 1 ? choices : [];
-        setOrderChoices(orderChoicesRef.current);
+        setCurrency((context.task?.currency || "EUR").toUpperCase());
       }
-      if (orderChoicesRef.current.length > 1 && !orderChoicesRef.current.some((order) => order.id === orderId)) {
+      const context = contextRef.current;
+      const taskCurrency = (context.task?.currency || "EUR").toUpperCase();
+      const eligible = taskOrderIdRef.current || context.mapped_order
+        ? []
+        : (context.eligible_orders ?? []).filter((order) => (order.currency || "EUR").toUpperCase() === taskCurrency);
+      const order = quickExpenseOrder(eligible, orderId);
+      if (order.ask) {
+        setOrderChoices(eligible);
         setError(labels.pickOrder);
         return;
       }
 
       failure = labels.expenseFailed;
       expenseStep = true;
-      await uploadTaskExpense(taskId, {
-        requestId: expenseRequestIdRef.current,
-        orderId: orderChoicesRef.current.length > 1 ? orderId : null,
+      const payload = {
+        orderId: order.orderId,
         orderLeistungId: null,
         vendor: vendorName,
-        expenseDate: appDateKey(),
         amountNet: amounts.net,
         amountVat: amounts.vat,
         amountGross: amounts.gross,
-        currency: contextRef.current.task?.currency || "EUR",
+        currency: context.task?.currency || "EUR",
         paidBy,
         serviceDelivered: true,
         note: comment.trim() || null,
         documentMissing,
         file: documentMissing ? null : file,
-      }, setProgress);
+      };
+      const attempt = nextQuickExpenseAttempt(expenseAttemptRef.current, payload, appDateKey(), () => crypto.randomUUID());
+      expenseAttemptRef.current = attempt;
+      try {
+        await uploadTaskExpense(taskId, {
+          ...payload,
+          requestId: attempt.requestId,
+          expenseDate: attempt.expenseDate,
+        }, setProgress);
+      } catch (uploadError) {
+        if (isExpenseRequestIdReused(uploadError)) {
+          const receipt = await getTaskExpenses(taskId).then((response) => response.items[0] ?? null).catch(() => null);
+          clearApiCache("/concierge-operational-items");
+          taskRef.current = null;
+          setSavedBefore({ receipt });
+          onSaved?.(taskId);
+          return;
+        }
+        if (requestOutcomeUnknown(uploadError)) {
+          unanswered = true;
+          expenseAttemptRef.current = { ...attempt, unanswered: true };
+        }
+        throw uploadError;
+      }
       clearApiCache(`/tasks/${taskId}/expenses`);
       clearApiCache("/concierge-operational-items");
       resetFileInputs();
-      taskIdRef.current = null;
+      taskRef.current = null;
       onSaved?.(taskId);
       onOpenChange(false);
     } catch (saveError) {
@@ -424,7 +511,11 @@ export function QuickExpenseDialog({
         : expenseStep
           ? conciergeExpenseSubmitErrorMessage(saveError, lang, labels.failed)
           : conciergeTaskErrorMessage(saveError, lang, labels.failed);
-      setError(detail ? `${failure}: ${detail}` : `${failure}.`);
+      // A refusal of the repeat does not say that the first send failed.
+      const firstUnknown = expenseStep && expenseAttemptRef.current?.unanswered;
+      if (unanswered) setError(expenseStep ? labels.noAnswer : labels.taskNoAnswer);
+      else if (firstUnknown) setError(detail || labels.noAnswer);
+      else setError(detail ? `${failure}: ${detail}` : `${failure}.`);
     } finally {
       setSaving(false);
     }
@@ -433,12 +524,22 @@ export function QuickExpenseDialog({
   // The task exists only to carry this receipt. Closing the card before the
   // receipt is saved takes the task away again; the server keeps a task that
   // already has a receipt, so a save whose answer was lost is never undone.
+  // A task whose creation got no answer is asked for again by its request id.
   const close = () => {
-    const orphanTaskId = taskIdRef.current;
-    taskIdRef.current = null;
+    const orphan = taskRef.current;
+    const unansweredBody = taskBodyRef.current;
+    taskRef.current = null;
+    taskBodyRef.current = null;
     onOpenChange(false);
-    if (!orphanTaskId) return;
-    void apiFetch(`/concierge-operational-items/${orphanTaskId}/delete`, { method: "POST" })
+    if (!orphan && !unansweredBody) return;
+    const orphanId = orphan
+      ? Promise.resolve(orphan.id)
+      : apiFetch<ConciergeTask>("/concierge-operational-items", {
+          method: "POST",
+          body: JSON.stringify(unansweredBody),
+        }).then((task) => task.id);
+    void orphanId
+      .then((taskId) => apiFetch(`/concierge-operational-items/${taskId}/delete`, { method: "POST" }))
       .catch(() => undefined)
       .finally(() => {
         clearApiCache("/concierge-operational-items");
@@ -460,10 +561,12 @@ export function QuickExpenseDialog({
               <NativeComboboxSelect
                 className="h-12 text-base"
                 value={patientId}
-                disabled={patientLocked || saving}
+                disabled={patientLocked || locked}
                 searchPlaceholder={labels.patientSearch}
                 onChange={(event) => {
                   setPatientId(event.target.value);
+                  setOrderChoices([]);
+                  setOrderId("");
                   setError("");
                 }}
               >
@@ -478,6 +581,14 @@ export function QuickExpenseDialog({
                 ))}
               </NativeComboboxSelect>
             </ConciergeField>
+            {patientsFailed && !initialPatientId ? (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-sm text-destructive">
+                <span>{labels.patientsFailed}</span>
+                <Button type="button" size="sm" variant="outline" className="h-9" onClick={() => setPatientsVersion((current) => current + 1)}>
+                  <RefreshCw />{labels.retry}
+                </Button>
+              </div>
+            ) : null}
 
             <div className="grid gap-1 text-xs text-muted-foreground" role="group" aria-label={labels.type}>
               <span className="font-mono font-medium">{labels.type}</span>
@@ -487,7 +598,7 @@ export function QuickExpenseDialog({
                     key={value}
                     type="button"
                     aria-pressed={type === value}
-                    disabled={saving}
+                    disabled={locked}
                     className={cn(
                       choiceClass,
                       type === value && choiceActiveClass,
@@ -514,7 +625,7 @@ export function QuickExpenseDialog({
                   autoComplete="off"
                   placeholder="0,00"
                   value={grossInput}
-                  disabled={saving}
+                  disabled={locked}
                   onChange={(event) => {
                     setGrossInput(event.target.value);
                     setError("");
@@ -529,7 +640,7 @@ export function QuickExpenseDialog({
                 className="h-12 text-base md:text-base"
                 value={vendor}
                 maxLength={QUICK_EXPENSE_VENDOR_MAX}
-                disabled={saving}
+                disabled={locked}
                 onChange={(event) => {
                   setVendor(event.target.value);
                   setError("");
@@ -542,10 +653,10 @@ export function QuickExpenseDialog({
               <input ref={cameraInputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" tabIndex={-1} onChange={chooseFile} />
               <input ref={fileInputRef} className="sr-only" type="file" accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp" tabIndex={-1} onChange={chooseFile} />
               <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-                <Button type="button" variant="outline" className="h-12 text-base" disabled={documentMissing || saving} onClick={() => cameraInputRef.current?.click()}>
+                <Button type="button" variant="outline" className="h-12 text-base" disabled={documentMissing || locked} onClick={() => cameraInputRef.current?.click()}>
                   <Camera />{file ? labels.retake : labels.camera}
                 </Button>
-                <Button type="button" variant="outline" className="h-12" disabled={documentMissing || saving} aria-label={labels.chooseFile} title={labels.chooseFile} onClick={() => fileInputRef.current?.click()}>
+                <Button type="button" variant="outline" className="h-12" disabled={documentMissing || locked} aria-label={labels.chooseFile} title={labels.chooseFile} onClick={() => fileInputRef.current?.click()}>
                   <Upload />
                 </Button>
               </div>
@@ -560,7 +671,7 @@ export function QuickExpenseDialog({
                     <p className="truncate text-sm font-medium text-foreground">{file.name}</p>
                     <p className="font-mono text-[11px]">{(file.size / 1024).toFixed(1)} KB</p>
                   </div>
-                  <Button type="button" variant="ghost" className="size-11 shrink-0 p-0" disabled={saving} aria-label={labels.removeFile} title={labels.removeFile} onClick={removeFile}>
+                  <Button type="button" variant="ghost" className="size-11 shrink-0 p-0" disabled={locked} aria-label={labels.removeFile} title={labels.removeFile} onClick={removeFile}>
                     <X />
                   </Button>
                 </div>
@@ -570,7 +681,7 @@ export function QuickExpenseDialog({
                   type="checkbox"
                   className="size-5 rounded border-input accent-primary"
                   checked={documentMissing}
-                  disabled={saving}
+                  disabled={locked}
                   onChange={(event) => {
                     const checked = event.target.checked;
                     setDocumentMissing(checked);
@@ -594,7 +705,7 @@ export function QuickExpenseDialog({
                     key={rate}
                     type="button"
                     aria-pressed={vatRate === rate}
-                    disabled={saving}
+                    disabled={locked}
                     className={cn(choiceClass, "font-mono", vatRate === rate && choiceActiveClass)}
                     onClick={() => setVatRate(rate)}
                   >
@@ -611,7 +722,7 @@ export function QuickExpenseDialog({
                   <button
                     type="button"
                     aria-pressed={paidBy === "advance"}
-                    disabled={saving}
+                    disabled={locked}
                     className={cn(choiceClass, "col-span-2 flex-wrap gap-x-2", paidBy === "advance" && choiceActiveClass)}
                     onClick={() => {
                       paidByTouchedRef.current = true;
@@ -627,7 +738,7 @@ export function QuickExpenseDialog({
                     key={option.value}
                     type="button"
                     aria-pressed={paidBy === option.value}
-                    disabled={saving}
+                    disabled={locked}
                     className={cn(choiceClass, paidBy === option.value && choiceActiveClass)}
                     onClick={() => {
                       paidByTouchedRef.current = true;
@@ -645,12 +756,12 @@ export function QuickExpenseDialog({
                 className={textAreaClass}
                 value={comment}
                 maxLength={QUICK_EXPENSE_COMMENT_MAX}
-                disabled={saving}
+                disabled={locked}
                 onChange={(event) => setComment(event.target.value)}
               />
             </ConciergeField>
 
-            {orderChoices.length > 1 ? (
+            {orderChoices.length > 0 ? (
               <div className="grid gap-1 text-xs text-muted-foreground" role="group" aria-label={labels.order}>
                 <span className="font-mono font-medium">{labels.order}</span>
                 <div className="grid grid-cols-2 gap-2">
@@ -659,7 +770,7 @@ export function QuickExpenseDialog({
                       key={order.id}
                       type="button"
                       aria-pressed={orderId === order.id}
-                      disabled={saving}
+                      disabled={locked}
                       className={cn(choiceClass, "font-mono", orderId === order.id && choiceActiveClass)}
                       onClick={() => {
                         setOrderId(order.id);
@@ -678,13 +789,24 @@ export function QuickExpenseDialog({
                 <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${progress}%` }} />
               </div>
             ) : null}
+            {savedBefore ? (
+              <p role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                <span>
+                  {labels.savedBefore}
+                  {savedBefore.receipt ? (
+                    <>: <span className="money">{formatMoneyAmount(savedBefore.receipt.amount_gross, savedBefore.receipt.currency)}</span> · {savedBefore.receipt.vendor}</>
+                  ) : null}. {labels.changesNotSent}
+                </span>
+              </p>
+            ) : null}
             {error ? (
               <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><AlertCircle className="mt-0.5 size-4 shrink-0" />{error}</p>
             ) : null}
           </ConciergeDialogBody>
           <div className="flex flex-col-reverse gap-2 border-t border-border/70 bg-card px-3 pt-2.5 pb-[max(0.625rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:flex-row sm:items-center sm:justify-end">
             <Button type="button" variant="outline" className="h-12 text-base sm:h-11" disabled={saving} onClick={close}>{labels.cancel}</Button>
-            <Button type="submit" className="h-12 text-base sm:h-11" disabled={saving}>
+            <Button type="submit" className="h-12 text-base sm:h-11" disabled={locked}>
               {saving ? <LoaderCircle className="animate-spin" /> : <Save />}{saving ? labels.saving : labels.save}
             </Button>
           </div>

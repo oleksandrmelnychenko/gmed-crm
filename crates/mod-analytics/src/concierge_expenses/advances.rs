@@ -561,6 +561,48 @@ pub(super) async fn reverse_advance(
     }
 }
 
+/// What he handed back came out of what he was given: an issue stays while the
+/// returns need it, and the return is reversed first. Receipts do not count,
+/// a concierge may spend more than he was given.
+async fn ensure_returns_stay_covered(
+    transaction: &mut Transaction<'_, Postgres>,
+    advance_id: Uuid,
+    concierge_user_id: Uuid,
+    currency: &str,
+    amount: Decimal,
+) -> Result<(), Response> {
+    let (left, returned) = sqlx::query_as::<_, (Decimal, Decimal)>(
+        r#"SELECT COALESCE(SUM(advance.amount) FILTER (
+                      WHERE advance.kind = 'issue' AND advance.id <> $1), 0),
+                  COALESCE(SUM(advance.amount) FILTER (WHERE advance.kind = 'return'), 0)
+           FROM concierge_advances advance
+           WHERE advance.concierge_user_id = $2 AND advance.currency = $3
+             AND NOT EXISTS (
+                 SELECT 1 FROM concierge_advance_reversals reversal
+                 WHERE reversal.advance_id = advance.id
+             )"#,
+    )
+    .bind(advance_id)
+    .bind(concierge_user_id)
+    .bind(currency)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(|error| failed(&error, "load returned advances"))?;
+    if left >= returned {
+        return Ok(());
+    }
+    Err((
+        StatusCode::CONFLICT,
+        Json(json!({
+            "error": "The concierge already handed this money back; reverse the return first",
+            "code": "concierge_advance_already_returned",
+            "amount": gmed_shared::money::cents_string(amount),
+            "returned": gmed_shared::money::cents_string(returned),
+        })),
+    )
+        .into_response())
+}
+
 async fn reverse_advance_inner(
     state: &AppState,
     auth: &AuthUser,
@@ -581,6 +623,16 @@ async fn reverse_advance_inner(
         .execute(&mut *transaction)
         .await
         .map_err(|error| failed(&error, "lock advance"))?;
+    // The same lock a new handover takes, and before the account row like
+    // there: a return and the reversal of its issue must not pass each other.
+    sqlx::query(
+        r#"SELECT pg_advisory_xact_lock(hashtextextended(concierge_user_id::text, 0))
+           FROM concierge_advances WHERE id = $1"#,
+    )
+    .bind(advance_id)
+    .execute(&mut *transaction)
+    .await
+    .map_err(|error| failed(&error, "lock concierge"))?;
     let advance = sqlx::query(
         r#"SELECT advance.kind, advance.concierge_user_id, advance.account_id,
                   advance.clearing_account_id, advance.transfer_id, advance.amount,
@@ -629,6 +681,14 @@ async fn reverse_advance_inner(
     let currency = advance.try_get::<String, _>("currency").unwrap_or_default();
     let issue = advance.try_get::<String, _>("kind").unwrap_or_default() == "issue";
     let (source, target) = if issue {
+        ensure_returns_stay_covered(
+            &mut transaction,
+            advance_id,
+            concierge_user_id,
+            &currency,
+            amount,
+        )
+        .await?;
         (clearing_id, account_id)
     } else {
         // Taking a hand-back back moves money out of the company account again.

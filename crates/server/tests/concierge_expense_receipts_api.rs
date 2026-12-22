@@ -3160,6 +3160,37 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
         Some(receipt_document_id.to_string().as_str())
     );
 
+    // From now on the task keeps that text; the hours may still be corrected.
+    let task_id = linked_task_id(pool, service_id).await;
+    let task_path = format!("/api/v1/concierge-operational-items/{task_id}");
+    let (_, task) = json_request(&context.app, "GET", &task_path, &concierge, None).await;
+    let record = |summary: &str, version: &Value| {
+        json!({
+            "service_type": "purchase", "work_summary": summary, "spent_minutes": 40,
+            "mileage_km": null, "expected_updated_at": version,
+        })
+    };
+    let version = &task["item"]["updated_at"];
+    let (status, locked) = json_request(
+        &context.app,
+        "POST",
+        &format!("{task_path}/work-log"),
+        &concierge,
+        Some(record("Something else", version)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{locked}");
+    assert_eq!(locked["code"], "work_summary_billed", "{locked}");
+    let (status, corrected) = json_request(
+        &context.app,
+        "POST",
+        &format!("{task_path}/work-log"),
+        &concierge,
+        Some(record("Bought the medicine at the pharmacy", version)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{corrected}");
+
     let (status, released) = json_request(
         &context.app,
         "POST",
@@ -3444,6 +3475,57 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
         }]),
         "{mine}"
     );
+
+    // Only orders he opens himself are offered: none of a patient he is not
+    // assigned to, and no draft.
+    let context_path = format!("/api/v1/tasks/{task_id}/expense-context");
+    let (status, unassigned) =
+        json_request(&context.app, "GET", &context_path, &concierge, None).await;
+    assert_eq!(status, StatusCode::OK, "{unassigned}");
+    assert_eq!(unassigned["eligible_orders"], json!([]), "{unassigned}");
+    let mut hidden = submission_fields(Uuid::new_v4(), "patient", true, expense_date);
+    hidden.push(("document_missing".to_string(), "true".to_string()));
+    hidden.push(("order_id".to_string(), order_id.to_string()));
+    let (status, refused) = multipart_fields_request(
+        &context.app,
+        &format!("/api/v1/tasks/{task_id}/expenses"),
+        &concierge,
+        &hidden,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    sqlx::query(
+        r#"INSERT INTO patient_assignments (patient_id, user_id, assigned_by)
+           SELECT patient_id, $2, $3 FROM orders WHERE id = $1"#,
+    )
+    .bind(order_id)
+    .bind(concierge_id)
+    .bind(context.admin_id)
+    .execute(&context.pool)
+    .await
+    .unwrap();
+    let (intake, phase): (String, String) =
+        sqlx::query_as("SELECT intake_state, phase FROM orders WHERE id = $1")
+            .bind(order_id)
+            .fetch_one(&context.pool)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE orders SET intake_state = 'draft', phase = 'discovery' WHERE id = $1")
+        .bind(order_id)
+        .execute(&context.pool)
+        .await
+        .unwrap();
+    let (status, drafted) =
+        json_request(&context.app, "GET", &context_path, &concierge, None).await;
+    assert_eq!(status, StatusCode::OK, "{drafted}");
+    assert_eq!(drafted["eligible_orders"], json!([]), "{drafted}");
+    sqlx::query("UPDATE orders SET intake_state = $2, phase = $3 WHERE id = $1")
+        .bind(order_id)
+        .bind(intake)
+        .bind(phase)
+        .execute(&context.pool)
+        .await
+        .unwrap();
 
     // The concierge picks the order of his receipt, but sees no order positions.
     let (status, own_context) = json_request(
@@ -3995,6 +4077,18 @@ async fn own_pocket_receipts_are_reimbursed_by_one_payout_not_by_the_approval() 
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{unbooked}");
+    // Out of the payout list, but not lost: GMED owes the invoice again.
+    let (status, owed) = json_request(
+        &context.app,
+        "GET",
+        &format!("/api/v1/company-provider-liabilities/{legacy_external_id}/settlements"),
+        &billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{owed}");
+    assert_eq!(owed["status"], "approved", "{owed}");
+    assert_eq!(owed["remaining_provider_liability_gross"], "119", "{owed}");
     let (status, direct) = json_request(
         &context.app,
         "POST",
@@ -4235,6 +4329,20 @@ async fn an_advance_pays_receipts_and_a_dearer_purchase_is_marked_not_refused() 
     let (_, listed) = get(advances.clone(), billing.clone()).await;
     assert_eq!(held(&listed), "0.00", "{listed}");
 
+    // The money he handed back came out of this issue: the issue stays while
+    // the return stands.
+    let (status, body) = post(
+        format!(
+            "/api/v1/concierge-advances/{}/reversal",
+            issued["id"].as_str().unwrap()
+        ),
+        billing.clone(),
+        json!({ "request_id": Uuid::new_v4(), "effective_on": today, "reason": "Synthetic" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "concierge_advance_already_returned", "{body}");
+
     // A wrong entry is undone once, and the cash box has its money again.
     let reversal = format!(
         "/api/v1/concierge-advances/{}/reversal",
@@ -4262,4 +4370,44 @@ async fn an_advance_pays_receipts_and_a_dearer_purchase_is_marked_not_refused() 
     .await
     .unwrap();
     assert_eq!(notices, 3);
+
+    // Without the return the issue is a plain wrong entry, also when a
+    // receipt was already paid from it.
+    let (status, body) = post(
+        format!(
+            "/api/v1/concierge-advances/{}/reversal",
+            issued["id"].as_str().unwrap()
+        ),
+        billing.clone(),
+        json!({ "request_id": Uuid::new_v4(), "effective_on": today, "reason": "Synthetic" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(account_balance().await, "300.00");
+
+    // An interpreter who takes the task over gets neither the limit nor the
+    // sum of the receipts with it.
+    let interpreter_id = seed_user(&context.pool, "interpreter", &format!("advance-{tag}")).await;
+    let interpreter = auth_header(interpreter_id, "interpreter");
+    sqlx::query("UPDATE tasks SET assigned_to = $2 WHERE id = $1")
+        .bind(task_id)
+        .bind(interpreter_id)
+        .execute(&context.pool)
+        .await
+        .unwrap();
+    let (status, form) = get(
+        format!("/api/v1/tasks/{task_id}/expense-context"),
+        interpreter.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    assert!(form["purchase"].is_null(), "{form}");
+    let (status, listed) = get(format!("/api/v1/tasks/{task_id}/expenses"), interpreter).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let rows = listed["items"].as_array().unwrap();
+    assert!(!rows.is_empty(), "{listed}");
+    for row in rows {
+        assert!(row["purchase_limit"].is_null(), "{row}");
+        assert!(row["task_receipts_total"].is_null(), "{row}");
+    }
 }

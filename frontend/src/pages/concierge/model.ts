@@ -197,6 +197,10 @@ export type ConciergeTask = {
   work_summary?: string | null;
   spent_minutes?: number | null;
   mileage_km?: number | null;
+  /** Who recorded the time and kilometres, and the Berlin day they were first recorded. */
+  work_logged_by?: string | null;
+  work_logged_by_name?: string | null;
+  work_logged_on?: string | null;
   currency?: string;
   /** What the purchase may cost; a dearer receipt is still taken. */
   purchase_limit?: string | null;
@@ -410,6 +414,7 @@ const TASK_ACCESS_ERROR = "Only the task assignee, creator, or a higher role can
 const TASK_SERVICE_ERROR = "concierge_service_id must reference an assigned non-medical service";
 const TASK_SERVICE_CONVERTED_ERROR = "Concierge service request already converted to a task";
 const TASK_PROJECT_ACCESS_ERROR = "Only the task assignee, creator, project member, or a higher role can access this task";
+const TASK_STALE_ERROR = "Operational item was changed by another user";
 const TASK_ATTACHMENT_PERMISSION_ERROR = "Only the task assignee, creator, or a higher role can change attachments";
 
 export function canMarkConciergeTaskNotRequired(
@@ -452,6 +457,11 @@ export function canEditConciergeChecklistItem(
   return item.created_by === actorId || canModifyConciergeTask(task, actorId, actorRole);
 }
 
+/** The task was changed after it was read: only its text tells this 409 from the others. */
+export function isConciergeTaskStaleError(error: unknown) {
+  return error instanceof Error && error.message === TASK_STALE_ERROR;
+}
+
 export function conciergeTaskErrorMessage(
   error: unknown,
   lang: "de" | "ru",
@@ -487,6 +497,16 @@ export function conciergeTaskErrorMessage(
     return lang === "ru"
       ? "Сервис этой задачи начинается позже: выполнить задачу можно не раньше дня начала сервиса."
       : "Der Service dieser Aufgabe beginnt später: Die Aufgabe kann erst ab dem Starttag des Service erledigt werden.";
+  }
+  if (code === "work_summary_billed") {
+    return lang === "ru"
+      ? "Работа уже в счёте: описание не изменить"
+      : "Die Arbeit ist bereits abgerechnet: Beschreibung nicht mehr änderbar";
+  }
+  if (message === TASK_STALE_ERROR) {
+    return lang === "ru"
+      ? "Задача уже изменена другим пользователем. Откройте её заново и повторите действие."
+      : "Die Aufgabe wurde inzwischen von jemand anderem geändert. Bitte öffnen Sie sie neu und versuchen Sie es erneut.";
   }
   if (code === "task_archived") {
     return lang === "ru"
@@ -1426,10 +1446,14 @@ export type ConciergeTaskWorkLogInput = {
   mileage_km: number | null;
 };
 
-export async function saveConciergeTaskWorkLog(taskId: string, input: ConciergeTaskWorkLogInput) {
-  const saved = await apiFetch<ConciergeTask>(`/concierge-operational-items/${taskId}/work-log`, {
+/** The form was filled from an older version of the task: a stale one is refused. */
+export async function saveConciergeTaskWorkLog(
+  task: Pick<ConciergeTask, "id" | "updated_at">,
+  input: ConciergeTaskWorkLogInput,
+) {
+  const saved = await apiFetch<ConciergeTask>(`/concierge-operational-items/${task.id}/work-log`, {
     method: "POST",
-    body: JSON.stringify(input),
+    body: JSON.stringify({ ...input, expected_updated_at: task.updated_at }),
   });
   clearApiCache("/concierge-operational-items");
   return saved;

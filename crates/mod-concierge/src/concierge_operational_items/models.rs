@@ -226,7 +226,9 @@ pub(super) const OPERATIONAL_ITEM_RESPONSE_QUERY: &str = r#"SELECT t.id, t.title
           t.created_at, t.updated_at, t.task_audience, t.patient_id, t.provider_id,
           t.project_id, project.name AS project_name,
           t.concierge_service_type, t.concierge_details, t.work_summary,
-          t.spent_minutes, t.mileage_km,
+          t.spent_minutes, t.mileage_km, t.work_logged_by,
+          work_writer.name AS work_logged_by_name,
+          (t.work_logged_at AT TIME ZONE 'Europe/Berlin')::date AS work_logged_on,
           t.currency AS task_currency, t.purchase_limit,
           concierge_task_receipts_total(t.id) AS receipts_total,
           t.order_id, linked_order.order_number AS order_number,
@@ -266,6 +268,7 @@ pub(super) const OPERATIONAL_ITEM_RESPONSE_QUERY: &str = r#"SELECT t.id, t.title
    JOIN users assignee ON assignee.id = t.assigned_to
    JOIN users assigner ON assigner.id = t.assigned_by
    LEFT JOIN users archiver ON archiver.id = t.archived_by
+   LEFT JOIN users work_writer ON work_writer.id = t.work_logged_by
    LEFT JOIN concierge_services cs ON cs.id = t.concierge_service_id
    LEFT JOIN providers linked_provider ON linked_provider.id = cs.provider_id
    LEFT JOIN appointments linked_appointment ON linked_appointment.id = cs.appointment_id
@@ -592,16 +595,6 @@ pub(super) async fn load_item_in_transaction<R: crate::PatientViewRuleLookup>(
         .and_then(|row| build_item_json(auth, visibility, row)))
 }
 
-/// Who reads what the concierge recorded about his work (what was done, the
-/// time, the kilometres): he himself and those who manage and bill it. The
-/// task card hid it from the others; the server now leaves it out for them.
-pub(super) fn reads_work_log(role: Role) -> bool {
-    matches!(
-        role,
-        Role::Concierge | Role::Ceo | Role::CeoAssistant | Role::PatientManager | Role::Billing
-    )
-}
-
 pub(super) fn build_item_json<R: crate::PatientViewRuleLookup>(
     auth: &AuthUser,
     visibility: &TaskPatientVisibility<R>,
@@ -623,7 +616,7 @@ pub(super) fn build_item_json<R: crate::PatientViewRuleLookup>(
         &assigned_by_role,
         TaskScope::from_row(row),
     );
-    let work_log = reads_work_log(auth.role);
+    let work_log = access::reads_concierge_work(auth.role);
     Some(serde_json::json!({
         "can_manage": can_manage,
         "id": row.try_get::<Uuid, _>("id").ok()?,
@@ -678,6 +671,9 @@ pub(super) fn build_item_json<R: crate::PatientViewRuleLookup>(
         "work_summary": row.try_get::<Option<String>, _>("work_summary").unwrap_or_default().filter(|_| work_log),
         "spent_minutes": row.try_get::<Option<i32>, _>("spent_minutes").unwrap_or_default().filter(|_| work_log),
         "mileage_km": row.try_get::<Option<i32>, _>("mileage_km").unwrap_or_default().filter(|_| work_log),
+        "work_logged_by": row.try_get::<Option<Uuid>, _>("work_logged_by").unwrap_or_default().filter(|_| work_log),
+        "work_logged_by_name": row.try_get::<Option<String>, _>("work_logged_by_name").unwrap_or_default().filter(|_| work_log),
+        "work_logged_on": row.try_get::<Option<chrono::NaiveDate>, _>("work_logged_on").unwrap_or_default().filter(|_| work_log),
         "currency": row.try_get::<String, _>("task_currency").unwrap_or_else(|_| "EUR".to_string()),
         "purchase_limit": row.try_get::<Option<Decimal>, _>("purchase_limit").unwrap_or_default().filter(|_| work_log).map(|value| format!("{value:.2}")),
         "receipts_total": row.try_get::<Decimal, _>("receipts_total").ok().filter(|_| work_log).map(|value| format!("{value:.2}")),
@@ -702,13 +698,29 @@ pub(super) fn format_datetime(row: &sqlx::postgres::PgRow, column: &str) -> Opti
         .map(|value| value.to_rfc3339())
 }
 
-pub(super) fn build_history_json(row: &sqlx::postgres::PgRow) -> Option<serde_json::Value> {
+/// The recorded work and the purchase limit stay out of the history of those
+/// who do not get them on the task itself; stored events carry both.
+pub(super) fn build_history_json(
+    row: &sqlx::postgres::PgRow,
+    reads_work: bool,
+) -> Option<serde_json::Value> {
+    let event_type = row.try_get::<String, _>("event_type").ok()?;
+    if !reads_work && event_type == "work_log_updated" {
+        return None;
+    }
+    let mut payload = row
+        .try_get::<serde_json::Value, _>("payload")
+        .unwrap_or_else(|_| serde_json::json!({}));
+    if !reads_work && let Some(fields) = payload.as_object_mut() {
+        fields.remove("purchase_limit");
+        fields.remove("previous_purchase_limit");
+    }
     Some(serde_json::json!({
         "id": row.try_get::<Uuid, _>("id").ok()?,
-        "event_type": row.try_get::<String, _>("event_type").ok()?,
+        "event_type": event_type,
         "actor_id": row.try_get::<Option<Uuid>, _>("actor_id").unwrap_or_default(),
         "actor_name": row.try_get::<Option<String>, _>("actor_name").unwrap_or_default(),
-        "payload": row.try_get::<serde_json::Value, _>("payload").unwrap_or_else(|_| serde_json::json!({})),
+        "payload": payload,
         "created_at": format_datetime(row, "created_at"),
     }))
 }

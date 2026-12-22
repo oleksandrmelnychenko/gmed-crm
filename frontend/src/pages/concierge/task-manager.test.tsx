@@ -89,6 +89,13 @@ describe("ConciergeTaskManager", () => {
     expect(ru).toContain("аккаунт отключён");
   });
 
+  it("offers the assignee filter on wide screens too", () => {
+    const html = renderManager("ru");
+
+    expect(html).toContain('aria-label="Команда"');
+    expect(html).not.toContain("md:hidden");
+  });
+
   it("keeps the other filters folded and no counters of nothing on a card", () => {
     const html = renderManager("ru");
 

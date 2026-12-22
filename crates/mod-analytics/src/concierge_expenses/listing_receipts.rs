@@ -90,6 +90,7 @@ fn expense_item_from_row(
     row: &sqlx::postgres::PgRow,
     scope: ExpenseScope,
     expense_id: Uuid,
+    reads_limit: bool,
 ) -> Value {
     let initial_action = row
         .try_get::<Option<String>, _>("initial_action")
@@ -225,8 +226,8 @@ fn expense_item_from_row(
         "paid_by": paid_by,
         "paid_by_submitter": row.try_get::<bool, _>("paid_by_submitter").unwrap_or(false),
         "from_advance": row.try_get::<bool, _>("from_advance").unwrap_or(false),
-        "purchase_limit": row.try_get::<Option<Decimal>, _>("purchase_limit").unwrap_or_default().map(own_expense_money),
-        "task_receipts_total": row.try_get::<Option<Decimal>, _>("task_receipts_total").unwrap_or_default().map(own_expense_money),
+        "purchase_limit": row.try_get::<Option<Decimal>, _>("purchase_limit").unwrap_or_default().filter(|_| reads_limit).map(own_expense_money),
+        "task_receipts_total": row.try_get::<Option<Decimal>, _>("task_receipts_total").unwrap_or_default().filter(|_| reads_limit).map(own_expense_money),
         "service_delivered": service_delivered,
         "note": row.try_get::<Option<String>, _>("note").unwrap_or_default(),
         "status": status,
@@ -296,6 +297,7 @@ pub(super) async fn load_expense_item_for_scope(
     state: &AppState,
     scope: ExpenseScope,
     expense_id: Uuid,
+    reads_limit: bool,
 ) -> Result<Option<Value>, Response> {
     let row = match sqlx::query(sqlx::AssertSqlSafe(format!(
         "{EXPENSE_ITEM_SELECT_SQL}
@@ -318,7 +320,7 @@ pub(super) async fn load_expense_item_for_scope(
             ));
         }
     };
-    Ok(row.map(|row| expense_item_from_row(&row, scope, expense_id)))
+    Ok(row.map(|row| expense_item_from_row(&row, scope, expense_id, reads_limit)))
 }
 
 pub(super) async fn expense_mutation_response_for_scope(
@@ -336,7 +338,8 @@ pub(super) async fn expense_mutation_response_for_scope(
     if !can_read_scope(auth, scope, &context) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
-    match load_expense_item_for_scope(state, scope, expense_id).await {
+    let reads_limit = access::reads_concierge_work(auth.role);
+    match load_expense_item_for_scope(state, scope, expense_id, reads_limit).await {
         Ok(Some(item)) => (
             status,
             Json(json!({
@@ -453,6 +456,7 @@ pub(super) async fn list_expense_review_queue(
         Ok(value) => value,
         Err(response) => return response,
     };
+    let reads_limit = access::reads_concierge_work(auth.role);
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         let expense_id = row.try_get::<Uuid, _>("expense_id").unwrap_or_default();
@@ -476,7 +480,7 @@ pub(super) async fn list_expense_review_queue(
         if let Some(detail_row) = detail_rows.get(&expense_id)
             && row_matches_scope(detail_row, scope)
         {
-            let mut item = expense_item_from_row(detail_row, scope, expense_id);
+            let mut item = expense_item_from_row(detail_row, scope, expense_id, reads_limit);
             if let Some(object) = item.as_object_mut() {
                 object.insert("service".to_string(), service);
             }
@@ -545,12 +549,13 @@ pub(super) async fn list_expenses(
         Ok(value) => value,
         Err(response) => return response,
     };
+    let reads_limit = access::reads_concierge_work(auth.role);
     let mut items = Vec::with_capacity(scoped_ids.len());
     for (expense_id, scope) in scoped_ids {
         if let Some(row) = detail_rows.get(&expense_id)
             && row_matches_scope(row, scope)
         {
-            items.push(expense_item_from_row(row, scope, expense_id));
+            items.push(expense_item_from_row(row, scope, expense_id, reads_limit));
         }
     }
     Json(json!({ "items": items })).into_response()
@@ -588,12 +593,13 @@ pub(super) async fn list_task_expenses(
         Err(response) => return response,
     };
     let scope = ExpenseScope::Task(task_id);
+    let reads_limit = access::reads_concierge_work(auth.role);
     let mut items = Vec::with_capacity(ids.len());
     for expense_id in ids {
         if let Some(row) = detail_rows.get(&expense_id)
             && row_matches_scope(row, scope)
         {
-            items.push(expense_item_from_row(row, scope, expense_id));
+            items.push(expense_item_from_row(row, scope, expense_id, reads_limit));
         }
     }
     Json(json!({ "items": items })).into_response()

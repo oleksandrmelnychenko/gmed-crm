@@ -101,6 +101,15 @@ mod router_wiring_tests {
             status.into_response()
         }
 
+        async fn can_access_order(
+            &self,
+            _state: &AppState,
+            _auth: &AuthUser,
+            _order_id: Uuid,
+        ) -> Result<bool, Response> {
+            Ok(true)
+        }
+
         async fn ensure_task_for_service(
             &self,
             _state: &AppState,

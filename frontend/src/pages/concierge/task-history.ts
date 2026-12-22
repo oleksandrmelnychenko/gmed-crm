@@ -2,7 +2,13 @@ import { formatAppDateTime } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
 
-import type { ConciergeTaskChecklistItem, ConciergeTaskHistoryEvent } from "./model";
+import {
+  CONCIERGE_TASK_SERVICE_TYPES,
+  conciergeTaskServiceTypeLabel,
+  type ConciergeTaskChecklistItem,
+  type ConciergeTaskHistoryEvent,
+} from "./model";
+import { formatSpentMinutes } from "./task-work-log-model";
 
 const STATUS_LABELS: Record<Lang, Record<string, string>> = {
   de: {
@@ -38,6 +44,11 @@ const copy = {
     noLimit: "ohne Limit",
     fromService: "aus dem Concierge-Service",
     fromOrder: "aus der Auftrags-Checkliste",
+    serviceType: "Art der Leistung",
+    workDone: "Was erledigt wurde",
+    spentTime: "Aufgewendete Zeit",
+    mileage: "Kilometer",
+    km: "km",
   },
   ru: {
     title: "Название",
@@ -53,6 +64,11 @@ const copy = {
     system: "создана автоматически",
     fromService: "из консьерж-сервиса",
     fromOrder: "из чек-листа заказа",
+    serviceType: "Тип услуги",
+    workDone: "Что сделано",
+    spentTime: "Затрачено времени",
+    mileage: "Километраж",
+    km: "км",
   },
 } as const;
 
@@ -105,6 +121,26 @@ function statusMove(payload: Record<string, unknown>, lang: Lang): string | null
   return `${conciergeTaskStatusLabel(previous, lang)} → ${conciergeTaskStatusLabel(current, lang)}`;
 }
 
+/** Events written before the old values were kept say only that something changed. */
+function workLogMoves(payload: Record<string, unknown>, lang: Lang): string | null {
+  const labels = copy[lang];
+  const parts: string[] = [];
+  const move = (key: string, label: string, shown: (value: unknown) => string | null) => {
+    const previousKey = `previous_${key}`;
+    if (!has(payload, previousKey)) return;
+    const [before, after] = [shown(payload[previousKey]) ?? "—", shown(payload[key]) ?? "—"];
+    if (before !== after) parts.push(`${label}: ${before} → ${after}`);
+  };
+  move("service_type", labels.serviceType, (value) => {
+    const type = CONCIERGE_TASK_SERVICE_TYPES.find((known) => known === value);
+    return type ? conciergeTaskServiceTypeLabel(type, lang) : text(value);
+  });
+  move("work_summary", labels.workDone, (value) => (text(value) ? `«${text(value)}»` : null));
+  move("spent_minutes", labels.spentTime, (value) => (typeof value === "number" ? formatSpentMinutes(value, lang) : null));
+  move("mileage_km", labels.mileage, (value) => (typeof value === "number" ? `${value} ${labels.km}` : null));
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 function checklistLabel(
   payload: Record<string, unknown>,
   checklist: Pick<ConciergeTaskChecklistItem, "id" | "label">[],
@@ -155,6 +191,8 @@ export function conciergeTaskHistoryDetail(
       }
       return parts.length > 0 ? parts.join(" · ") : null;
     }
+    case "work_log_updated":
+      return workLogMoves(payload, lang);
     case "checklist_item_added":
     case "checklist_item_deleted": {
       const label = checklistLabel(payload, checklist);

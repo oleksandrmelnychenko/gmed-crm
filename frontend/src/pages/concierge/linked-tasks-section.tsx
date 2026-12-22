@@ -171,6 +171,7 @@ export function LinkedTasksSection({
   emptyText,
   openTaskId,
   onOpenTaskHandled,
+  onTaskChanged,
 }: {
   patientId?: string;
   patientName?: string;
@@ -187,6 +188,8 @@ export function LinkedTasksSection({
   /** Opens this task's card, e.g. from a receipt shown next to the list. */
   openTaskId?: string | null;
   onOpenTaskHandled?: () => void;
+  /** Something was changed in an opened card, a receipt added there included. */
+  onTaskChanged?: () => void;
 }) {
   const { lang } = useLang();
   const { user } = useAuth();
@@ -464,7 +467,10 @@ export function LinkedTasksSection({
         onOpenChange={(open) => {
           if (!open) setSelectedTaskId(null);
         }}
-        onChanged={refresh}
+        onChanged={() => {
+          refresh();
+          onTaskChanged?.();
+        }}
       />
     </section>
   );

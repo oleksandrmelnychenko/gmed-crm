@@ -5,6 +5,7 @@ import {
   actualCostMismatch,
   calculateConciergeExpenseGross,
   conciergeExpenseSubmitErrorMessage,
+  isExpenseRequestIdReused,
   calculateConciergeExpenseNetFromGross,
   calculateConciergeExpenseVat,
   calculateConciergeExpenseVatFromGross,
@@ -136,6 +137,11 @@ describe("Concierge receipt decisions and posted totals (QA 2026-11-12)", () => 
     );
     expect(conciergeExpenseSubmitErrorMessage(duplicate, "de", "x")).toContain("bereits eingereicht");
     expect(conciergeExpenseSubmitErrorMessage(new Error("Other"), "ru", "x")).toBe("Other");
+    const reused = new Error("request_id was already used with different data");
+    expect(isExpenseRequestIdReused(reused)).toBe(true);
+    expect(isExpenseRequestIdReused(duplicate)).toBe(false);
+    expect(conciergeExpenseSubmitErrorMessage(reused, "ru", "x")).toContain("Первый чек уже сохранён");
+    expect(conciergeExpenseSubmitErrorMessage(reused, "de", "x")).toContain("bereits gespeichert");
     expect(conciergeExpenseSubmitErrorMessage(null, "ru", "fallback")).toBe("fallback");
   });
 });

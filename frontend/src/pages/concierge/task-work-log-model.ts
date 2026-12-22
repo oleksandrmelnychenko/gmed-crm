@@ -118,13 +118,42 @@ export function sameTaskWorkLog(left: ConciergeTaskWorkLogInput, right: Concierg
     && detailKeys.every((key) => (left.details?.[key] ?? "") === (right.details?.[key] ?? ""));
 }
 
-/** The server takes the record only from the concierge who does the task or created it. */
+/**
+ * After somebody else changed the task: what was typed here stays, every other
+ * field takes the fresh record, so saving again does not undo it.
+ */
+export function rebaseTaskWorkLogDraft(
+  draft: TaskWorkLogDraft,
+  initial: TaskWorkLogDraft,
+  fresh: TaskWorkLogDraft,
+): TaskWorkLogDraft {
+  const typedTime = draft.hours !== initial.hours || draft.minutes !== initial.minutes;
+  const details = { ...fresh.details };
+  for (const key of Object.keys(details) as DetailKey[]) {
+    if (draft.details[key] !== initial.details[key]) details[key] = draft.details[key];
+  }
+  return {
+    serviceType: draft.serviceType !== initial.serviceType ? draft.serviceType : fresh.serviceType,
+    details,
+    workSummary: draft.workSummary !== initial.workSummary ? draft.workSummary : fresh.workSummary,
+    hours: typedTime ? draft.hours : fresh.hours,
+    minutes: typedTime ? draft.minutes : fresh.minutes,
+    mileageKm: draft.mileageKm !== initial.mileageKm ? draft.mileageKm : fresh.mileageKm,
+  };
+}
+
+/**
+ * The server takes the record from the concierge who does the task, or from the
+ * one who created it when it is not another concierge's work.
+ */
 export function canRecordTaskWorkLog(
-  task: Pick<ConciergeTask, "assigned_to" | "assigned_by"> | null | undefined,
+  task: Pick<ConciergeTask, "assigned_to" | "assigned_by" | "assigned_to_role"> | null | undefined,
   userId: string | null | undefined,
 ) {
   if (!userId) return false;
-  return !task || task.assigned_to === userId || task.assigned_by === userId;
+  return !task
+    || task.assigned_to === userId
+    || (task.assigned_by === userId && task.assigned_to_role !== "concierge");
 }
 
 export function formatSpentMinutes(minutes: number | null | undefined, lang: Lang): string | null {

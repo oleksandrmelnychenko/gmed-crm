@@ -37,6 +37,7 @@ export const taskWorkLogCopy = {
     total: "Gesamt",
     timeInvalid: "Die Zeitangabe ist ungültig: insgesamt höchstens 1666 Stunden.",
     mileageInvalid: "Die Kilometerangabe ist ungültig: höchstens 100 000 km.",
+    stale: "Die Aufgabe wurde inzwischen von jemand anderem geändert. Die Angaben wurden aktualisiert: bitte prüfen und erneut speichern.",
     saveFailed: "Die Aufgabe wurde gespeichert, aber die Leistungsangaben konnten nicht gespeichert werden. Bitte erneut versuchen.",
   },
   ru: {
@@ -61,6 +62,7 @@ export const taskWorkLogCopy = {
     total: "Итого",
     timeInvalid: "Время указано неверно: всего не больше 1666 часов.",
     mileageInvalid: "Километраж указан неверно: не больше 100 000 км.",
+    stale: "Задача изменена другим пользователем. Данные обновлены: проверьте и сохраните ещё раз.",
     saveFailed: "Задача сохранена, но данные об услуге сохранить не удалось. Повторите попытку.",
   },
 } as const;

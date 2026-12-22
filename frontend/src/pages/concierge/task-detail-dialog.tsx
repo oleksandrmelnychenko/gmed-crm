@@ -1054,18 +1054,6 @@ export function ConciergeTaskDetailDialog({
     }
   }
 
-  async function refreshHistory() {
-    if (!taskId) return;
-    try {
-      const payload = await apiFetch<ConciergeTaskDetail>(`/concierge-operational-items/${taskId}`, { forceFresh: true });
-      setDetail((current) => current?.item.id === payload.item.id
-        ? { ...current, history: payload.history }
-        : current);
-    } catch {
-      void 0;
-    }
-  }
-
   async function submitLinkedExpense(
     input: ConciergeExpenseSubmitInput,
   ): Promise<ConciergeExpenseMutationResponse> {
@@ -1087,7 +1075,8 @@ export function ConciergeTaskDetailDialog({
       ]);
       clearApiCache(`/tasks/${taskId}/expenses`);
       onChanged();
-      void refreshHistory();
+      // The whole task: the receipts' sum and the limit change with the history.
+      void load(true);
       return response;
     } catch (submitError) {
       setExpenseError(

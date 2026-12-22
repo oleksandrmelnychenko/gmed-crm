@@ -22,6 +22,7 @@ import {
   canModifyConciergeTask,
   conciergeOperationalItemsListPath,
   conciergeTaskErrorMessage,
+  isConciergeTaskStaleError,
   conciergeTasksVisibleToActor,
   filterConciergeTaskAssignees,
   type ConciergeAssignee,
@@ -455,6 +456,7 @@ export function ConciergeTaskManagerPage() {
       });
       return saved;
     } catch (saveError) {
+      if (isConciergeTaskStaleError(saveError)) requestRefresh();
       setTaskError(conciergeTaskErrorMessage(saveError, lang, labels.updateFailed));
       throw saveError;
     } finally {
@@ -556,7 +558,7 @@ export function ConciergeTaskManagerPage() {
                   <Wallet />{lang === "de" ? "Meine Auslagen" : "Мои расходы"}
                 </Button>
                 <Button type="button" className="h-9 rounded-lg px-3.5" data-testid="concierge-quick-expense-open" onClick={() => setQuickExpenseOpen(true)}>
-                  <Plus />{lang === "de" ? "Schnelle Ausgabe" : "Быстрый расход"}
+                  <Plus />{lang === "de" ? "Schnelle Auslage" : "Быстрый расход"}
                 </Button>
               </>
             ) : null}

@@ -15,6 +15,7 @@ import {
   conciergeServiceDisplayTitle,
   conciergeTaskDisplayTitle,
   conciergeTaskErrorMessage,
+  isConciergeTaskStaleError,
   conciergeTaskCode,
   conciergeOperationalItemsListPath,
   conciergeTasksAssignedToActor,
@@ -80,6 +81,17 @@ describe("filterConciergeTaskAssignees", () => {
       "sales",
       "teamlead_interpreter",
     ]);
+  });
+
+  it("names a stale task and a billed work description in both languages", () => {
+    const stale = new Error("Operational item was changed by another user");
+    expect(isConciergeTaskStaleError(stale)).toBe(true);
+    expect(isConciergeTaskStaleError(new Error("An archived task cannot be changed"))).toBe(false);
+    expect(conciergeTaskErrorMessage(stale, "ru", "x")).toContain("изменена другим пользователем");
+    expect(conciergeTaskErrorMessage(stale, "de", "x")).toContain("von jemand anderem geändert");
+    const billed = Object.assign(new Error("refused"), { status: 409, body: { code: "work_summary_billed" } });
+    expect(conciergeTaskErrorMessage(billed, "ru", "x")).toBe("Работа уже в счёте: описание не изменить");
+    expect(conciergeTaskErrorMessage(billed, "de", "x")).toBe("Die Arbeit ist bereits abgerechnet: Beschreibung nicht mehr änderbar");
   });
 
   it("lists a nameless account under its e-mail (QA 2026-11-12 B-11)", () => {

@@ -42,7 +42,7 @@ import {
   taskOccursOnDay,
   type TaskCalendarScale,
 } from "./task-calendar";
-import { boardStatuses, earlierCompletedTasks, TASK_STATUSES, taskStatusIcons } from "./task-board-model";
+import { boardStatuses, earlierCompletedTasks, taskPeople, TASK_STATUSES, taskStatusIcons } from "./task-board-model";
 import { TaskCard } from "./task-card";
 import { TaskTimeline } from "./task-timeline";
 import { TaskWorkflowDialog } from "./task-workflow-dialog";
@@ -277,6 +277,7 @@ export function ConciergeTaskManager({
     }
     setFocusBoardTaskId(task.id);
   }
+  const people = useMemo(() => taskPeople(tasks, assignees), [assignees, tasks]);
   const workload = useMemo(() => conciergeTaskWorkload(tasks, assignees, effectiveNow), [assignees, effectiveNow, tasks]);
   const busyWorkload = useMemo(
     () =>
@@ -375,9 +376,9 @@ export function ConciergeTaskManager({
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {canManageTeam ? (
-              <NativeComboboxSelect aria-label={labels.team} className="h-9 w-44 text-xs md:hidden" value={filters.assignee} onChange={(event) => setFilters((current) => ({ ...current, assignee: event.target.value }))}>
+              <NativeComboboxSelect aria-label={labels.team} className="h-9 w-44 text-xs" value={filters.assignee} onChange={(event) => setFilters((current) => ({ ...current, assignee: event.target.value }))}>
                 <option value="all">{`${labels.team}: ${labels.allTeam.toLocaleLowerCase()}`}</option>
-                {assignees.map((assignee) => <option key={assignee.id} value={assignee.id}>{assignee.name}</option>)}
+                {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
               </NativeComboboxSelect>
             ) : null}
             <Button type="button" size="sm" variant="outline" className="h-9 text-xs pointer-coarse:h-11" aria-expanded={filtersOpen} aria-controls="task-manager-filters" data-testid="task-filters-toggle" onClick={() => setFiltersOpen((current) => !current)}>

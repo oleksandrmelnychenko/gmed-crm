@@ -1,7 +1,7 @@
 use axum::{Router, http::StatusCode, response::Response};
 use uuid::Uuid;
 
-use crate::state::AppState;
+use crate::{auth::middleware::AuthUser, state::AppState};
 
 #[allow(unused_imports)]
 pub use gmed_mod_analytics::concierge_expenses::*;
@@ -20,6 +20,15 @@ impl ConciergeExpensesDeps for ServerConciergeExpensesDeps {
 
     fn coded_err(&self, status: StatusCode, code: &str, message: &str) -> Response {
         super::contracts::coded_err(status, code, message)
+    }
+
+    async fn can_access_order(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        order_id: Uuid,
+    ) -> Result<bool, Response> {
+        super::orders::can_access_order_preparation(state, auth, order_id, None).await
     }
 
     fn ensure_task_for_service(

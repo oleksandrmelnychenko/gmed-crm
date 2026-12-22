@@ -48,6 +48,19 @@ describe("concierge work report", () => {
     expect(workReportDate(task({ completed_at: null, updated_at: "2026-12-09T09:00:00Z" }))).toBe("2026-12-09");
   });
 
+  it("counts undated work on the day it was first recorded, whatever was edited later", () => {
+    const undated = { completed_at: null, work_logged_on: "2026-11-30", updated_at: "2026-12-09T09:00:00Z" };
+    expect(workReportDate(task(undated))).toBe("2026-11-30");
+    expect(workReportDate(task({ ...undated, due_at: "2026-12-05T09:00:00Z" }))).toBe("2026-12-05");
+  });
+
+  it("leaves recorded work with the one who recorded it after a reassignment", () => {
+    const moved = [task({ assigned_to: "c2", assigned_to_name: "Boris", work_logged_by: "c1", work_logged_by_name: "Anna" })];
+    expect(workReportRows(moved, { month: "2026-12", conciergeId: "c2" })).toEqual([]);
+    expect(workReportRows(moved, { month: "2026-12", conciergeId: "c1" })).toHaveLength(1);
+    expect(workReportConcierges(moved)).toEqual([{ id: "c1", name: "Anna" }]);
+  });
+
   it("keeps only recorded work of the month and of concierges", () => {
     const rows = workReportRows([
       task({ id: "a", completed_at: "2026-11-30T23:30:00Z", spent_minutes: 90, mileage_km: 12 }),

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   canRecordTaskWorkLog,
   formatSpentMinutes,
+  rebaseTaskWorkLogDraft,
   sameTaskWorkLog,
   taskExpenseTotals,
   taskWorkLogDraft,
@@ -65,10 +66,20 @@ describe("concierge task work log", () => {
     expect(wholeNumberInput("1,5e3-", 4)).toBe("153");
   });
 
-  it("is written only by the assignee or the creator", () => {
+  it("keeps what was typed and takes the rest from the newer record", () => {
+    const initial = taskWorkLogDraft({ work_summary: "Alt", spent_minutes: 75, mileage_km: 10 });
+    const fresh = taskWorkLogDraft({ work_summary: "Neu", spent_minutes: 130, mileage_km: 20, service_details: { flight_number: "LH 1" } });
+    const merged = rebaseTaskWorkLogDraft({ ...initial, minutes: "30" }, initial, fresh);
+    // Hours and minutes are one value: a typed minute does not mix with a foreign hour.
+    expect(merged).toMatchObject({ workSummary: "Neu", hours: "1", minutes: "30", mileageKm: "20", details: { flight_number: "LH 1" } });
+  });
+
+  it("is written by the assignee, and by the creator unless a colleague does the task", () => {
     expect(canRecordTaskWorkLog(null, "u-1")).toBe(true);
     expect(canRecordTaskWorkLog({ assigned_to: "u-1", assigned_by: "u-2" }, "u-1")).toBe(true);
     expect(canRecordTaskWorkLog({ assigned_to: "u-3", assigned_by: "u-2" }, "u-1")).toBe(false);
+    expect(canRecordTaskWorkLog({ assigned_to: "u-2", assigned_by: "u-1", assigned_to_role: "patient_manager" }, "u-1")).toBe(true);
+    expect(canRecordTaskWorkLog({ assigned_to: "u-2", assigned_by: "u-1", assigned_to_role: "concierge" }, "u-1")).toBe(false);
     expect(canRecordTaskWorkLog(null, null)).toBe(false);
   });
 

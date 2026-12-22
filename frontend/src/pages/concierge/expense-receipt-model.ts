@@ -104,10 +104,20 @@ const EXPENSE_SUBMIT_ERRORS: Record<string, Record<Lang, string>> = {
   },
 };
 
+/** The id belongs to a receipt with other data, so that receipt is saved. */
+export function isExpenseRequestIdReused(error: unknown) {
+  return error instanceof Error && error.message === "request_id was already used with different data";
+}
+
 export function conciergeExpenseSubmitErrorMessage(error: unknown, lang: Lang, fallback: string) {
   const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
   const translated = typeof code === "string" ? EXPENSE_SUBMIT_ERRORS[code]?.[lang] : undefined;
   if (translated) return translated;
+  if (isExpenseRequestIdReused(error)) {
+    return lang === "de"
+      ? "Der erste Beleg wurde bereits gespeichert. Die geänderten Angaben wurden nicht übernommen."
+      : "Первый чек уже сохранён. Изменённые данные не отправлены.";
+  }
   return error instanceof Error && error.message ? error.message : fallback;
 }
 

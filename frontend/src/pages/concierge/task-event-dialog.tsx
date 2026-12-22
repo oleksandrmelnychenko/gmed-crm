@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { apiFetch, clearApiCache } from "@/lib/api";
+import { ApiRequestError, apiFetch, clearApiCache } from "@/lib/api";
 import { useOptionalAuthUser } from "@/lib/auth";
 import { isValidEmailAddress } from "@/lib/contact-validation";
 import {
@@ -28,6 +28,8 @@ import { localizeTaskNote, localizeTaskTitle } from "@/lib/task-labels";
 import {
   availableConciergeTaskStatuses,
   conciergeServiceDisplayTitle,
+  conciergeTaskErrorMessage,
+  isConciergeTaskStaleError,
   saveConciergeTaskWorkLog,
   type ConciergeAssignee,
   type ConciergeService,
@@ -52,7 +54,7 @@ import {
   uploadConciergeTaskAttachment,
 } from "./task-attachments";
 import { ConciergeSwitch, TaskWorkLogFields, taskWorkLogCopy } from "./task-work-log-fields";
-import { canRecordTaskWorkLog, sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput } from "./task-work-log-model";
+import { canRecordTaskWorkLog, rebaseTaskWorkLogDraft, sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput } from "./task-work-log-model";
 import { closeOpenSubtasks, needsOpenChecklistConfirmation, OpenChecklistCompletionDialog, ParentCloseChoiceDialog, skippedSubtasksNotice, subtaskCloseStatus, type OpenChecklistRequest, type ParentCloseRequest } from "./subtask-flow";
 
 const copy = {
@@ -408,13 +410,13 @@ export function ConciergeTaskEventDialog({
   const workLogLabels = taskWorkLogCopy[lang];
   const authUser = useOptionalAuthUser();
   const isConcierge = authUser?.role === "concierge";
-  const canRecordWorkLog = isConcierge && canRecordTaskWorkLog(item, authUser?.id);
   const showPurchaseLimit = PURCHASE_LIMIT_ROLES.has(authUser?.role ?? "");
   const [purchaseLimit, setPurchaseLimit] = useState("");
   const [workLog, setWorkLog] = useState(() => taskWorkLogDraft(null));
   const [hadExpenses, setHadExpenses] = useState(false);
   const [workLogError, setWorkLogError] = useState("");
   const workLogSavedRef = useRef(false);
+  const workLogBaseRef = useRef<ConciergeTask | null>(null);
   const attachmentsAttemptedRef = useRef(false);
   const [kind, setKind] = useState<"task" | "event">("task");
   const [title, setTitle] = useState("");
@@ -427,6 +429,16 @@ export function ConciergeTaskEventDialog({
   const [priority, setPriority] = useState("normal");
   const [status, setStatus] = useState("open");
   const [assigneeId, setAssigneeId] = useState("");
+  // The assignee chosen in the form counts: a colleague writes his own record.
+  const workLogTask = canAssign && assigneeId
+    ? {
+        assigned_to: assigneeId,
+        assigned_by: item?.assigned_by ?? authUser?.id ?? "",
+        assigned_to_role: assignees.find((assignee) => assignee.id === assigneeId)?.role
+          ?? (assigneeId === item?.assigned_to ? item.assigned_to_role : null),
+      }
+    : item;
+  const canRecordWorkLog = isConcierge && canRecordTaskWorkLog(workLogTask, authUser?.id);
   const [reminderAt, setReminderAt] = useState("");
   const [audience, setAudience] = useState<"internal" | "external">("internal");
   const [patientId, setPatientId] = useState("");
@@ -539,6 +551,7 @@ export function ConciergeTaskEventDialog({
     setUploadingPending(false);
     createdTaskRef.current = null;
     workLogSavedRef.current = false;
+    workLogBaseRef.current = null;
     attachmentsAttemptedRef.current = false;
     setWorkLogError("");
   }, [item?.id, open]);
@@ -706,14 +719,27 @@ export function ConciergeTaskEventDialog({
       }
       if (canRecordWorkLog && !workLogSavedRef.current && canRecordTaskWorkLog(saved, authUser?.id)) {
         const record = taskWorkLogInput(workLog);
-        const recorded = taskWorkLogInput(taskWorkLogDraft(item));
+        const recordedDraft = taskWorkLogDraft(workLogBaseRef.current ?? item);
+        const recorded = taskWorkLogInput(recordedDraft);
         if (record.ok && recorded.ok && !sameTaskWorkLog(record.input, recorded.input)) {
           setWorkLogError("");
           try {
-            saved = await saveConciergeTaskWorkLog(saved.id, record.input);
+            saved = await saveConciergeTaskWorkLog(saved, record.input);
             createdTaskRef.current = saved;
-          } catch {
-            setWorkLogError(workLogLabels.saveFailed);
+          } catch (workLogFailure) {
+            const fresh = isConciergeTaskStaleError(workLogFailure)
+              ? await apiFetch<ConciergeTaskDetail>(`/concierge-operational-items/${saved.id}`, { forceFresh: true }).catch(() => null)
+              : null;
+            if (fresh) {
+              createdTaskRef.current = fresh.item;
+              workLogBaseRef.current = fresh.item;
+              setWorkLog(rebaseTaskWorkLogDraft(workLog, recordedDraft, taskWorkLogDraft(fresh.item)));
+              setWorkLogError(workLogLabels.stale);
+              return;
+            }
+            setWorkLogError(workLogFailure instanceof ApiRequestError && workLogFailure.body?.code
+              ? conciergeTaskErrorMessage(workLogFailure, lang, workLogLabels.saveFailed)
+              : workLogLabels.saveFailed);
             return;
           }
         }

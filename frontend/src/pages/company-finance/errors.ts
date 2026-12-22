@@ -418,6 +418,13 @@ function errorBody(error: unknown): Record<string, unknown> | null {
   return null;
 }
 
+const CODE_MESSAGES: Record<string, Pair> = {
+  concierge_advance_already_returned: [
+    "Der Concierge hat dieses Geld bereits zurückgegeben: zuerst die Rückgabe stornieren",
+    "Консьерж уже вернул эти деньги: сначала отмените возврат",
+  ],
+};
+
 export function companyFinanceErrorCode(error: unknown): string {
   const body = errorBody(error);
   const code = body?.error;
@@ -468,6 +475,9 @@ export function localizeCompanyFinanceError(
       ? `Das Konto geht damit ins Minus${amount}. Bitte bestätigen.`
       : `После перевода счёт уйдёт в минус${amount}. Подтвердите перевод.`;
   }
+  const refusal = errorBody(error)?.code;
+  const coded = typeof refusal === "string" ? CODE_MESSAGES[refusal] : undefined;
+  if (coded) return de ? coded[0] : coded[1];
   const status = error && typeof error === "object" && "status" in error
     ? (error as { status?: unknown }).status
     : undefined;

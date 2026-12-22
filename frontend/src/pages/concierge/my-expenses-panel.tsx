@@ -281,7 +281,9 @@ export function MyExpensesPanel({
     let active = true;
     getMyExpenses()
       .then((response) => {
-        if (active) setData(response);
+        if (!active) return;
+        setData(response);
+        setFailed(false);
       })
       .catch(() => {
         if (active) setFailed(true);

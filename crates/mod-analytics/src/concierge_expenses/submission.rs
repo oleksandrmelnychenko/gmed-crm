@@ -210,6 +210,30 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
             "order_leistung_id requires order_id",
         );
     }
+    if let Some(order_id) = input.order_id {
+        let linked_order = match linked_expense_order_id(
+            &state,
+            scope.service_id(),
+            scope.task_id(),
+        )
+        .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(error = %error, order_id = %order_id, "load linked order of a receipt");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to submit expense",
+                );
+            }
+        };
+        match can_name_order(&state, &auth, order_id, linked_order, &deps).await {
+            Ok(true) => {}
+            // Answered like a missing one.
+            Ok(false) => return err(StatusCode::UNPROCESSABLE_ENTITY, "Order not found"),
+            Err(response) => return response,
+        }
+    }
     let vendor = match input.vendor.take() {
         Some(value) => value,
         None => return err(StatusCode::UNPROCESSABLE_ENTITY, "vendor is required"),

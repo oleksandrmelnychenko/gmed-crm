@@ -73,7 +73,9 @@ pub(super) async fn list_items<D: ConciergeOperationalItemsDeps>(
                   t.created_at, t.updated_at, t.task_audience, t.patient_id, t.provider_id,
                   t.project_id, project.name AS project_name,
                   t.concierge_service_type, t.concierge_details, t.work_summary,
-                  t.spent_minutes, t.mileage_km,
+                  t.spent_minutes, t.mileage_km, t.work_logged_by,
+                  work_writer.name AS work_logged_by_name,
+                  (t.work_logged_at AT TIME ZONE 'Europe/Berlin')::date AS work_logged_on,
                   t.currency AS task_currency, t.purchase_limit,
                   concierge_task_receipts_total(t.id) AS receipts_total,
                   t.order_id, linked_order.order_number AS order_number,
@@ -113,6 +115,7 @@ pub(super) async fn list_items<D: ConciergeOperationalItemsDeps>(
            JOIN users assignee ON assignee.id = t.assigned_to
            JOIN users assigner ON assigner.id = t.assigned_by
            LEFT JOIN users archiver ON archiver.id = t.archived_by
+           LEFT JOIN users work_writer ON work_writer.id = t.work_logged_by
            LEFT JOIN concierge_services cs ON cs.id = t.concierge_service_id
            LEFT JOIN providers linked_provider ON linked_provider.id = cs.provider_id
            LEFT JOIN appointments linked_appointment ON linked_appointment.id = cs.appointment_id
@@ -411,12 +414,7 @@ pub(super) async fn get_item_detail<D: ConciergeOperationalItemsDeps>(
         "comments": comment_rows.iter().filter_map(build_comment_json).collect::<Vec<_>>(),
         "history": event_rows
             .iter()
-            .filter(|row| {
-                reads_work_log(auth.role)
-                    || row.try_get::<String, _>("event_type").ok().as_deref()
-                        != Some("work_log_updated")
-            })
-            .filter_map(build_history_json)
+            .filter_map(|row| build_history_json(row, access::reads_concierge_work(auth.role)))
             .collect::<Vec<_>>(),
         "attachments": attachment_rows.iter().filter_map(build_attachment_json).collect::<Vec<_>>(),
     }))

@@ -453,10 +453,26 @@ pub(super) async fn get_expense_context<D: ConciergeExpensesDeps>(
     .into_response()
 }
 
-pub(super) async fn get_task_expense_context(
+/// Whether a role outside finance may name this order on a receipt: the order
+/// of the task or service itself, else one it opens on the order pages.
+pub(super) async fn can_name_order<D: ConciergeExpensesDeps>(
+    state: &AppState,
+    auth: &AuthUser,
+    order_id: Uuid,
+    linked_order: Option<Uuid>,
+    deps: &D,
+) -> Result<bool, Response> {
+    if matches!(auth.role, Role::Ceo | Role::Billing) || linked_order == Some(order_id) {
+        return Ok(true);
+    }
+    deps.can_access_order(state, auth, order_id).await
+}
+
+pub(super) async fn get_task_expense_context<D: ConciergeExpensesDeps>(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(task_id): Path<Uuid>,
+    deps: D,
 ) -> Response {
     let context = match load_task_context(&state, task_id).await {
         Ok(value) => value,
@@ -575,6 +591,22 @@ pub(super) async fn get_task_expense_context(
             }
         }
     };
+    if !names_positions {
+        let mut offered = Vec::with_capacity(orders.len());
+        for order in orders {
+            let order_id = order
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|value| Uuid::parse_str(value).ok())
+                .unwrap_or_default();
+            match can_name_order(&state, &auth, order_id, linked_order, &deps).await {
+                Ok(true) => offered.push(order),
+                Ok(false) => {}
+                Err(response) => return response,
+            }
+        }
+        orders = offered;
+    }
 
     let partners = match expense_partners(&state).await {
         Ok(value) => value,
@@ -637,7 +669,8 @@ async fn receipt_money_hints(
             .unwrap_or_default()
             .map(|value| format!("{:.2}", value.round_cents()))
     };
-    let purchase = amount("purchase_limit").map_or(
+    let limit = amount("purchase_limit").filter(|_| access::reads_concierge_work(auth.role));
+    let purchase = limit.map_or(
         Value::Null,
         |limit| json!({ "limit": limit, "receipts_total": amount("receipts_total") }),
     );
