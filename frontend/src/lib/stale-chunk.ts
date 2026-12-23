@@ -1,4 +1,7 @@
 const STALE_CHUNK_RELOAD_KEY = "gmed:stale-chunk-reload";
+// A second release on the same day may reload the same page again; a file that
+// stays missing must not reload it in a loop.
+const RELOAD_AGAIN_AFTER_MS = 2 * 60_000;
 const STALE_CHUNK_ERROR_PATTERNS = [
   /Failed to fetch dynamically imported module/i,
   /Importing a module script failed/i,
@@ -34,10 +37,11 @@ export function reloadOnceForStaleChunk(error: unknown): boolean {
 
   const routeKey = `${window.location.pathname}${window.location.search}`;
   try {
-    if (window.sessionStorage.getItem(STALE_CHUNK_RELOAD_KEY) === routeKey) {
+    const [at, ...route] = (window.sessionStorage.getItem(STALE_CHUNK_RELOAD_KEY) ?? "").split("|");
+    if (route.join("|") === routeKey && Date.now() - Number(at) < RELOAD_AGAIN_AFTER_MS) {
       return false;
     }
-    window.sessionStorage.setItem(STALE_CHUNK_RELOAD_KEY, routeKey);
+    window.sessionStorage.setItem(STALE_CHUNK_RELOAD_KEY, `${Date.now()}|${routeKey}`);
   } catch {
     void 0;
   }

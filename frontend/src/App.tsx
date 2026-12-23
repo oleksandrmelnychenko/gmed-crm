@@ -15,6 +15,7 @@ import {
   Route,
   RouterProvider,
   useLocation,
+  useRouteError,
 } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { RealtimeProvider } from "@/lib/realtime";
@@ -441,13 +442,83 @@ const ROUTE_ERROR_TEXT = {
     title: "Seite konnte nicht geladen werden",
     body: "Bitte laden Sie die Seite neu. Die eingegebenen Daten bleiben auf dem Server unverändert.",
     reload: "Neu laden",
+    call: "Das Anruffenster konnte nicht geladen werden",
   },
   ru: {
     title: "Не удалось загрузить страницу",
     body: "Обновите страницу. Данные на сервере не изменились.",
     reload: "Обновить",
+    call: "Не удалось открыть окно звонка",
   },
 } as const;
+
+function RouteErrorScreen() {
+  const text = ROUTE_ERROR_TEXT[useLang().lang];
+  return (
+    <div className="h-full overflow-x-clip overflow-y-auto overscroll-y-contain bg-background [-webkit-overflow-scrolling:touch]">
+      <div className="flex min-h-full items-center justify-center pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] pt-[max(1.5rem,var(--safe-area-top))] pb-[max(1.5rem,var(--safe-area-bottom))] sm:pl-[max(1.5rem,var(--safe-area-left))] sm:pr-[max(1.5rem,var(--safe-area-right))]">
+        <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-center shadow-sm sm:p-6">
+          <h1 className="text-lg font-semibold text-foreground">{text.title}</h1>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">{text.body}</p>
+          <button
+            type="button"
+            className="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground sm:h-9 sm:min-h-0 sm:w-auto [@media(pointer:coarse)_and_(hover:none)]:h-auto [@media(pointer:coarse)_and_(hover:none)]:min-h-11"
+            onClick={() => window.location.reload()}
+          >
+            {text.reload}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Errors outside the page boundary: without it the router shows its own English text. */
+function RootRouteError() {
+  const error = useRouteError();
+  useEffect(() => {
+    if (!reloadOnceForStaleChunk(error)) console.error("App render failed", error);
+  }, [error]);
+  return <RouteErrorScreen />;
+}
+
+/**
+ * The call windows are loaded on demand. When one of them cannot load or
+ * crashes, the page underneath stays; a running call is never reloaded away.
+ */
+class CallLayerErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    if (reloadOnceForStaleChunk(error)) return;
+    console.error("Call window failed", error, info);
+  }
+
+  render() {
+    if (!this.state.hasError) return this.props.children;
+    const text = ROUTE_ERROR_TEXT[getLang()];
+    return (
+      <div
+        role="alert"
+        data-testid="call-window-error"
+        className="fixed right-[max(1rem,var(--safe-area-right))] bottom-[max(1rem,var(--safe-area-bottom))] z-[80] flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl border border-border bg-card p-3 shadow-lg"
+      >
+        <span className="text-sm text-foreground">{text.call}</span>
+        <button
+          type="button"
+          className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground pointer-coarse:min-h-11"
+          onClick={() => window.location.reload()}
+        >
+          {text.reload}
+        </button>
+      </div>
+    );
+  }
+}
 
 class RouteErrorBoundary extends Component<
   { children: ReactNode; resetKey: string },
@@ -480,26 +551,7 @@ class RouteErrorBoundary extends Component<
       return this.props.children;
     }
 
-    // A class component cannot use the hook; this page shows after a crash, so the
-    // language is read once here. Staff work in Russian too (QA 2026-10-31).
-    const text = ROUTE_ERROR_TEXT[getLang()];
-    return (
-      <div className="h-full overflow-x-clip overflow-y-auto overscroll-y-contain bg-background [-webkit-overflow-scrolling:touch]">
-        <div className="flex min-h-full items-center justify-center pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] pt-[max(1.5rem,var(--safe-area-top))] pb-[max(1.5rem,var(--safe-area-bottom))] sm:pl-[max(1.5rem,var(--safe-area-left))] sm:pr-[max(1.5rem,var(--safe-area-right))]">
-          <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-center shadow-sm sm:p-6">
-            <h1 className="text-lg font-semibold text-foreground">{text.title}</h1>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">{text.body}</p>
-            <button
-              type="button"
-              className="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground sm:h-9 sm:min-h-0 sm:w-auto [@media(pointer:coarse)_and_(hover:none)]:h-auto [@media(pointer:coarse)_and_(hover:none)]:min-h-11"
-              onClick={() => window.location.reload()}
-            >
-              {text.reload}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
+    return <RouteErrorScreen />;
   }
 }
 
@@ -532,7 +584,9 @@ function AppRootLayout() {
                   <Outlet />
                 </Suspense>
               </RouteErrorBoundary>
-              <VideoCallLayer />
+              <CallLayerErrorBoundary>
+                <VideoCallLayer />
+              </CallLayerErrorBoundary>
             </TooltipProvider>
           </VideoCallProvider>
         </RealtimeProvider>
@@ -542,7 +596,7 @@ function AppRootLayout() {
 }
 
 const appRoutes = createRoutesFromElements(
-  <Route element={<AppRootLayout />}>
+  <Route element={<AppRootLayout />} errorElement={<RootRouteError />}>
     <Route path="/login" element={<LoginPage />} />
     <Route path="/legal" element={<LegalNoticeRoute />}>
       <Route index element={<LegalNoticePage />} />
