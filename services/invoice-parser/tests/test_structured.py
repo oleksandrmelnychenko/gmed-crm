@@ -148,6 +148,13 @@ def test_multiple_xml_invoices_are_not_arbitrarily_selected():
     assert same["source_format"] == "embedded_xml"
 
 
+def test_attachment_that_unpacks_beyond_the_limit_is_not_read():
+    padded = CII.replace(b"</", b" " * (6 * 1024 * 1024) + b"</", 1)
+    result = parse_document(with_attachment(padded), "application/pdf", [])
+    assert result["source_format"] == "pdf_text"
+    assert "embedded_xml_unreadable" in result["warnings"]
+
+
 def test_real_xml_and_hybrid_pdf_through_api_worker():
     key = "synthetic-xml-service-key-0000000000000"
     with TestClient(create_app(Settings(key))) as client:

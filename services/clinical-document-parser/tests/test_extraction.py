@@ -1105,22 +1105,38 @@ class ExtractionLimitsTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "pixel limit"):
                 extraction_mod._ocr_image(b"\x89PNG\r\n\x1a\n", deadline=9e9)
 
-    def test_configure_pypdf_stream_limits_caps_filters_without_loosening(self) -> None:
+    def test_configure_pypdf_stream_limits_caps_without_loosening(self) -> None:
+        from pypdf import apply_configuration, get_configuration
+
         import app.extraction as extraction_mod
 
-        fake_filters = SimpleNamespace(
-            MAX_DECLARED_STREAM_LENGTH=1024 * 1024 * 1024,
-            ZLIB_MAX_OUTPUT_LENGTH=2 * 1024 * 1024,
-            LZW_MAX_OUTPUT_LENGTH=None,
-        )
-        fake_pypdf = SimpleNamespace(filters=fake_filters)
-        with patch.dict(sys.modules, {"pypdf": fake_pypdf}):
-            with patch.object(extraction_mod, "MAX_PDF_STREAM_BYTES", 8 * 1024 * 1024):
+        mib = 1024 * 1024
+        with apply_configuration(
+            maximum_declared_stream_length=1024 * mib,
+            zlib_maximum_output_length=2 * mib,
+        ):
+            with patch.object(extraction_mod, "MAX_PDF_STREAM_BYTES", 8 * mib):
                 extraction_mod._configure_pypdf_stream_limits()
+            limits = get_configuration()
+            self.assertEqual(limits.maximum_declared_stream_length, 8 * mib)
+            self.assertEqual(limits.lzw_maximum_output_length, 8 * mib)
+            self.assertEqual(limits.zlib_maximum_output_length, 2 * mib)
 
-        self.assertEqual(fake_filters.MAX_DECLARED_STREAM_LENGTH, 8 * 1024 * 1024)
-        self.assertEqual(fake_filters.ZLIB_MAX_OUTPUT_LENGTH, 2 * 1024 * 1024)
-        self.assertEqual(fake_filters.LZW_MAX_OUTPUT_LENGTH, 8 * 1024 * 1024)
+    def test_pypdf_refuses_a_stream_that_unpacks_beyond_the_limit(self) -> None:
+        import zlib
+
+        from pypdf import apply_configuration
+        from pypdf.errors import LimitReachedError
+        from pypdf.filters import FlateDecode
+
+        import app.extraction as extraction_mod
+
+        bomb = zlib.compress(b"0" * (3 * 1024 * 1024))
+        with apply_configuration():
+            with patch.object(extraction_mod, "MAX_PDF_STREAM_BYTES", 1024 * 1024):
+                extraction_mod._configure_pypdf_stream_limits()
+            with self.assertRaises(LimitReachedError):
+                FlateDecode.decode(bomb)
 
 
 class FakeNativePage:
@@ -1188,7 +1204,13 @@ class mocked_pdf_modules:
                 return self.pages[index]
 
         self_pages = self.rendered_pages
-        fake_pypdf = SimpleNamespace(PdfReader=FakePdfReader)
+        import pypdf
+
+        fake_pypdf = SimpleNamespace(
+            PdfReader=FakePdfReader,
+            get_configuration=pypdf.get_configuration,
+            overwrite_configuration=pypdf.overwrite_configuration,
+        )
         fake_pdfium = SimpleNamespace(PdfDocument=FakePdfDocument)
         fake_tesseract = SimpleNamespace(image_to_string=self.ocr)
         if self.data_ocr is not None:

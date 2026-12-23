@@ -312,29 +312,31 @@ def _extract_from_file(
     )
 
 
-_PYPDF_LIMIT_ATTRS = (
-    "MAX_DECLARED_STREAM_LENGTH",
-    "MAX_ARRAY_BASED_STREAM_OUTPUT_LENGTH",
-    "LZW_MAX_OUTPUT_LENGTH",
-    "RUN_LENGTH_MAX_OUTPUT_LENGTH",
-    "ZLIB_MAX_OUTPUT_LENGTH",
+_PYPDF_LIMITS = (
+    "maximum_declared_stream_length",
+    "array_based_stream_maximum_output_length",
+    "lzw_maximum_output_length",
+    "run_length_maximum_output_length",
+    "zlib_maximum_output_length",
+    "brotli_maximum_output_length",
 )
 
 
 def _configure_pypdf_stream_limits() -> None:
     """Bound pypdf stream decompression to mitigate FlateDecode/LZW zip-bombs."""
 
-    try:
-        from pypdf import filters
-    except Exception:
-        return
+    from pypdf import get_configuration, overwrite_configuration
+
     limit = max(1024 * 1024, MAX_PDF_STREAM_BYTES)
-    for name in _PYPDF_LIMIT_ATTRS:
-        if not hasattr(filters, name):
-            continue
-        current = getattr(filters, name)
-        if not isinstance(current, int) or current <= 0 or current > limit:
-            setattr(filters, name, limit)
+    current = get_configuration()
+    # A renamed setting must fail loudly here, not leave the reader unbounded.
+    lowered = {
+        name: limit
+        for name in _PYPDF_LIMITS
+        if not 0 < getattr(current, name) <= limit
+    }
+    if lowered:
+        overwrite_configuration(**lowered)
 
 
 def _configure_pillow_limits() -> None:

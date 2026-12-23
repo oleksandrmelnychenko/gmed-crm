@@ -10,18 +10,27 @@ from .structured import MAX_XML_BYTES, InvalidInvoiceXml, parse_xml_invoice
 
 
 def embedded_invoice(data: bytes):
-    from pypdf import PdfReader, filters
+    from pypdf import apply_configuration
 
-    # Applied only inside the disposable document worker and restored before
-    # normal extraction. Bound decompression before accessing attachment bytes.
-    names = ("MAX_DECLARED_STREAM_LENGTH", "MAX_ARRAY_BASED_STREAM_OUTPUT_LENGTH",
-             "LZW_MAX_OUTPUT_LENGTH", "RUN_LENGTH_MAX_OUTPUT_LENGTH", "ZLIB_MAX_OUTPUT_LENGTH")
-    previous = {name: getattr(filters, name) for name in names if hasattr(filters, name)}
+    # Bound decompression before accessing attachment bytes; normal extraction
+    # afterwards has its own limits.
+    with apply_configuration(
+        maximum_declared_stream_length=MAX_XML_BYTES,
+        array_based_stream_maximum_output_length=MAX_XML_BYTES,
+        lzw_maximum_output_length=MAX_XML_BYTES,
+        run_length_maximum_output_length=MAX_XML_BYTES,
+        zlib_maximum_output_length=MAX_XML_BYTES,
+        brotli_maximum_output_length=MAX_XML_BYTES,
+    ):
+        return _embedded_invoice(data)
+
+
+def _embedded_invoice(data: bytes):
+    from pypdf import PdfReader
+
     warnings = []
     invoices = {}
     try:
-        for name in previous:
-            setattr(filters, name, MAX_XML_BYTES)
         reader = PdfReader(BytesIO(data), strict=False)
         if reader.is_encrypted:
             return None, None, []
@@ -49,9 +58,6 @@ def embedded_invoice(data: bytes):
         return None, reader, list(dict.fromkeys(warnings))
     except Exception:
         return None, None, ["embedded_xml_unreadable"]
-    finally:
-        for name, value in previous.items():
-            setattr(filters, name, value)
 
 
 def parse_document(data: bytes, mime: str, templates: list) -> dict:
