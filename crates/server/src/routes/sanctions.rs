@@ -33,6 +33,7 @@ pub fn router() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES + 1024 * 1024));
     Router::new()
         .route("/sanctions/check", post(live_check))
+        .route("/sanctions/manual-check", post(manual_check))
         .route("/sanctions/leads/flags", get(lead_flags))
         .route("/sanctions/leads/{lead_id}/status", get(lead_status))
         .route(
@@ -134,6 +135,88 @@ async fn live_check(
         && let Err(error) = screening::screen_lead(&state, lead_id).await
     {
         tracing::warn!(error = %error, lead_id = %lead_id, "Screening the edited lead failed");
+    }
+    Json(result).into_response()
+}
+
+#[derive(Clone, Copy, Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ManualCheckKind {
+    Bank,
+    Organisation,
+    Person,
+}
+
+#[derive(Deserialize)]
+struct ManualCheckRequest {
+    kind: ManualCheckKind,
+    name: String,
+    first_name: Option<String>,
+    date_of_birth: Option<NaiveDate>,
+}
+
+/// Any name against the EU list, on request of whoever decides the hits. It
+/// answers and is recorded; no hit is opened and nothing is blocked.
+async fn manual_check(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Json(body): Json<ManualCheckRequest>,
+) -> Response {
+    if let Err(response) = auth.require_capability(Capability::SanctionsReview) {
+        return response;
+    }
+    let person = matches!(body.kind, ManualCheckKind::Person);
+    let name = body.name.trim().to_string();
+    let first_name = body.first_name.unwrap_or_default().trim().to_string();
+    if name.is_empty()
+        || (person && first_name.is_empty())
+        || name.chars().count() > 200
+        || first_name.chars().count() > 200
+    {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_name",
+            "Name is missing or too long",
+        );
+    }
+    let subject = Subject {
+        first_name: if person { first_name } else { String::new() },
+        last_name: name.clone(),
+        date_of_birth: body.date_of_birth.filter(|_| person),
+        organisation: !person,
+        ..Subject::default()
+    };
+    let bank = matches!(body.kind, ManualCheckKind::Bank);
+    let result = match screening::manual_check(&state, subject, bank).await {
+        Ok(result) => result,
+        Err(error) => return db_err(error, "manual check"),
+    };
+    // A person's name stays out of the record.
+    let context = json!({
+        "kind": body.kind,
+        "name": (!person).then_some(name),
+        "status": result["status"],
+        "matches": result["matches"].as_array().map_or(0, Vec::len),
+        "list_version_date": result["list_version_date"],
+    });
+    let recorded = async {
+        let mut tx = state.db.begin().await?;
+        audit::write_in_transaction(
+            &mut tx,
+            &audit::domain_event(
+                "sanctions_manual_check",
+                Some(auth.user_id),
+                "sanctions_list",
+                None,
+                context,
+            ),
+        )
+        .await?;
+        tx.commit().await
+    }
+    .await;
+    if let Err(error) = recorded {
+        return db_err(error, "manual check audit");
     }
     Json(result).into_response()
 }

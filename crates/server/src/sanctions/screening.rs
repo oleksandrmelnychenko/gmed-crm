@@ -52,6 +52,7 @@ pub use patient_subjects::{
     load_patients_subjects, payer_contact_ref, payer_contact_subjects, relation_subjects,
 };
 pub use worker::{
-    LiveCheck, LiveStatus, RescreenReport, live_check, process_queue, purge_for_lead_in_tx,
-    purge_for_patient_in_tx, purge_for_relations_in_tx, rescreen_all, spawn_screening_worker,
+    LiveCheck, LiveStatus, RescreenReport, live_check, manual_check, process_queue,
+    purge_for_lead_in_tx, purge_for_patient_in_tx, purge_for_relations_in_tx, rescreen_all,
+    spawn_screening_worker,
 };

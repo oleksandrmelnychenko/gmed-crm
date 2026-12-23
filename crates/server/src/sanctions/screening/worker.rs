@@ -38,6 +38,59 @@ pub async fn live_check(state: &AppState, subject: Subject) -> Result<LiveCheck,
     })
 }
 
+const MANUAL_CHECK_MATCHES: usize = 20;
+
+/// One name against the active list, with the entries it may mean.
+pub async fn manual_check(
+    state: &AppState,
+    subject: Subject,
+    bank: bool,
+) -> Result<serde_json::Value, sqlx::Error> {
+    let Some(index) = store::active_index(&state.db).await? else {
+        return Ok(json!({ "status": "unavailable", "list_version_date": null, "matches": [] }));
+    };
+    let screenable = if bank {
+        subject.is_screenable_bank()
+    } else {
+        subject.is_screenable()
+    };
+    if !screenable {
+        return Ok(json!({
+            "status": "too_general",
+            "list_version_date": index.list_date,
+            "matches": [],
+        }));
+    }
+    let shared = index.index.clone();
+    let matches = tokio::task::spawn_blocking(move || {
+        let mut found = if bank {
+            shared.screen_bank(&subject)
+        } else {
+            shared.screen(&subject)
+        };
+        found.sort_by(|left, right| right.score.total_cmp(&left.score));
+        found
+            .iter()
+            .take(MANUAL_CHECK_MATCHES)
+            .map(|item| {
+                json!({
+                    "entry": shared.entry(item.entry_index),
+                    "score": item.score,
+                    "matched_name": item.matched_name,
+                    "dob": item.dob,
+                })
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|error| sqlx::Error::Protocol(format!("sanctions manual check: {error}")))?;
+    Ok(json!({
+        "status": if matches.is_empty() { "clear" } else { "possible_match" },
+        "list_version_date": index.list_date,
+        "matches": matches,
+    }))
+}
+
 pub async fn process_queue(state: &AppState) -> Result<usize, sqlx::Error> {
     let items: Vec<(String, Uuid)> = sqlx::query_as(
         r#"DELETE FROM sanctions_screening_queue

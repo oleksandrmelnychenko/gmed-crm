@@ -291,6 +291,61 @@ async fn list_upload_and_live_check() {
 }
 
 #[tokio::test]
+async fn the_ceo_checks_any_bank_organisation_or_person_by_hand() {
+    let Some(app) = test_app().await else {
+        return;
+    };
+    let ask = async |bearer: String, body: Value| {
+        request(&app, "POST", "/sanctions/manual-check", &bearer, Some(body)).await
+    };
+    let (status, body) = ask(app.ceo(), json!({ "kind": "bank", "name": "Testgrad" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "unavailable", "no list is no clearance");
+
+    let (status, body) = upload_list(&app, &app.ceo(), SYNTHETIC_BANK_LIST).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (kind, name, expected) in [
+        ("bank", "Testgrad Commerce Bank", "possible_match"),
+        ("bank", "ПАО Тестградкоммерцбанк", "possible_match"),
+        ("bank", "Stadtsparkasse Musterstadt", "clear"),
+        ("bank", "Bank AG", "too_general"),
+        ("organisation", "Polartek Shipping", "possible_match"),
+    ] {
+        let (status, body) = ask(app.ceo(), json!({ "kind": kind, "name": name })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["status"], expected, "{name}: {body}");
+        assert_eq!(
+            body["matches"].as_array().unwrap().is_empty(),
+            expected != "possible_match",
+            "{name}: {body}"
+        );
+    }
+    let person = json!({ "kind": "person", "first_name": "Testomir", "name": "Korneev" });
+    let (status, body) = ask(app.ceo(), person.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["matches"][0]["entry"]["subject_type"], "person",
+        "{body}"
+    );
+
+    let (status, _) = ask(app.pm(), person).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = ask(app.ceo(), json!({ "kind": "person", "name": "Korneev" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    assert!(open_hits(&app).await.is_empty(), "a question opens no hit");
+    let recorded: Vec<Value> = sqlx::query_scalar(
+        "SELECT context FROM audit_log WHERE action = 'sanctions_manual_check' ORDER BY id",
+    )
+    .fetch_all(app.pool())
+    .await
+    .unwrap();
+    assert_eq!(recorded.len(), 7);
+    assert_eq!(recorded[1]["name"], "Testgrad Commerce Bank");
+    assert!(recorded[6]["name"].is_null(), "{}", recorded[6]);
+}
+
+#[tokio::test]
 async fn possible_match_blocks_until_the_ceo_decides_and_confirmation_is_final() {
     let Some(app) = test_app().await else {
         return;

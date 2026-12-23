@@ -120,6 +120,20 @@ export type ListEntry = {
   remark?: string;
 };
 
+export type ManualCheckKind = "bank" | "organisation" | "person";
+
+export type ManualCheckResult = {
+  /** `too_general`: words like "Bank" alone fit every entry and are not compared. */
+  status: LiveCheckStatus | "too_general";
+  list_version_date: string | null;
+  matches: {
+    entry: ListEntry;
+    score: number;
+    matched_name: string;
+    dob: "exact" | "year" | "conflict" | "unknown";
+  }[];
+};
+
 export type SanctionsHit = {
   id: string;
   subject_kind: SubjectKind;
@@ -266,6 +280,8 @@ const json = (body: unknown): RequestInit => ({
 export const sanctionsApi = {
   check: (input: LiveCheckInput, signal?: AbortSignal) =>
     apiFetch<LiveCheckResult>("/sanctions/check", { ...json(input), signal }),
+  manualCheck: (input: { kind: ManualCheckKind; name: string; first_name: string | null; date_of_birth: string | null }) =>
+    apiFetch<ManualCheckResult>("/sanctions/manual-check", json(input)),
   leadStatus: (leadId: string) =>
     apiFetch<unknown>(`/sanctions/leads/${encodeURIComponent(leadId)}/status`, {
       forceFresh: true,

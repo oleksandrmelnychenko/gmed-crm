@@ -4,6 +4,14 @@ export interface SanctionsTranslations {
   sanctions_disclaimer: string;
   sanctions_tab_open: string;
   sanctions_tab_decided: string;
+  sanctions_tab_check: string;
+  sanctions_check_person: string;
+  sanctions_check_name: string;
+  sanctions_check_first_name: string;
+  sanctions_check_last_name: string;
+  sanctions_check_submit: string;
+  sanctions_check_matches: string;
+  sanctions_check_too_general: string;
   sanctions_tab_countries: string;
   sanctions_tab_list: string;
   sanctions_status_open: string;
@@ -163,6 +171,14 @@ export const sanctionsRu: SanctionsTranslations = {
     "Совпадение имени — не установление личности; решение принимает CEO. Подтверждение окончательно: работа с лицом прекращается навсегда. FiSaLis (портал юстиции) ищет по тому же списку ЕС и используется только вручную: имя копируется в буфер обмена, данные пациентов туда автоматически не передаются.",
   sanctions_tab_open: "Открытые",
   sanctions_tab_decided: "Решённые",
+  sanctions_tab_check: "Проверить",
+  sanctions_check_person: "Человек",
+  sanctions_check_name: "Название",
+  sanctions_check_first_name: "Имя",
+  sanctions_check_last_name: "Фамилия",
+  sanctions_check_submit: "Проверить",
+  sanctions_check_matches: "Возможные совпадения: {count}",
+  sanctions_check_too_general: "Название слишком общее. Укажите его полнее",
   sanctions_tab_countries: "Страны",
   sanctions_tab_list: "Список ЕС",
   sanctions_status_open: "Открыто",
@@ -327,6 +343,14 @@ export const sanctionsDe: SanctionsTranslations = {
     "Eine Namensgleichheit ist keine Identitätsfeststellung; die Entscheidung trifft der CEO. Eine Bestätigung ist endgültig: Die Zusammenarbeit endet dauerhaft. FiSaLis (Justizportal) durchsucht dieselbe EU-Liste und wird nur manuell genutzt: Der Name wird in die Zwischenablage kopiert, Patientendaten werden nicht automatisch übermittelt.",
   sanctions_tab_open: "Offen",
   sanctions_tab_decided: "Entschieden",
+  sanctions_tab_check: "Prüfen",
+  sanctions_check_person: "Person",
+  sanctions_check_name: "Name",
+  sanctions_check_first_name: "Vorname",
+  sanctions_check_last_name: "Nachname",
+  sanctions_check_submit: "Prüfen",
+  sanctions_check_matches: "Mögliche Treffer: {count}",
+  sanctions_check_too_general: "Der Name ist zu allgemein. Bitte genauer angeben",
   sanctions_tab_countries: "Länder",
   sanctions_tab_list: "EU-Liste",
   sanctions_status_open: "Offen",

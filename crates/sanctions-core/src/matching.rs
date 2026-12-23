@@ -141,6 +141,12 @@ pub struct Subject {
 }
 
 impl Subject {
+    /// A bank needs a word of its own: "Bank AG" fits every bank on the list.
+    pub fn is_screenable_bank(&self) -> bool {
+        let tokens = bank_distinctive_tokens(&self.last_name);
+        bank_tokens_screenable(tokens.iter().map(|token| token.canon.as_str()))
+    }
+
     pub fn is_screenable(&self) -> bool {
         if self.organisation {
             let tokens = organisation_tokens(&self.last_name);
