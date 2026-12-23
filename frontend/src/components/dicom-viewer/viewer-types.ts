@@ -4,6 +4,10 @@ export interface DicomViewerSeries {
   detail?: string;
   imageIds: string[];
   modality?: string | null;
+  /** One recording: it plays at the speed it was taken. */
+  film?: boolean;
+  /** A report as PDF instead of images. */
+  documentUrl?: string;
 }
 
 export interface DicomViewerText {
@@ -34,6 +38,11 @@ export interface DicomViewerText {
   windowBrain: string;
   ruler: string;
   angle: string;
+  point: string;
+  savePicture: string;
+  otherStudy: string;
+  otherStudyFailed: string;
+  documentFailed: string;
   compare: string;
   windows: string;
   linked: string;
@@ -46,4 +55,10 @@ export interface DicomViewerText {
   locale: string;
 }
 
-export type PrimaryTool = "brightness" | "pan" | "zoom" | "ruler" | "angle";
+export type PrimaryTool = "brightness" | "pan" | "zoom" | "ruler" | "angle" | "point";
+
+/** Another examination of the same patient that can be put beside this one. */
+export interface DicomViewerStudy {
+  id: string;
+  label: string;
+}

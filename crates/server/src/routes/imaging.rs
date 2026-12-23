@@ -4,9 +4,7 @@
 //! archive and sends the images in batches; each image is stored as its own sealed file
 //! and grouped as study -> series -> image. The viewer then loads single images.
 //!
-//! Access follows the clinical record: staff need clinical-record access to the patient
-//! (interpreters, Sales and concierge have none); only staff who may edit medical data
-//! upload, release to the patient or delete. A patient sees a study once it is released
+//! Among staff the CEO alone opens, uploads, releases or deletes images. A patient sees a study once it is released
 //! to them, or when they uploaded it themselves.
 
 use std::{
@@ -16,7 +14,7 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Extension, Multipart, Path, State},
+    extract::{DefaultBodyLimit, Extension, Multipart, Path, Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -292,6 +290,82 @@ fn is_dicom_file(bytes: &[u8]) -> bool {
     bytes.get(DICOM_MAGIC_OFFSET..DICOM_MAGIC_OFFSET + 4) == Some(b"DICM".as_slice())
 }
 
+/// How many pictures the file holds: `Number of Frames` (0028,0008) from its header.
+fn frame_count(bytes: &[u8]) -> i32 {
+    const FRAMES: [u8; 4] = [0x28, 0x00, 0x08, 0x00];
+    const PIXELS: [u8; 4] = [0xE0, 0x7F, 0x10, 0x00];
+    let Some(data) = bytes.get(DICOM_MAGIC_OFFSET + 4..) else {
+        return 1;
+    };
+    for (at, tag) in data.windows(4).enumerate() {
+        if tag == PIXELS {
+            break;
+        }
+        if tag != FRAMES {
+            continue;
+        }
+        let Some(head) = data.get(at + 4..at + 8) else {
+            break;
+        };
+        // "IS" and a short length, or a long length where the file names no types.
+        let length = if &head[..2] == b"IS" {
+            usize::from(u16::from_le_bytes([head[2], head[3]]))
+        } else {
+            u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize
+        };
+        if length > 12 {
+            continue;
+        }
+        let frames = data
+            .get(at + 8..at + 8 + length)
+            .and_then(|value| std::str::from_utf8(value).ok())
+            .and_then(|value| value.trim_matches([' ', '\0']).parse::<i32>().ok());
+        if let Some(frames) = frames.filter(|frames| *frames > 0) {
+            return frames;
+        }
+    }
+    1
+}
+
+/// Files stored before frames were counted, of the kinds that can be films.
+async fn count_missing_frames(state: &AppState, study_id: Uuid) -> Result<(), sqlx::Error> {
+    let missing: Vec<(Uuid, String)> = sqlx::query_as(
+        r#"SELECT i.id, i.storage_key
+           FROM imaging_instances i
+           JOIN imaging_series se ON se.id = i.series_id
+           WHERE i.study_id = $1 AND i.frame_count IS NULL
+             AND COALESCE(se.modality, '') NOT IN ('CT', 'MR', 'CR', 'DX', 'PT')
+           LIMIT 200"#,
+    )
+    .bind(study_id)
+    .fetch_all(&state.db)
+    .await?;
+    for (id, storage_key) in missing {
+        let Some(path) = imaging_path(&storage_key) else {
+            continue;
+        };
+        let Ok(sealed) = tokio::fs::read(&path).await else {
+            continue;
+        };
+        let frames = tokio::task::spawn_blocking(move || {
+            open_document_bytes(sealed)
+                .ok()
+                .map(|bytes| frame_count(&bytes))
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(frames) = frames {
+            sqlx::query("UPDATE imaging_instances SET frame_count = $2 WHERE id = $1")
+                .bind(id)
+                .bind(frames)
+                .execute(&state.db)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 fn storage_limit_bytes() -> i64 {
     std::env::var("GMED_IMAGING_STORAGE_LIMIT_GB")
         .ok()
@@ -542,8 +616,9 @@ async fn store_batch(
         for (image, key) in fresh.iter().zip(&keys) {
             let inserted = sqlx::query(
                 r#"INSERT INTO imaging_instances
-                       (study_id, series_id, sop_instance_uid, instance_number, storage_key, file_size)
-                   VALUES ($1, $2, $3, $4, $5, $6)
+                       (study_id, series_id, sop_instance_uid, instance_number, storage_key, file_size,
+                        frame_count)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7)
                    ON CONFLICT (study_id, sop_instance_uid) DO NOTHING"#,
             )
             .bind(study_id)
@@ -552,6 +627,7 @@ async fn store_batch(
             .bind(image.meta.instance_number)
             .bind(key)
             .bind(image.bytes.len() as i64)
+            .bind(frame_count(&image.bytes))
             .execute(&mut *tx)
             .await
             .map_err(|error| internal(error, "insert imaging instance"))?;
@@ -702,12 +778,28 @@ async fn list_studies(
     Ok(Json(json!({ "items": items, "count": count })))
 }
 
+/// Why the study is asked for: taking the files away is recorded as such.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StudyPurpose {
+    #[default]
+    View,
+    Download,
+}
+
+#[derive(Default, Deserialize)]
+struct StudyQuery {
+    #[serde(default)]
+    purpose: StudyPurpose,
+}
+
 async fn study_detail(
     state: &AppState,
     auth: &AuthUser,
     patient_id: Uuid,
     study_id: Uuid,
     for_patient: bool,
+    purpose: StudyPurpose,
 ) -> Result<Json<Value>, Response> {
     let study = sqlx::query(
         r#"SELECT s.id, s.study_date, s.description, s.institution
@@ -723,9 +815,12 @@ async fn study_detail(
     .map_err(|error| internal(error, "load imaging study"))?
     .ok_or_else(|| err(StatusCode::NOT_FOUND, "Study not found"))?;
 
+    if let Err(error) = count_missing_frames(state, study_id).await {
+        tracing::warn!(%error, %study_id, "count the frames of stored images");
+    }
     let rows = sqlx::query(
         r#"SELECT se.id AS series_id, se.series_number, se.modality, se.description, se.body_part,
-                  i.id AS instance_id
+                  i.id AS instance_id, i.frame_count
            FROM imaging_series se
            JOIN imaging_instances i ON i.series_id = se.id
            WHERE se.study_id = $1
@@ -749,19 +844,30 @@ async fn study_detail(
                 "description": row.get::<Option<String>, _>("description"),
                 "body_part": row.get::<Option<String>, _>("body_part"),
                 "instance_ids": [],
+                "frame_counts": [],
             }));
         }
-        if let Some(Value::Array(ids)) = series
-            .last_mut()
-            .and_then(|item| item.get_mut("instance_ids"))
-        {
-            ids.push(json!(row.get::<Uuid, _>("instance_id")));
+        let values = [
+            ("instance_ids", json!(row.get::<Uuid, _>("instance_id"))),
+            (
+                "frame_counts",
+                json!(row.get::<Option<i32>, _>("frame_count").unwrap_or(1)),
+            ),
+        ];
+        for (name, value) in values {
+            if let Some(Value::Array(list)) = series.last_mut().and_then(|item| item.get_mut(name))
+            {
+                list.push(value);
+            }
         }
     }
 
     // One record per opened study, not one per image: who looked at which examination.
     let event = audit::domain_event(
-        "imaging_study_opened",
+        match purpose {
+            StudyPurpose::View => "imaging_study_opened",
+            StudyPurpose::Download => "imaging_study_downloaded",
+        },
         Some(auth.user_id),
         AUDIT_ENTITY,
         Some(study_id),
@@ -801,9 +907,10 @@ async fn detail_staff(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path((patient_id, study_id)): Path<(Uuid, Uuid)>,
+    Query(query): Query<StudyQuery>,
 ) -> Result<Json<Value>, Response> {
     require_staff_read(&state, &auth, patient_id).await?;
-    study_detail(&state, &auth, patient_id, study_id, false).await
+    study_detail(&state, &auth, patient_id, study_id, false, query.purpose).await
 }
 
 async fn list_portal(
@@ -819,10 +926,11 @@ async fn detail_portal(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(study_id): Path<Uuid>,
+    Query(query): Query<StudyQuery>,
 ) -> Result<Json<Value>, Response> {
     auth.require_exact_role(&[Role::Patient])?;
     let patient_id = resolve_self_patient_id(&state, &auth).await?;
-    study_detail(&state, &auth, patient_id, study_id, true).await
+    study_detail(&state, &auth, patient_id, study_id, true, query.purpose).await
 }
 
 /// One image file for the viewer. The same address serves staff and the patient; the
@@ -1024,6 +1132,28 @@ mod tests {
         ] {
             assert!(imaging_path(unsafe_key).is_none(), "{unsafe_key}");
         }
+    }
+
+    #[test]
+    fn films_are_counted_from_the_header() {
+        let file = |body: &[u8]| {
+            let mut file = vec![0_u8; 128];
+            file.extend_from_slice(b"DICM");
+            file.extend_from_slice(body);
+            file
+        };
+        assert_eq!(frame_count(&file(b"\x28\x00\x08\x00IS\x04\x00120 ")), 120);
+        assert_eq!(
+            frame_count(&file(b"\x28\x00\x08\x00\x02\x00\x00\x0045")),
+            45
+        );
+        assert_eq!(frame_count(&file(b"no such field")), 1);
+        // Pixels that happen to look like the field are not the header.
+        assert_eq!(
+            frame_count(&file(b"\xE0\x7F\x10\x00OW\x28\x00\x08\x00IS\x02\x0099")),
+            1
+        );
+        assert_eq!(frame_count(b"short"), 1);
     }
 
     #[test]

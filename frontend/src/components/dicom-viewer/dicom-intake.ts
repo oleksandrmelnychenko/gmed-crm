@@ -82,6 +82,10 @@ function readUid(dataSet: DataSet, tag: string): string | null {
 }
 
 /** Header of one image, or `null` when the file is not a storable image. */
+const PDF_SOP_CLASS = "1.2.840.10008.5.1.4.1.1.104.1";
+/** Pixel data, also as floating-point numbers. */
+const PIXEL_TAGS = ["x7fe00010", "x7fe00008", "x7fe00009"];
+
 export function readDicomMeta(parser: DicomParser, bytes: Uint8Array): DicomFileMeta | null {
   if (!hasDicomMagic(bytes)) return null;
   let dataSet: DataSet;
@@ -95,6 +99,10 @@ export function readDicomMeta(parser: DicomParser, bytes: Uint8Array): DicomFile
   const sopUid = readUid(dataSet, "x00080018");
   // A disc index (DICOMDIR) carries the marker but no examination of its own.
   if (!studyUid || !seriesUid || !sopUid) return null;
+  // Discs also carry measurements, print layouts and the like without any picture;
+  // of these only a report as PDF can be shown.
+  const report = dataSet.string("x00080016")?.trim() === PDF_SOP_CLASS && Boolean(dataSet.elements.x00420011);
+  if (!report && !PIXEL_TAGS.some((tag) => dataSet.elements[tag])) return null;
   let decoder: TextDecoder;
   try {
     decoder = new TextDecoder(textEncodingOf(dataSet.string("x00080005")));
@@ -108,13 +116,22 @@ export function readDicomMeta(parser: DicomParser, bytes: Uint8Array): DicomFile
     institution: readText(dataSet, "x00080080", decoder),
     seriesUid,
     seriesNumber: readInteger(dataSet, "x00200011"),
-    seriesDescription: readText(dataSet, "x0008103e", decoder),
-    modality: dataSet.string("x00080060")?.trim() || null,
+    seriesDescription: (report ? readText(dataSet, "x00420010", decoder) : null) ?? readText(dataSet, "x0008103e", decoder),
+    modality: report ? "DOC" : dataSet.string("x00080060")?.trim() || null,
     bodyPart: readText(dataSet, "x00180015", decoder),
     sopUid,
     instanceNumber: readInteger(dataSet, "x00200013"),
     patientBirthDate: dataSet.string("x00100030")?.trim() || null,
   };
+}
+
+/** The PDF inside a stored report. */
+export async function pdfOfDicom(bytes: Uint8Array): Promise<ArrayBuffer | null> {
+  const parser = await import("dicom-parser");
+  const element = parser.parseDicom(bytes).elements.x00420011;
+  if (!element) return null;
+  const pdf = bytes.slice(element.dataOffset, element.dataOffset + element.length);
+  return String.fromCharCode(...pdf.subarray(0, 4)) === "%PDF" ? pdf.buffer : null;
 }
 
 async function* readZip(

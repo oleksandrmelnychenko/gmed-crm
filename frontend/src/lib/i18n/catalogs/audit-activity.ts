@@ -342,6 +342,7 @@ const ACTIONS: Record<string, Pair> = {
   merge_patient_lab_results: ["Лабораторные показатели объединены", "Laborwerte zusammengeführt"],
   imaging_study_created: ["Снимки загружены", "Bilder hochgeladen"],
   imaging_study_opened: ["Снимки открыты для просмотра", "Bilder zur Ansicht geöffnet"],
+  imaging_study_downloaded: ["Снимки скачаны", "Bilder heruntergeladen"],
   imaging_study_released_to_patient: ["Снимки показаны пациенту", "Bilder für den Patienten freigegeben"],
   imaging_study_hidden_from_patient: ["Снимки скрыты от пациента", "Bilder für den Patienten gesperrt"],
   imaging_study_deleted: ["Снимки удалены", "Bilder gelöscht"],

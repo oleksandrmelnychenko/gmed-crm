@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { FolderOpen, LoaderCircle, ScanLine, Trash2, Upload } from "lucide-react";
+import { Download, FolderOpen, LoaderCircle, ScanLine, Trash2, Upload } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,13 +8,15 @@ import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm
 import { SectionHeading } from "@/components/ui/section-heading";
 import { StatusChip } from "@/components/ui/status-chip";
 import { toast } from "@/components/ui/toast";
-import { ApiRequestError } from "@/lib/api";
+import { ApiRequestError, downloadBlob } from "@/lib/api";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
 
-import { dicomImageId, setDicomRequestHeaders } from "./cornerstone-runtime";
+import { setDicomRequestHeaders } from "./cornerstone-runtime";
 import { filesFromDrop } from "./dicom-intake";
 import type { DicomViewerSeries, DicomViewerText } from "./dicom-stack-viewer";
+import { buildStudyArchive } from "./study-archive";
+import { seriesOfStudy } from "./viewer-series";
 import {
   deleteImagingStudy,
   fetchImagingStudies,
@@ -68,6 +70,10 @@ export interface ImagingPanelText {
   birthDateOnDisc: string;
   birthDateContinue: string;
   seriesLabel: string;
+  film: string;
+  report: string;
+  download: string;
+  downloadFailed: string;
   viewer: DicomViewerText;
 }
 
@@ -120,7 +126,9 @@ export function ImagingStudiesPanel({
   const [reloadKey, setReloadKey] = useState(0);
   const [uploadPhase, setUploadPhase] = useState<UploadPhase | null>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [viewer, setViewer] = useState<{ title: string; series: DicomViewerSeries[] } | null>(null);
+  const [viewer, setViewer] = useState<{ id: string; title: string; series: DicomViewerSeries[] } | null>(null);
+  const [download, setDownload] = useState<{ id: string; share: number } | null>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [busyVisibilityId, setBusyVisibilityId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ImagingStudy | null>(null);
@@ -149,7 +157,10 @@ export function ImagingStudiesPanel({
     return () => controller.abort();
   }, [scope, reloadKey]);
 
-  useEffect(() => () => uploadAbortRef.current?.abort(), []);
+  useEffect(() => () => {
+    uploadAbortRef.current?.abort();
+    downloadAbortRef.current?.abort();
+  }, []);
 
   const studyTitle = (study: ImagingStudy) =>
     study.description?.trim() || study.modalities.join(" · ") || text.study;
@@ -202,27 +213,40 @@ export function ImagingStudiesPanel({
     void filesFromDrop(event.dataTransfer).then(startUpload);
   };
 
+  const loadSeries = async (studyId: string) => {
+    const detail = await fetchImagingStudy(scope, studyId);
+    setDicomRequestHeaders(imagingRequestHeaders);
+    return seriesOfStudy(detail, { series: text.seriesLabel, images: text.images, film: text.film, report: text.report }, imagingInstanceUrl);
+  };
+
   const openStudy = async (study: ImagingStudy) => {
     setOpeningId(study.id);
     try {
-      const detail = await fetchImagingStudy(scope, study.id);
-      setDicomRequestHeaders(imagingRequestHeaders);
-      const series = detail.series
-        .filter((item) => item.instance_ids.length > 0)
-        .map((item, index) => ({
-          id: item.id,
-          label: item.description?.trim() || `${text.seriesLabel} ${item.series_number ?? index + 1}`,
-          detail: [item.modality, item.body_part, `${text.images}: ${item.instance_ids.length}`]
-            .filter(Boolean)
-            .join(" · "),
-          modality: item.modality,
-          imageIds: item.instance_ids.map((id) => dicomImageId(imagingInstanceUrl(id))),
-        }));
-      setViewer({ title: studyTitle(study), series });
+      setViewer({ id: study.id, title: studyTitle(study), series: await loadSeries(study.id) });
     } catch (error) {
       toast.error(errorText(error, text, text.loadFailed));
     } finally {
       setOpeningId(null);
+    }
+  };
+
+  const otherStudies = studies
+    .filter((study) => study.id !== viewer?.id && study.instance_count > 0)
+    .map((study) => ({ id: study.id, label: `${formatAppDate(study.study_date ?? study.created_at)} · ${studyTitle(study)}` }));
+
+  const downloadStudy = async (study: ImagingStudy) => {
+    if (download) return;
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+    setDownload({ id: study.id, share: 0 });
+    try {
+      const { blob, filename } = await buildStudyArchive(scope, study.id, studyTitle(study), controller.signal, (share) => setDownload({ id: study.id, share }));
+      downloadBlob(blob, filename);
+    } catch (error) {
+      if (!controller.signal.aborted) toast.error(errorText(error, text, text.downloadFailed));
+    } finally {
+      downloadAbortRef.current = null;
+      setDownload(null);
     }
   };
 
@@ -351,6 +375,20 @@ export function ImagingStudiesPanel({
                 ) : null}
                 {text.open}
               </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-8 rounded-lg"
+                aria-label={text.download}
+                title={text.download}
+                data-testid="imaging-download"
+                disabled={download !== null || study.instance_count === 0}
+                onClick={() => void downloadStudy(study)}
+              >
+                {download?.id === study.id ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Download aria-hidden="true" className="size-4" />}
+                {download?.id === study.id ? <span className="font-mono text-xs tabular-nums">{Math.round(download.share * 100)} %</span> : null}
+              </Button>
               {patientId && canManage ? (
                 <Button
                   type="button"
@@ -370,7 +408,7 @@ export function ImagingStudiesPanel({
       </div>
 
       {uploadPhase ? (
-        <Dialog open dirty={false} onOpenChange={(open) => (open ? undefined : closeUpload())}>
+        <Dialog open dirty={uploadPhase.step === "running"} onOpenChange={(open) => (open ? undefined : closeUpload())}>
           <DialogContent className="sm:max-w-lg">
             <DialogHeader>
               <DialogTitle>{text.uploadTitle}</DialogTitle>
@@ -483,7 +521,7 @@ export function ImagingStudiesPanel({
                 </div>
               }
             >
-              <LazyDicomStackViewer series={viewer.series} text={text.viewer} measuring={Boolean(patientId)} className="min-h-0 flex-1" />
+              <LazyDicomStackViewer key={viewer.id} series={viewer.series} studies={otherStudies} loadStudy={loadSeries} text={text.viewer} measuring={Boolean(patientId)} className="min-h-0 flex-1" />
             </Suspense>
           </DialogContent>
         </Dialog>

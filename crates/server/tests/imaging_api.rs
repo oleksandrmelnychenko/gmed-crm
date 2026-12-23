@@ -237,6 +237,49 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
     assert_eq!(status, StatusCode::OK, "{detail}");
     let instance_ids = detail["series"][0]["instance_ids"].as_array().unwrap();
     assert_eq!(instance_ids.len(), 3);
+    assert_eq!(detail["series"][0]["frame_counts"], json!([1, 1, 1]));
+
+    // A film: one file, many pictures. An older row is counted when it is opened.
+    let mut film = dicom_bytes(0);
+    film.extend_from_slice(b"\x28\x00\x08\x00IS\x04\x00120 ");
+    let (status, body) = upload(
+        &app,
+        &format!("{base}/upload"),
+        &ceo,
+        &[(&format!("{STUDY_UID}.1.7"), film)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    sqlx::query(
+        "UPDATE imaging_instances SET frame_count = NULL WHERE study_id = $1 AND sop_instance_uid LIKE '%.1.7'",
+    )
+    .bind(Uuid::parse_str(&study_id).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE imaging_series SET modality = 'US' WHERE study_id = $1")
+        .bind(Uuid::parse_str(&study_id).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let download = format!("{detail_path}?purpose=download");
+    let (status, with_film) = send_json(&app, "GET", &download, &ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{with_film}");
+    assert!(
+        with_film["series"][0]["frame_counts"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(120)),
+        "{with_film}"
+    );
+    let downloads: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'imaging_study_downloaded' AND entity_id = $1",
+    )
+    .bind(Uuid::parse_str(&study_id).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(downloads, 1);
     let file_path = format!(
         "/api/v1/imaging/instances/{}/file",
         instance_ids[0].as_str().unwrap()

@@ -1,4 +1,5 @@
 import {
+  ApiRequestError,
   apiFetch,
   buildApiUrl,
   getAccessToken,
@@ -35,6 +36,8 @@ export interface ImagingSeries {
   description: string | null;
   body_part: string | null;
   instance_ids: string[];
+  /** Pictures of each file; more than one in a film. */
+  frame_counts?: number[];
 }
 
 export interface ImagingStudyDetail {
@@ -70,8 +73,8 @@ export async function fetchImagingStudies(scope: ImagingScope, signal?: AbortSig
   return result.items;
 }
 
-export function fetchImagingStudy(scope: ImagingScope, studyId: string, signal?: AbortSignal) {
-  return apiFetch<ImagingStudyDetail>(`${base(scope)}/studies/${encodeURIComponent(studyId)}`, {
+export function fetchImagingStudy(scope: ImagingScope, studyId: string, signal?: AbortSignal, purpose: "view" | "download" = "view") {
+  return apiFetch<ImagingStudyDetail>(`${base(scope)}/studies/${encodeURIComponent(studyId)}${purpose === "download" ? "?purpose=download" : ""}`, {
     signal,
     forceFresh: true,
   });
@@ -143,10 +146,25 @@ async function sendBatch(scope: ImagingScope, items: DicomIntakeItem[], signal: 
   });
 }
 
+/** A short break of the connection must not end the upload of a whole disc. */
+async function sendBatchPatiently(scope: ImagingScope, items: DicomIntakeItem[], signal: AbortSignal) {
+  for (const pause of [1_000, 4_000]) {
+    try {
+      return await sendBatch(scope, items, signal);
+    } catch (error) {
+      const status = error instanceof ApiRequestError ? error.status : undefined;
+      if (signal.aborted || (status !== undefined && status < 500) || status === 507) throw error;
+      await new Promise((resolve) => window.setTimeout(resolve, pause));
+      if (signal.aborted) throw error;
+    }
+  }
+  return sendBatch(scope, items, signal);
+}
+
 export interface ImagingUploadOptions {
   signal: AbortSignal;
   onState: (state: ImagingUploadState) => void;
-  /** Asked once, before anything is stored, when the disc names another birth date. */
+  /** Asked before anything of that person is stored, once for every birth date on the disc. */
   confirmBirthDate?: (dicomBirthDate: string) => Promise<boolean>;
 }
 
@@ -162,13 +180,13 @@ export async function uploadImagingFiles(
   const state: ImagingUploadState = { read: 0, skipped: 0, tooLarge: 0, stored: 0, duplicates: 0 };
   const report = () => onState({ ...state });
   const pending = new Map<string, { items: DicomIntakeItem[]; bytes: number }>();
-  let birthDateSettled = !confirmBirthDate;
+  const birthDates = new Set<string>();
 
   const flush = async (studyUid: string) => {
     const batch = pending.get(studyUid);
     if (!batch || batch.items.length === 0) return;
     pending.delete(studyUid);
-    const result = await sendBatch(scope, batch.items, signal);
+    const result = await sendBatchPatiently(scope, batch.items, signal);
     state.stored += result.stored;
     state.duplicates += result.duplicates;
     report();
@@ -176,8 +194,8 @@ export async function uploadImagingFiles(
 
   for await (const item of readDicomFiles(files, IMAGING_MAX_FILE_BYTES, state, report)) {
     if (signal.aborted) throw new DOMException("Upload cancelled", "AbortError");
-    if (!birthDateSettled && item.meta.patientBirthDate) {
-      birthDateSettled = true;
+    if (item.meta.patientBirthDate && !birthDates.has(item.meta.patientBirthDate)) {
+      birthDates.add(item.meta.patientBirthDate);
       const accepted = await confirmBirthDate?.(item.meta.patientBirthDate);
       if (accepted === false) throw new DOMException("Upload cancelled", "AbortError");
     }

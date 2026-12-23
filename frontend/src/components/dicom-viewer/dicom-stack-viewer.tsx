@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Expand, Link2 } from "lucide-react";
+import { Expand, FileText, Link2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { cn } from "@/lib/utils";
 
 import { loadDicomRuntime } from "./cornerstone-runtime";
+import { DicomDocument } from "./dicom-document";
 import { DicomPane } from "./dicom-pane";
-import type { DicomViewerSeries, DicomViewerText, PrimaryTool } from "./viewer-types";
+import type { Place } from "./slice-geometry";
+import type { DicomViewerSeries, DicomViewerStudy, DicomViewerText, PrimaryTool } from "./viewer-types";
 
 export type { DicomViewerSeries, DicomViewerText } from "./viewer-types";
 
@@ -35,21 +38,30 @@ function SeriesThumbnail({ imageId }: { imageId: string }) {
 }
 
 export function DicomStackViewer({
-  series,
+  series: ownSeries,
+  studies = [],
+  loadStudy,
   text,
   measuring = false,
   className,
 }: {
   series: DicomViewerSeries[];
+  /** Other examinations of the patient, to put beside this one. */
+  studies?: DicomViewerStudy[];
+  loadStudy?: (studyId: string) => Promise<DicomViewerSeries[]>;
   text: DicomViewerText;
   /** Offers the ruler, the comparison and the technical notes. */
   measuring?: boolean;
   className?: string;
 }) {
-  const rootRef = useRef<HTMLDivElement | null>(null);
   const [toolbar, setToolbar] = useState<HTMLElement | null>(null);
+  const [added, setAdded] = useState<{ study: DicomViewerStudy; series: DicomViewerSeries[] }[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [addFailed, setAddFailed] = useState(false);
+  const [place, setPlace] = useState<Place | null>(null);
+  const series = useMemo(() => [...ownSeries, ...added.flatMap((item) => item.series)], [added, ownSeries]);
   // The windows next to each other, by the series they show.
-  const [windows, setWindows] = useState<string[]>([series[0]?.id ?? ""]);
+  const [windows, setWindows] = useState<string[]>([(ownSeries.find((item) => !item.documentUrl) ?? ownSeries[0])?.id ?? ""]);
   const [linked, setLinked] = useState(true);
   const [active, setActive] = useState(0);
   const [primaryTool, setPrimaryTool] = useState<PrimaryTool>("pan");
@@ -68,18 +80,43 @@ export function DicomStackViewer({
     setActive((current) => Math.min(current, next.length - 1));
   };
 
+  const addStudy = async (studyId: string) => {
+    const study = studies.find((item) => item.id === studyId);
+    if (!study || !loadStudy || adding) return;
+    setAdding(true);
+    setAddFailed(false);
+    try {
+      const more = await loadStudy(studyId);
+      setAdded((current) => [...current, { study, series: more }]);
+      // The same kind of series is what one wants to compare first.
+      const shownNow = seriesOf(windows[active]);
+      const images = more.filter((item) => !item.documentUrl);
+      const match = images.find((item) => item.modality === shownNow.modality && item.label === shownNow.label)
+        ?? images.find((item) => item.modality === shownNow.modality) ?? images[0] ?? more[0];
+      if (match) {
+        setWindows((current) => (current.length > 1 ? current.map((id, index) => (index === current.length - 1 ? match.id : id)) : [...current, match.id]));
+      }
+    } catch {
+      setAddFailed(true);
+    } finally {
+      setAdding(false);
+    }
+  };
+
   const toggleFullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
-    else void rootRef.current?.requestFullscreen().catch(() => undefined);
+    else void document.documentElement.requestFullscreen().catch(() => undefined);
   };
 
   if (series.length === 0) return null;
 
   return (
-    <div ref={rootRef} className={cn("flex min-h-0 flex-col gap-2 bg-background lg:flex-row [&:fullscreen]:p-3", className)}>
-      {series.length > 1 ? (
+    <div className={cn("flex min-h-0 flex-col gap-2 bg-background lg:flex-row", className)}>
+      {series.length > 1 || studies.length > 0 ? (
         <nav aria-label={text.series} className="flex shrink-0 gap-1 overflow-auto lg:w-60 lg:flex-col">
-          {series.map((item) => {
+          {[{ study: null, series: ownSeries }, ...added].map((group) => [
+            group.study ? <p key={group.study.id} className="shrink-0 self-center px-1 pt-1 text-xs font-medium text-muted-foreground lg:self-start">{group.study.label}</p> : null,
+            ...group.series.map((item) => {
             const here = windows[active] === item.id;
             const beside = !here && windows.includes(item.id);
             return (
@@ -96,14 +133,32 @@ export function DicomStackViewer({
                   beside && "border-primary/50",
                 )}
               >
-                <SeriesThumbnail imageId={item.imageIds[Math.floor(item.imageIds.length / 2)]} />
+                {item.documentUrl
+                  ? <span className="flex size-14 shrink-0 items-center justify-center rounded bg-muted"><FileText className="size-6 text-muted-foreground" aria-hidden /></span>
+                  : <SeriesThumbnail imageId={item.imageIds[Math.floor(item.imageIds.length / 2)]} />}
                 <span className="min-w-0">
                   <span className="block truncate font-medium text-foreground">{item.label}</span>
                   {item.detail ? <span className="block truncate text-xs">{item.detail}</span> : null}
                 </span>
               </button>
             );
-          })}
+            }),
+          ])}
+          {loadStudy && studies.some((study) => !added.some((item) => item.study.id === study.id)) ? (
+            <NativeComboboxSelect
+              aria-label={text.otherStudy}
+              className="h-9 w-52 shrink-0 self-center text-sm lg:w-full lg:self-stretch"
+              value=""
+              disabled={adding}
+              onChange={(event) => void addStudy(event.target.value)}
+            >
+              <option value="">{adding ? text.loading : text.otherStudy}</option>
+              {studies.filter((study) => !added.some((item) => item.study.id === study.id)).map((study) => (
+                <option key={study.id} value={study.id}>{study.label}</option>
+              ))}
+            </NativeComboboxSelect>
+          ) : null}
+          {addFailed ? <p role="alert" className="px-1 text-xs text-destructive">{text.otherStudyFailed}</p> : null}
         </nav>
       ) : null}
 
@@ -141,7 +196,15 @@ export function DicomStackViewer({
           ) : null}
         </div>
         <div className="flex min-h-0 flex-1 gap-2">
-          {windows.map((id, index) => (
+          {windows.map((id, index) => (seriesOf(id).documentUrl ? (
+            <DicomDocument
+              key={index}
+              url={seriesOf(id).documentUrl ?? ""}
+              text={text}
+              highlighted={comparing && index === active}
+              onActivate={() => setActive(index)}
+            />
+          ) : (
             <DicomPane
               key={index}
               series={seriesOf(id)}
@@ -152,12 +215,15 @@ export function DicomStackViewer({
               linked={comparing && linked}
               toolbar={toolbar}
               primaryTool={primaryTool}
-              otherImageId={index === active ? null : shown[active] ?? null}
+              otherImageId={index === active || seriesOf(windows[active]).documentUrl ? null : shown[active] ?? null}
+              otherSeriesId={index === active ? null : windows[active]}
+              place={place}
+              onPlace={setPlace}
               onPrimaryTool={setPrimaryTool}
               onActivate={() => setActive(index)}
               onShown={showIn[index]}
             />
-          ))}
+          )))}
         </div>
       </div>
     </div>

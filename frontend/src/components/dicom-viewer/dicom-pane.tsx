@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { Contrast, LoaderCircle, Maximize, Move, Pause, Play, RotateCcw, RotateCw, Ruler, TriangleRight, SunMedium, Trash2, TrianglesCenterlineDashedVertical, ZoomIn, ZoomOut } from "lucide-react";
+import { Camera, Contrast, Crosshair, LoaderCircle, Maximize, Move, Pause, Play, RotateCcw, RotateCw, Ruler, TriangleRight, SunMedium, Trash2, TrianglesCenterlineDashedVertical, ZoomIn, ZoomOut } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { downloadBlob } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 import { loadDicomRuntime, type DicomRuntime } from "./cornerstone-runtime";
 import { lengthInMillimetres, lengthText, scaleBarOf } from "./ruler-scale";
-import { crossingOf, sideOf, sliceAtSamePlace, type Vector } from "./slice-geometry";
+import { crossingOf, distanceTo, sideOf, sliceAfterMove, sliceAtSamePlace, sliceThrough, type Place, type SlicePlane, type Vector } from "./slice-geometry";
 import { preloadStack } from "./stack-preload";
 import type { DicomViewerSeries, DicomViewerText, PrimaryTool } from "./viewer-types";
 
@@ -22,6 +23,8 @@ interface ViewerSession {
   resize: () => void;
   destroy: () => void;
 }
+
+type LibraryTool = Exclude<PrimaryTool, "point">;
 
 function bindPrimaryTool(session: ViewerSession, primary: PrimaryTool) {
   const { tools } = session.runtime;
@@ -39,15 +42,16 @@ function bindPrimaryTool(session: ViewerSession, primary: PrimaryTool) {
   // pan and zoom, two fingers are handled below. The library adds new bindings to the old ones,
   // so every tool lets go of all of its own first: otherwise the left button keeps doing
   // each action that was ever chosen.
-  const bindings: Record<PrimaryTool, { mouseButton?: number; numTouchPoints?: number }[]> = {
+  const bindings: Record<LibraryTool, { mouseButton?: number; numTouchPoints?: number }[]> = {
     brightness: [],
     pan: [{ mouseButton: MouseBindings.Auxiliary }],
     zoom: [{ mouseButton: MouseBindings.Secondary }],
     ruler: [],
     angle: [],
   };
-  bindings[primary].push({ mouseButton: MouseBindings.Primary }, { numTouchPoints: 1 });
-  const keys = Object.keys(names) as PrimaryTool[];
+  // Showing a place is a plain click, handled by the window itself.
+  if (primary !== "point") bindings[primary].push({ mouseButton: MouseBindings.Primary }, { numTouchPoints: 1 });
+  const keys = Object.keys(names) as LibraryTool[];
   for (const key of keys) group.setToolPassive(names[key], { removeAllBindings: true });
   for (const key of keys) {
     if (bindings[key].length > 0) group.setToolActive(names[key], { bindings: bindings[key] });
@@ -144,17 +148,22 @@ interface Marks {
   sides: { right: string; bottom: string } | null;
   /** Where the slice of the other window runs through this one. */
   crossing: { x1: number; y1: number; x2: number; y2: number } | null;
+  /** The place pointed at, while the slice shown runs through it. */
+  place: { x: number; y: number } | null;
 }
 
-const NO_MARKS: Marks = { bar: null, sides: null, crossing: null };
+const NO_MARKS: Marks = { bar: null, sides: null, crossing: null, place: null };
 
-function marksFor(session: ViewerSession, text: DicomViewerText, otherImageId: string | null): Marks {
+function marksFor(session: ViewerSession, text: DicomViewerText, otherImageId: string | null, place: Place | null): Marks {
   const { runtime, viewport, element } = session;
   if (!viewport.getImageData()) return NO_MARKS;
   const shown = runtime.planeOf(viewport.getCurrentImageId());
   const other = otherImageId ? runtime.planeOf(otherImageId) : null;
   const line = shown && other ? crossingOf(shown, other) : null;
   const [from, to] = line ? line.map((point) => viewport.worldToCanvas([...point])) : [];
+  const away = shown && place ? distanceTo(shown, place) : null;
+  const near = away !== null && away <= Math.max(3, (runtime.infoOf(viewport.getCurrentImageId())?.thickness ?? 0) * 0.75);
+  const spot = place && near ? viewport.worldToCanvas([...place.point]) : null;
   const direction = (x: number, y: number): Vector => {
     const [a, b] = ([[0, 0], [x, y]] as [number, number][]).map((point) => viewport.canvasToWorld(point));
     const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1;
@@ -163,6 +172,7 @@ function marksFor(session: ViewerSession, text: DicomViewerText, otherImageId: s
   return {
     bar: scaleBarFor({ runtime, viewport, element } as ViewerSession, text),
     sides: shown ? { right: sideOf(direction(100, 0)), bottom: sideOf(direction(0, 100)) } : null,
+    place: spot ? { x: spot[0], y: spot[1] } : null,
     crossing: from && to ? { x1: from[0], y1: from[1], x2: to[0], y2: to[1] } : null,
   };
 }
@@ -271,6 +281,9 @@ export function DicomPane({
   toolbar,
   primaryTool,
   otherImageId,
+  otherSeriesId,
+  place,
+  onPlace,
   onPrimaryTool,
   onActivate,
   onShown,
@@ -288,6 +301,9 @@ export function DicomPane({
   toolbar: HTMLElement | null;
   primaryTool: PrimaryTool;
   otherImageId: string | null;
+  otherSeriesId: string | null;
+  place: Place | null;
+  onPlace: (place: Place) => void;
   onPrimaryTool: (tool: PrimaryTool) => void;
   onActivate: () => void;
   onShown: (imageId: string) => void;
@@ -311,6 +327,7 @@ export function DicomPane({
   const [info, setInfo] = useState<ReturnType<DicomRuntime["infoOf"]>>(null);
   const textRef = useRef(text);
   const otherRef = useRef(otherImageId);
+  const placeRef = useRef(place);
   const onShownRef = useRef(onShown);
   useEffect(() => {
     onShownRef.current = onShown;
@@ -318,7 +335,7 @@ export function DicomPane({
 
   const refreshMarks = useCallback(() => {
     const session = sessionRef.current;
-    if (session) setMarks(marksFor(session, textRef.current, otherRef.current));
+    if (session) setMarks(marksFor(session, textRef.current, otherRef.current, placeRef.current));
   }, []);
 
   /** Another image is on the screen. */
@@ -336,14 +353,16 @@ export function DicomPane({
 
   useEffect(() => {
     otherRef.current = otherImageId;
+    placeRef.current = place;
     refreshMarks();
-  }, [otherImageId, refreshMarks]);
+  }, [otherImageId, place, refreshMarks]);
   // The newest image asked for: while one is loading, the ones passed over are not queued.
   const targetRef = useRef(0);
   const movingRef = useRef(false);
+  const followedRef = useRef<{ series: string; plane: SlicePlane } | null>(null);
 
   // An image without a scale cannot be measured: the ruler rests there.
-  const activeTool = primaryTool === "ruler" && !hasScale ? "pan" : primaryTool;
+  const activeTool = (primaryTool === "ruler" && !hasScale) || (primaryTool === "point" && !compared) ? "pan" : primaryTool;
   const imageCount = activeSeries.imageIds.length;
 
   useEffect(() => {
@@ -428,7 +447,7 @@ export function DicomPane({
     };
   }, [imageShown, refreshMarks]);
 
-  const activeImageIds = activeSeries.imageIds;
+  const { film, imageIds: activeImageIds } = activeSeries;
   useEffect(() => {
     const session = sessionRef.current;
     if (status !== "ready" || !session || !activeImageIds || activeImageIds.length === 0) return;
@@ -441,7 +460,7 @@ export function DicomPane({
     setFlipped(false);
     setWindowing(null);
     setPreset("file");
-    setPlaying(false);
+    setPlaying(Boolean(film));
     setLoadedCount(0);
     setWaiting(true);
     session.viewport.setStack(activeImageIds, 0).then(
@@ -467,7 +486,7 @@ export function DicomPane({
       cancelled = true;
       stopPreload();
     };
-  }, [status, activeImageIds, imageShown]);
+  }, [status, activeImageIds, film, imageShown]);
 
   useEffect(() => {
     const session = sessionRef.current;
@@ -500,10 +519,26 @@ export function DicomPane({
   useEffect(() => {
     const session = sessionRef.current;
     if (!linked || active || !otherImageId || !session || status !== "ready") return;
-    const place = session.runtime.planeOf(otherImageId);
-    const index = place ? sliceAtSamePlace(activeImageIds.map((id) => session.runtime.planeOf(id)), place) : null;
+    const there = session.runtime.planeOf(otherImageId);
+    const before = followedRef.current;
+    followedRef.current = there && otherSeriesId ? { series: otherSeriesId, plane: there } : null;
+    if (!there) return;
+    const planes = activeImageIds.map((id) => session.runtime.planeOf(id));
+    const index = sliceAtSamePlace(planes, there)
+      ?? (before && before.series === otherSeriesId ? sliceAfterMove(planes, targetRef.current, before.plane, there) : null);
     if (index !== null && index !== targetRef.current) void showImage(index);
-  }, [active, activeImageIds, linked, otherImageId, showImage, status]);
+  }, [active, activeImageIds, linked, otherImageId, otherSeriesId, showImage, status]);
+  useEffect(() => {
+    if (active || !linked) followedRef.current = null;
+  }, [active, linked]);
+
+  // Somebody points at a place in another window: this one opens the slice through it.
+  useEffect(() => {
+    const session = sessionRef.current;
+    if (active || !place || !session || status !== "ready") return;
+    const index = sliceThrough(activeImageIds.map((id) => session.runtime.planeOf(id)), place);
+    if (index !== null && index !== targetRef.current) void showImage(index);
+  }, [active, activeImageIds, place, showImage, status]);
 
   // The wheel turns the pages of a series; with Ctrl, with the zoom tool or on a single
   // image it zooms towards the pointer.
@@ -524,11 +559,11 @@ export function DicomPane({
         zoomBy(session.viewport, Math.exp(-step * 0.002), [event.clientX - box.left, event.clientY - box.top]);
         return;
       }
-      // A touchpad sends many small steps: they add up to one image each.
+      // One notch of a wheel is one image; the many small steps of a touchpad add up.
       travelled += pixels;
-      const images = Math.trunc(travelled / 50);
+      const images = Math.trunc(travelled / 100);
       if (images === 0) return;
-      travelled -= images * 50;
+      travelled -= images * 100;
       setPlaying(false);
       void showImage(targetRef.current + Math.max(-3, Math.min(3, images)));
     };
@@ -582,14 +617,15 @@ export function DicomPane({
     };
   }, [status]);
 
+  const frameTime = activeSeries.film ? Math.min(500, Math.max(20, info?.frameTime ?? 40)) : 100;
   useEffect(() => {
     if (!playing || imageCount < 2) return;
     const timer = window.setInterval(() => {
       // Waits for a slow image instead of running past it.
       if (!movingRef.current) void showImage((targetRef.current + 1) % imageCount);
-    }, 100);
+    }, frameTime);
     return () => window.clearInterval(timer);
-  }, [imageCount, playing, showImage]);
+  }, [frameTime, imageCount, playing, showImage]);
 
   const withViewport = (action: (viewport: StackViewport, session: ViewerSession) => void) => {
     const session = sessionRef.current;
@@ -629,6 +665,46 @@ export function DicomPane({
     setPreset(next);
   });
 
+  const pointAt = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const session = sessionRef.current;
+    const plane = session?.runtime.planeOf(session.viewport.getCurrentImageId());
+    if (!session || !plane) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    const [x, y, z] = session.viewport.canvasToWorld([event.clientX - box.left, event.clientY - box.top]);
+    onPlace({ frame: plane.frame, point: [x, y, z] });
+  };
+
+  /** What is on the screen, with the lines drawn on it, as a picture file. */
+  const savePicture = async () => {
+    const session = sessionRef.current;
+    if (!session || status !== "ready") return;
+    const source = session.viewport.getCanvas();
+    const picture = document.createElement("canvas");
+    picture.width = source.width;
+    picture.height = source.height;
+    const context = picture.getContext("2d");
+    if (!context) return;
+    context.drawImage(source, 0, 0);
+    const lines = session.element.querySelector("svg.svg-layer");
+    if (lines) {
+      const copy = lines.cloneNode(true) as SVGElement;
+      copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      copy.setAttribute("width", String(source.clientWidth));
+      copy.setAttribute("height", String(source.clientHeight));
+      const drawn = new Image();
+      drawn.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
+      await drawn.decode().then(() => context.drawImage(drawn, 0, 0, picture.width, picture.height), () => undefined);
+    }
+    const ratio = source.width / Math.max(1, source.clientWidth);
+    context.font = `${13 * ratio}px sans-serif`;
+    context.fillStyle = "rgb(255, 214, 10)";
+    context.fillText([activeSeries.modality, activeSeries.label, info?.taken, `${text.image} ${imageIndex + 1} / ${imageCount}`].filter(Boolean).join(" · "), 10 * ratio, picture.height - 12 * ratio);
+    context.fillText(text.notForDiagnosis, 10 * ratio, 20 * ratio);
+    picture.toBlob((blob) => {
+      if (blob) downloadBlob(blob, `${activeSeries.label.replace(/[^\p{L}\p{N}]+/gu, "_")}_${imageIndex + 1}.png`);
+    }, "image/png");
+  };
+
   // The chosen line, otherwise the last one drawn.
   const removeLine = () => withViewport((_, session) => {
     const { annotation } = session.runtime.tools;
@@ -652,6 +728,7 @@ export function DicomPane({
     { tool: "zoom", label: text.zoom, icon: ZoomIn },
     { tool: "brightness", label: text.brightness, icon: SunMedium },
     ...(measuring ? [{ tool: "ruler" as const, label: text.ruler, icon: Ruler }, { tool: "angle" as const, label: text.angle, icon: TriangleRight }] : []),
+    ...(compared && marks.sides ? [{ tool: "point" as const, label: text.point, icon: Crosshair }] : []),
   ];
   const presets: [WindowPreset, string][] = activeSeries.modality === "CT"
     ? [["file", text.windowFile], ["soft", text.windowSoft], ["lung", text.windowLung], ["bone", text.windowBone], ["brain", text.windowBrain]]
@@ -706,6 +783,11 @@ export function DicomPane({
         <RotateCcw className="size-4" aria-hidden />
         <span className="max-sm:hidden">{text.reset}</span>
       </Button>
+      {measuring ? (
+        <Button type="button" size="icon-sm" variant="outline" className="max-sm:h-10 max-sm:w-full pointer-coarse:size-10" aria-label={text.savePicture} title={text.savePicture} onClick={() => void savePicture()}>
+          <Camera className="size-4" aria-hidden />
+        </Button>
+      ) : null}
       {presets.length > 0 ? (
         <div role="group" aria-label={text.window} className="flex max-w-full gap-0.5 overflow-x-auto rounded-md bg-muted/40 p-0.5 max-sm:col-span-8 sm:ml-auto">
           {presets.map(([value, label]) => (
@@ -742,12 +824,18 @@ export function DicomPane({
             role="img"
             aria-label={activeSeries.label}
             className="absolute inset-0 touch-none outline-none"
+            onPointerDown={(event) => {
+              if (activeTool === "point" && event.button === 0) pointAt(event);
+            }}
+            onPointerMove={(event) => {
+              if (activeTool === "point" && event.buttons === 1) pointAt(event);
+            }}
             onPointerUp={() => {
               // Dragging the brightness leaves the chosen window.
               if (primaryTool === "brightness") setPreset(null);
             }}
             onDoubleClick={(event) => {
-              if (activeTool === "ruler" || activeTool === "angle") return;
+              if (activeTool === "ruler" || activeTool === "angle" || activeTool === "point") return;
               const box = event.currentTarget.getBoundingClientRect();
               if (zoom > 1.05) fit();
               else withViewport((viewport) => zoomBy(viewport, 2, [event.clientX - box.left, event.clientY - box.top]));
@@ -758,6 +846,9 @@ export function DicomPane({
                 event.preventDefault();
                 setPlaying(false);
                 void showImage(targetRef.current + steps[event.key]);
+              } else if (event.key === " " && imageCount > 1) {
+                event.preventDefault();
+                setPlaying((current) => !current);
               } else if (event.key === "+" || event.key === "=") {
                 event.preventDefault();
                 withViewport((viewport) => zoomBy(viewport, ZOOM_STEP));
@@ -780,6 +871,9 @@ export function DicomPane({
             <svg className="pointer-events-none absolute inset-0 size-full" aria-hidden data-testid="dicom-crossing">
               <line {...marks.crossing} className="stroke-red-500" strokeWidth={1.5} />
             </svg>
+          ) : null}
+          {compared && marks.place ? (
+            <Crosshair aria-hidden data-testid="dicom-place" className="pointer-events-none absolute size-7 -translate-x-1/2 -translate-y-1/2 text-red-500" style={{ left: marks.place.x, top: marks.place.y }} />
           ) : null}
           {marks.sides ? (
             <>

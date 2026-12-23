@@ -66,3 +66,53 @@ export function sideOf(direction: Vector): string {
     .map(([value, positive, negative]) => (value > 0 ? positive : negative))
     .join("");
 }
+
+/**
+ * After a parallel series moved from one slice to another: the slice of this series
+ * that lies as much further. For examinations of different days, whose coordinates
+ * do not match but whose slices run the same way.
+ */
+export function sliceAfterMove(
+  planes: readonly (SlicePlane | null)[],
+  current: number,
+  from: SlicePlane,
+  to: SlicePlane,
+): number | null {
+  const own = planes[current];
+  const normal = normalOf(to);
+  if (!own || Math.abs(dot(normal, normalOf(from))) < 0.95 || Math.abs(dot(normal, normalOf(own))) < 0.95) return null;
+  const level = dot(normal, own.origin) + dot(normal, to.origin) - dot(normal, from.origin);
+  let best: number | null = null;
+  let distance = Infinity;
+  planes.forEach((plane, index) => {
+    if (!plane || Math.abs(dot(normal, normalOf(plane))) < 0.95) return;
+    const away = Math.abs(dot(normal, plane.origin) - level);
+    if (away < distance) [best, distance] = [index, away];
+  });
+  return best;
+}
+
+export interface Place {
+  frame: string;
+  point: Vector;
+}
+
+/** How far the place lies from the slice, or null when it is outside the picture. */
+export function distanceTo(plane: SlicePlane, place: Place): number | null {
+  if (plane.frame !== place.frame) return null;
+  const offset: Vector = [place.point[0] - plane.origin[0], place.point[1] - plane.origin[1], place.point[2] - plane.origin[2]];
+  const [x, y] = [dot(offset, plane.across), dot(offset, plane.down)];
+  if (x < 0 || y < 0 || x > plane.width || y > plane.height) return null;
+  return Math.abs(dot(offset, normalOf(plane)));
+}
+
+/** The slice that runs closest to a place in the body. */
+export function sliceThrough(planes: readonly (SlicePlane | null)[], place: Place): number | null {
+  let best: number | null = null;
+  let distance = Infinity;
+  planes.forEach((plane, index) => {
+    const away = plane && distanceTo(plane, place);
+    if (away !== null && away < distance) [best, distance] = [index, away];
+  });
+  return best;
+}

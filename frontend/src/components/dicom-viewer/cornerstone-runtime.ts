@@ -26,6 +26,8 @@ export interface ImageInfo {
   taken: string | null;
   position: number | null;
   thickness: number | null;
+  /** Milliseconds from one picture of a film to the next. */
+  frameTime: number | null;
   rows: number;
   columns: number;
 }
@@ -109,6 +111,7 @@ async function initialise(): Promise<DicomRuntime> {
     const first = (...names: string[]) => names.map((name) => String(header[name] ?? "").trim()).find(Boolean) ?? "";
     const day = /^(\d{4})(\d{2})(\d{2})/.exec(first("AcquisitionDate", "SeriesDate", "StudyDate"));
     const time = /^(\d{2})(\d{2})/.exec(first("AcquisitionTime", "SeriesTime", "StudyTime"));
+    const rate = number("RecommendedDisplayFrameRate") || number("CineRate");
     const plane = readPlane(imageId);
     // Along the axis of the body the series runs through.
     const normal = plane && normalOf(plane).map(Math.abs);
@@ -118,6 +121,7 @@ async function initialise(): Promise<DicomRuntime> {
       taken: day ? `${day[3]}.${day[2]}.${day[1]}${time ? ` ${time[1]}:${time[2]}` : ""}` : null,
       position: number("SliceLocation") ?? (plane && normal ? plane.origin[normal.indexOf(Math.max(...normal))] : null),
       thickness: number("SliceThickness"),
+      frameTime: number("FrameTime") ?? (rate ? 1000 / rate : null),
       rows: number("Rows") ?? 0,
       columns: number("Columns") ?? 0,
     };
