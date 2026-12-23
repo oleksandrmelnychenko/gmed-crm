@@ -36,10 +36,7 @@ use crate::{
     routes::{
         documents::{MAX_FILE_SIZE, open_document_bytes, seal_document_bytes},
         me::resolve_self_patient_id,
-        patients::{
-            ensure_patient_processing_allows, has_patient_access, has_patient_edit_access,
-            require_clinical_record_access,
-        },
+        patients::{ensure_patient_processing_allows, has_patient_access, has_patient_edit_access},
     },
     state::AppState,
 };
@@ -101,12 +98,14 @@ fn internal(error: impl std::fmt::Display, context: &'static str) -> Response {
     err(StatusCode::INTERNAL_SERVER_ERROR, "Imaging request failed")
 }
 
+/// Medical images are for the CEO alone (owner 2026-12-23), and for the patient in
+/// the own cabinet.
 async fn require_staff_read(
     state: &AppState,
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<(), Response> {
-    require_clinical_record_access(auth)?;
+    auth.require_exact_role(&[Role::Ceo])?;
     if !has_patient_access(state, auth, patient_id).await? {
         return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
     }
@@ -118,7 +117,7 @@ async fn require_staff_write(
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<(), Response> {
-    require_clinical_record_access(auth)?;
+    auth.require_exact_role(&[Role::Ceo])?;
     auth.require_capability(Capability::PatientsMedicalEdit)?;
     if !has_patient_edit_access(state, auth, patient_id).await? {
         return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
@@ -835,7 +834,7 @@ async fn instance_file(
 ) -> Result<Response, Response> {
     let is_patient = auth.role == Role::Patient;
     if !is_patient {
-        require_clinical_record_access(&auth)?;
+        auth.require_exact_role(&[Role::Ceo])?;
     }
     let row = sqlx::query(
         r#"SELECT i.storage_key, s.patient_id,

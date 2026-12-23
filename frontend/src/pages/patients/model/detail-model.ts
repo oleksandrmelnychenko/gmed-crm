@@ -86,6 +86,7 @@ type PatientTabAccess = {
   canViewContracts: boolean;
   canViewInvoices: boolean;
   canViewClinical?: boolean;
+  canViewImaging?: boolean;
   canUseMedicationAi?: boolean;
 };
 
@@ -373,6 +374,11 @@ export function canViewPatientAppointmentsSurface(actor?: Actor) {
   );
 }
 
+/** Medical images are for the CEO alone (owner 2026-12-23); the server says the same. */
+export function canViewPatientImaging(actor?: Actor) {
+  return actorRole(actor) === "ceo";
+}
+
 const PATIENT_TAB_WRITE_CAPABILITIES: Readonly<Record<string, readonly string[]>> = {
   clinical: ["patients.medical.edit"],
   "medication-ai": ["patients.medical.edit"],
@@ -429,7 +435,10 @@ export function normalizePatientDetailTab(tab: string | null | undefined, access
   ) {
     return "profile";
   }
-  if ((requestedTab === "clinical" || requestedTab === "imaging") && !access.canViewClinical) {
+  if (requestedTab === "clinical" && !access.canViewClinical) {
+    return "profile";
+  }
+  if (requestedTab === "imaging" && !access.canViewImaging) {
     return "profile";
   }
   if (requestedTab === "medication-ai" && !access.canUseMedicationAi) {

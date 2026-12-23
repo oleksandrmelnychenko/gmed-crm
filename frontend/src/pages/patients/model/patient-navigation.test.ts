@@ -37,6 +37,14 @@ describe("patient navigation", () => {
     },
   );
 
+  it("shows the images to the CEO alone, above the documents", () => {
+    for (const role of ["ceo_assistant", "patient_manager"]) {
+      const keys = patientWorkspaceNavigation(role, "ru", t("ru")).map((item) => item.key);
+      expect(keys).toContain("clinical");
+      expect(keys).not.toContain("imaging");
+    }
+  });
+
   it("highlights the finance and team hubs for all consolidated sub-tabs", () => {
     const items = patientWorkspaceNavigation("ceo", "ru", t("ru"));
     const financeHub = items.find((item) => item.key === "invoices")!;

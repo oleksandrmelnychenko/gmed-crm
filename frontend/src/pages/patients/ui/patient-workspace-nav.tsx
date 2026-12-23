@@ -15,6 +15,7 @@ import {
   canViewPatientDocumentsSurface,
   canViewPatientInvoicesSurface,
   canViewPatientFinanceSurface,
+  canViewPatientImaging,
   canViewPatientOperationalSurface,
   normalizePatientDetailTab,
 } from "../model/detail-model";
@@ -55,6 +56,7 @@ export function PatientWorkspaceNav() {
         canViewAppointments,
         canViewAssignments,
         canViewClinical,
+        canViewImaging: canViewPatientImaging(user),
         canUseMedicationAi,
         canViewDocuments,
         canViewContracts,

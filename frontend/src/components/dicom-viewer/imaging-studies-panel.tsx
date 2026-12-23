@@ -483,7 +483,7 @@ export function ImagingStudiesPanel({
                 </div>
               }
             >
-              <LazyDicomStackViewer series={viewer.series} text={text.viewer} className="min-h-0 flex-1" />
+              <LazyDicomStackViewer series={viewer.series} text={text.viewer} measuring={Boolean(patientId)} className="min-h-0 flex-1" />
             </Suspense>
           </DialogContent>
         </Dialog>

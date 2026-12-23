@@ -1,12 +1,33 @@
 // The imaging libraries are large and only needed once a study is opened, so they are
 // loaded on demand and initialised exactly once per page.
 
+import { rulerScaleOf, type RulerScale } from "./ruler-scale";
+import { normalOf, type SlicePlane, type Vector } from "./slice-geometry";
+
 type RequestHeaders = Record<string, string>;
 type HeaderProvider = () => Promise<RequestHeaders> | RequestHeaders;
 
 export interface DicomRuntime {
   core: typeof import("@cornerstonejs/core");
   tools: typeof import("@cornerstonejs/tools");
+  /** The ruler scale of an image that is loaded. */
+  scaleOf: (imageId: string) => RulerScale | null;
+  /** Where a loaded slice lies in the body; null for X-rays, photos and the like. */
+  planeOf: (imageId: string) => SlicePlane | null;
+  infoOf: (imageId: string) => ImageInfo | null;
+  /** Drops what was read from the files. */
+  forgetImages: () => void;
+}
+
+export interface ImageInfo {
+  series: number | null;
+  image: number | null;
+  /** Day and time as the scanner wrote them. */
+  taken: string | null;
+  position: number | null;
+  thickness: number | null;
+  rows: number;
+  columns: number;
 }
 
 const MAX_DECODE_WORKERS = 4;
@@ -33,11 +54,96 @@ async function initialise(): Promise<DicomRuntime> {
     beforeSend: async () => headerProvider(),
   });
   await tools.init();
-  // Viewing only: no measuring or annotation tools are registered on purpose.
-  for (const tool of [tools.WindowLevelTool, tools.PanTool, tools.ZoomTool]) {
+  // A ruler and an angle, nothing more on purpose: this is no diagnostic program.
+  for (const tool of [tools.WindowLevelTool, tools.PanTool, tools.ZoomTool, tools.LengthTool, tools.AngleTool]) {
     tools.addTool(tool);
   }
-  return { core, tools };
+  const styles = tools.annotation.config.style.getDefaultToolStyles();
+  tools.annotation.config.style.setDefaultToolStyles({
+    ...styles,
+    global: {
+      ...styles.global,
+      color: "rgb(255, 214, 10)",
+      colorHighlighted: "rgb(255, 255, 255)",
+      colorSelected: "rgb(255, 214, 10)",
+      lineWidth: "2",
+      textBoxColor: "rgb(255, 255, 255)",
+      textBoxColorHighlighted: "rgb(255, 255, 255)",
+      textBoxColorSelected: "rgb(255, 255, 255)",
+      textBoxBackground: "rgba(0, 0, 0, 0.7)",
+      textBoxFontSize: "14px",
+    },
+  });
+  // The file's own fields; present once the image is loaded.
+  const headerOf = (imageId: string) => core.metaData.get("instance", imageId) as Record<string, unknown> | undefined;
+  const readScale = (imageId: string) => {
+    const header = headerOf(imageId);
+    return header ? rulerScaleOf(header) : null;
+  };
+  const vector = (values: ArrayLike<unknown> | null | undefined): Vector | null => {
+    const [x, y, z] = Array.from(values ?? [], Number);
+    return [x, y, z].every(Number.isFinite) ? [x, y, z] : null;
+  };
+  const readPlane = (imageId: string): SlicePlane | null => {
+    const plane = core.metaData.get("imagePlaneModule", imageId);
+    const origin = vector(plane?.imagePositionPatient);
+    const across = vector(plane?.rowCosines);
+    const down = vector(plane?.columnCosines);
+    if (!origin || !across || !down || !plane.frameOfReferenceUID || plane.usingDefaultValues) return null;
+    return {
+      frame: plane.frameOfReferenceUID,
+      origin,
+      across,
+      down,
+      width: plane.columns * plane.columnPixelSpacing,
+      height: plane.rows * plane.rowPixelSpacing,
+    };
+  };
+  const readInfo = (imageId: string): ImageInfo | null => {
+    const header = headerOf(imageId);
+    if (!header) return null;
+    const number = (name: string) => {
+      const value = Number.parseFloat(String(header[name] ?? ""));
+      return Number.isFinite(value) ? value : null;
+    };
+    const first = (...names: string[]) => names.map((name) => String(header[name] ?? "").trim()).find(Boolean) ?? "";
+    const day = /^(\d{4})(\d{2})(\d{2})/.exec(first("AcquisitionDate", "SeriesDate", "StudyDate"));
+    const time = /^(\d{2})(\d{2})/.exec(first("AcquisitionTime", "SeriesTime", "StudyTime"));
+    const plane = readPlane(imageId);
+    // Along the axis of the body the series runs through.
+    const normal = plane && normalOf(plane).map(Math.abs);
+    return {
+      series: number("SeriesNumber"),
+      image: number("InstanceNumber"),
+      taken: day ? `${day[3]}.${day[2]}.${day[1]}${time ? ` ${time[1]}:${time[2]}` : ""}` : null,
+      position: number("SliceLocation") ?? (plane && normal ? plane.origin[normal.indexOf(Math.max(...normal))] : null),
+      thickness: number("SliceThickness"),
+      rows: number("Rows") ?? 0,
+      columns: number("Columns") ?? 0,
+    };
+  };
+  // The library lets go of a file's fields while its image is still in use, so
+  // the few numbers the viewer needs are kept from the moment the image arrives.
+  const facts = new Map<string, { scale: RulerScale | null; plane: SlicePlane | null; info: ImageInfo | null }>();
+  const factsOf = (imageId: string) => {
+    const known = facts.get(imageId);
+    if (known || !headerOf(imageId)) return known;
+    const read = { scale: readScale(imageId), plane: readPlane(imageId), info: readInfo(imageId) };
+    facts.set(imageId, read);
+    return read;
+  };
+  core.eventTarget.addEventListener(core.Enums.Events.IMAGE_LOADED, (event: Event) => {
+    const imageId = (event as CustomEvent<{ image?: { imageId?: string } }>).detail?.image?.imageId;
+    if (imageId) factsOf(imageId);
+  });
+  return {
+    core,
+    tools,
+    scaleOf: (imageId) => factsOf(imageId)?.scale ?? null,
+    planeOf: (imageId) => factsOf(imageId)?.plane ?? null,
+    infoOf: (imageId) => factsOf(imageId)?.info ?? null,
+    forgetImages: () => facts.clear(),
+  };
 }
 
 export function loadDicomRuntime(): Promise<DicomRuntime> {

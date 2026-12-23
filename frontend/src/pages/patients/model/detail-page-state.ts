@@ -15,6 +15,7 @@ import {
   canViewPatientAssignmentsSurface,
   canViewPatientCareHistorySurface,
   canViewPatientClinicalProfile,
+  canViewPatientImaging,
   canViewPatientContractsSurface,
   canViewPatientDocumentsSurface,
   canViewPatientFinanceSurface,
@@ -224,6 +225,7 @@ export function derivePatientDetailCapabilities(
   const canViewAssignments = canViewPatientAssignmentsSurface(user);
   const canLoadAssignableStaff = canLoadPatientAssignableStaff(user);
   const canViewClinical = canViewPatientClinicalProfile(user);
+  const canViewImaging = canViewPatientImaging(user);
   const canUseMedicationAi = user?.role === "ceo";
   const canViewDocuments = canViewPatientDocumentsSurface(user);
   const canOpenDocumentsWorkspace = canOpenPatientDocumentsWorkspace(user);
@@ -254,6 +256,7 @@ export function derivePatientDetailCapabilities(
     canViewAssignments,
     canLoadAssignableStaff,
     canViewClinical,
+    canViewImaging,
     canUseMedicationAi,
     canViewDocuments,
     canOpenDocumentsWorkspace,

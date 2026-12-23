@@ -1379,7 +1379,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
             />
           ) : null}
 
-          {activeTab === "imaging" && canViewClinical && id ? (
+          {activeTab === "imaging" && id ? (
             <LazyPatientImagingTab
               patientId={id}
               patientBirthDate={detail.birth_date}

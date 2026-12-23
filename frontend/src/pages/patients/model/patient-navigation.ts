@@ -8,6 +8,7 @@ import {
   canViewPatientContractsSurface,
   canViewPatientDocumentsSurface,
   canViewPatientFinanceSurface,
+  canViewPatientImaging,
   canViewPatientInvoicesSurface,
   canViewPatientOperationalSurface,
 } from "./detail-model";
@@ -131,7 +132,7 @@ export function patientWorkspaceNavigation(
         {
           key: "imaging",
           label: de ? "Bilder" : "Снимки",
-          visible: canClinical,
+          visible: canViewPatientImaging(actor),
         },
         {
           key: "documents",

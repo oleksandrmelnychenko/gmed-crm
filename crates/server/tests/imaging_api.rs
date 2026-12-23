@@ -174,18 +174,17 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
     };
     let (app, pool, admin_id) = (ctx.app, ctx.pool, ctx.admin_id);
     let tag = format!("img-{}", Uuid::new_v4().simple());
-    let manager_id = seed_user(&pool, &tag, "patient_manager").await;
+    let ceo_id = seed_user(&pool, &tag, "ceo").await;
     let outsider_id = seed_user(&pool, &format!("{tag}-out"), "patient_manager").await;
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
-    assign(&pool, patient_id, manager_id, admin_id).await;
-    let manager = bearer(manager_id, "patient_manager");
+    let ceo = bearer(ceo_id, "ceo");
     let base = format!("/api/v1/patients/{patient_id}/imaging");
     let first = dicom_bytes(7);
 
     let (status, stored) = upload(
         &app,
         &format!("{base}/upload"),
-        &manager,
+        &ceo,
         &[
             (&format!("{STUDY_UID}.1.1"), first.clone()),
             (&format!("{STUDY_UID}.1.2"), dicom_bytes(8)),
@@ -200,7 +199,7 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
     let (status, again) = upload(
         &app,
         &format!("{base}/upload"),
-        &manager,
+        &ceo,
         &[
             (&format!("{STUDY_UID}.1.2"), dicom_bytes(8)),
             (&format!("{STUDY_UID}.1.3"), dicom_bytes(9)),
@@ -216,7 +215,7 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
     let (status, refused) = upload(
         &app,
         &format!("{base}/upload"),
-        &manager,
+        &ceo,
         &[(
             &format!("{STUDY_UID}.1.4"),
             b"MZ this is a program, not an image".to_vec(),
@@ -226,7 +225,7 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(refused["error"], "imaging_not_dicom");
 
-    let (status, list) = send_json(&app, "GET", &format!("{base}/studies"), &manager, None).await;
+    let (status, list) = send_json(&app, "GET", &format!("{base}/studies"), &ceo, None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(list["count"], 1);
     assert_eq!(list["items"][0]["instance_count"], 3);
@@ -234,7 +233,7 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
     assert_eq!(list["items"][0]["patient_visible"], false);
 
     let detail_path = format!("{base}/studies/{study_id}");
-    let (status, detail) = send_json(&app, "GET", &detail_path, &manager, None).await;
+    let (status, detail) = send_json(&app, "GET", &detail_path, &ceo, None).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
     let instance_ids = detail["series"][0]["instance_ids"].as_array().unwrap();
     assert_eq!(instance_ids.len(), 3);
@@ -242,7 +241,7 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
         "/api/v1/imaging/instances/{}/file",
         instance_ids[0].as_str().unwrap()
     );
-    let (status, bytes) = send(&app, "GET", &file_path, &manager, None).await;
+    let (status, bytes) = send(&app, "GET", &file_path, &ceo, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         bytes, first,
@@ -269,8 +268,10 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
     .unwrap();
     assert_eq!(opened, 1);
 
-    // Roles without the clinical record: assigned or not, they get nothing.
+    // The images are for the CEO alone: assigned or not, nobody else gets them.
     for role in [
+        "patient_manager",
+        "ceo_assistant",
         "interpreter",
         "teamlead_interpreter",
         "sales",
@@ -342,7 +343,7 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
         &app,
         "POST",
         &format!("{detail_path}/patient-visibility"),
-        &manager,
+        &ceo,
         Some(json!({ "visible": true })),
     )
     .await;
@@ -373,13 +374,13 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
         &app,
         "POST",
         &format!("{detail_path}/delete"),
-        &manager,
+        &ceo,
         Some(json!({})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{deleted}");
     assert!(!std::path::Path::new(&format!("uploads/documents/imaging/{storage_key}")).exists());
-    let (status, _) = send(&app, "GET", &file_path, &manager, None).await;
+    let (status, _) = send(&app, "GET", &file_path, &ceo, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // The viewer's image requests are not written to the audit log one by one. The rows
@@ -392,7 +393,7 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
                  WHERE action = 'http_request' AND user_id = $1
                    AND context->>'route' LIKE '%/imaging/studies/%/delete'",
             )
-            .bind(manager_id)
+            .bind(ceo_id)
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -405,7 +406,7 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
          WHERE action = 'http_request' AND (context->>'status')::int < 400
            AND user_id = ANY($1) AND context->>'route' LIKE '%/imaging/instances/%'",
     )
-    .bind(vec![manager_id, patient_user_id])
+    .bind(vec![ceo_id, patient_user_id])
     .fetch_one(&pool)
     .await
     .unwrap();
@@ -449,7 +450,7 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
     let (status, staff_again) = upload(
         &app,
         &format!("{base}/upload"),
-        &manager,
+        &ceo,
         &[(&format!("{STUDY_UID}.1.7"), dicom_bytes(3))],
     )
     .await;
@@ -457,7 +458,7 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
     assert_eq!(staff_again["stored"], 1);
     let staff_study_id = staff_again["study_id"].as_str().unwrap().to_string();
     assert_ne!(staff_study_id, own_study_id);
-    let (_, list) = send_json(&app, "GET", &format!("{base}/studies"), &manager, None).await;
+    let (_, list) = send_json(&app, "GET", &format!("{base}/studies"), &ceo, None).await;
     assert_eq!(list["count"], 2);
     let (_, own) = send_json(&app, "GET", "/api/v1/me/imaging/studies", &patient, None).await;
     assert_eq!(

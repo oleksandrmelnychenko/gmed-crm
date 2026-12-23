@@ -35,6 +35,7 @@ type PatientDetailTabCapabilities = {
   canViewAppointments: boolean;
   canViewAssignments: boolean;
   canViewClinical: boolean;
+  canViewImaging: boolean;
   canUseMedicationAi: boolean;
   canViewDocuments: boolean;
   canViewContracts: boolean;
@@ -72,6 +73,7 @@ export function usePatientDetailPageState({
     canViewAppointments,
     canViewAssignments,
     canViewClinical,
+    canViewImaging,
     canUseMedicationAi,
     canViewDocuments,
     canViewContracts,
@@ -86,6 +88,7 @@ export function usePatientDetailPageState({
     canViewAppointments,
     canViewAssignments,
     canViewClinical,
+    canViewImaging,
     canUseMedicationAi,
     canViewDocuments,
     canViewContracts,
