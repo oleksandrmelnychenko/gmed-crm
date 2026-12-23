@@ -47,6 +47,9 @@ const MAX_STUDY_INSTANCES: i64 = 20_000;
 /// Images share the disk with everything else until they get a volume of their own;
 /// past this total new uploads are refused instead of filling the disk.
 const DEFAULT_STORAGE_LIMIT_GB: i64 = 100;
+/// No film is longer; a larger number is a damaged or made-up file.
+const MAX_FRAMES: i32 = 20_000;
+const FRAME_COUNT_PARALLEL: usize = 8;
 const DICOM_MAGIC_OFFSET: usize = 128;
 const AUDIT_ENTITY: &str = "clinical_record";
 
@@ -321,49 +324,63 @@ fn frame_count(bytes: &[u8]) -> i32 {
             .and_then(|value| std::str::from_utf8(value).ok())
             .and_then(|value| value.trim_matches([' ', '\0']).parse::<i32>().ok());
         if let Some(frames) = frames.filter(|frames| *frames > 0) {
-            return frames;
+            let possible = i32::try_from(bytes.len()).unwrap_or(i32::MAX);
+            return frames.min(MAX_FRAMES).min(possible);
         }
     }
     1
 }
 
-/// Files stored before frames were counted, of the kinds that can be films.
-async fn count_missing_frames(state: &AppState, study_id: Uuid) -> Result<(), sqlx::Error> {
+/// Counts the pictures of files stored before that was done: of one study when it is
+/// opened, of all of them once after the update. An unreadable file stays uncounted.
+async fn count_missing_frames(
+    pool: &sqlx::PgPool,
+    study_id: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
     let missing: Vec<(Uuid, String)> = sqlx::query_as(
-        r#"SELECT i.id, i.storage_key
-           FROM imaging_instances i
-           JOIN imaging_series se ON se.id = i.series_id
-           WHERE i.study_id = $1 AND i.frame_count IS NULL
-             AND COALESCE(se.modality, '') NOT IN ('CT', 'MR', 'CR', 'DX', 'PT')
-           LIMIT 200"#,
+        r#"SELECT id, storage_key FROM imaging_instances
+           WHERE frame_count IS NULL AND ($1::uuid IS NULL OR study_id = $1)
+           ORDER BY study_id, id"#,
     )
     .bind(study_id)
-    .fetch_all(&state.db)
+    .fetch_all(pool)
     .await?;
-    for (id, storage_key) in missing {
-        let Some(path) = imaging_path(&storage_key) else {
-            continue;
-        };
-        let Ok(sealed) = tokio::fs::read(&path).await else {
-            continue;
-        };
-        let frames = tokio::task::spawn_blocking(move || {
-            open_document_bytes(sealed)
-                .ok()
-                .map(|bytes| frame_count(&bytes))
-        })
-        .await
-        .ok()
-        .flatten();
-        if let Some(frames) = frames {
-            sqlx::query("UPDATE imaging_instances SET frame_count = $2 WHERE id = $1")
-                .bind(id)
-                .bind(frames)
-                .execute(&state.db)
-                .await?;
+    for chunk in missing.chunks(FRAME_COUNT_PARALLEL) {
+        let mut readers = tokio::task::JoinSet::new();
+        for (id, storage_key) in chunk.iter().cloned() {
+            readers.spawn_blocking(move || {
+                let path = imaging_path(&storage_key)?;
+                let sealed = std::fs::read(path).ok()?;
+                let bytes = open_document_bytes(sealed).ok()?;
+                Some((id, frame_count(&bytes)))
+            });
         }
+        let (mut ids, mut frames) = (Vec::new(), Vec::new());
+        while let Some(read) = readers.join_next().await {
+            if let Ok(Some((id, count))) = read {
+                ids.push(id);
+                frames.push(count);
+            }
+        }
+        sqlx::query(
+            r#"UPDATE imaging_instances i SET frame_count = counted.frames
+               FROM UNNEST($1::uuid[], $2::int[]) AS counted(id, frames)
+               WHERE i.id = counted.id"#,
+        )
+        .bind(&ids)
+        .bind(&frames)
+        .execute(pool)
+        .await?;
     }
     Ok(())
+}
+
+pub fn spawn_frame_count(state: AppState) {
+    tokio::spawn(async move {
+        if let Err(error) = count_missing_frames(&state.db, None).await {
+            tracing::warn!(%error, "count the frames of stored images");
+        }
+    });
 }
 
 fn storage_limit_bytes() -> i64 {
@@ -815,7 +832,7 @@ async fn study_detail(
     .map_err(|error| internal(error, "load imaging study"))?
     .ok_or_else(|| err(StatusCode::NOT_FOUND, "Study not found"))?;
 
-    if let Err(error) = count_missing_frames(state, study_id).await {
+    if let Err(error) = count_missing_frames(&state.db, Some(study_id)).await {
         tracing::warn!(%error, %study_id, "count the frames of stored images");
     }
     let rows = sqlx::query(
@@ -1154,6 +1171,8 @@ mod tests {
             1
         );
         assert_eq!(frame_count(b"short"), 1);
+        // No more pictures than the file has bytes.
+        assert!(frame_count(&file(b"\x28\x00\x08\x00IS\x0A\x002000000000")) < 200);
     }
 
     #[test]

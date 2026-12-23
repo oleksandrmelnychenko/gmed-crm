@@ -10,7 +10,7 @@ import { loadDicomRuntime, type DicomRuntime } from "./cornerstone-runtime";
 import { lengthInMillimetres, lengthText, scaleBarOf } from "./ruler-scale";
 import { crossingOf, distanceTo, sideOf, sliceAfterMove, sliceAtSamePlace, sliceThrough, type Place, type SlicePlane, type Vector } from "./slice-geometry";
 import { preloadStack } from "./stack-preload";
-import type { DicomViewerSeries, DicomViewerText, PrimaryTool } from "./viewer-types";
+import type { DicomViewerSeries, DicomViewerText, PrimaryTool, ShownImage } from "./viewer-types";
 
 type StackViewport = InstanceType<DicomRuntime["core"]["StackViewport"]>;
 
@@ -106,13 +106,21 @@ let openSessions = 0;
 // surfaces of the others with it.
 let engine: InstanceType<DicomRuntime["core"]["RenderingEngine"]> | null = null;
 
+/** Fits the image into its window without turning it back: that would swap left and right. */
+function refit(viewport: StackViewport) {
+  const { rotation = 0, flipHorizontal = false } = viewport.getViewPresentation();
+  viewport.resetCamera();
+  mirror(viewport, flipHorizontal);
+  viewport.setViewPresentation({ rotation });
+}
+
 /** An image that filled its window fills the new size too; an enlarged one stays as it is. */
 function resizeWindows() {
   if (!engine) return;
   const fitted = (engine.getViewports() as StackViewport[]).filter((viewport) => Math.abs(viewport.getZoom() - 1) < 0.01);
   engine.resize(true, true);
   for (const viewport of fitted) {
-    viewport.resetCamera();
+    refit(viewport);
     viewport.render();
   }
 }
@@ -203,7 +211,6 @@ async function startSession(stage: HTMLDivElement, text: DicomViewerText): Promi
   const runtime = await loadDicomRuntime();
   const { core, tools } = runtime;
   sessionCounter += 1;
-  openSessions += 1;
   const element = document.createElement("div");
   element.style.position = "absolute";
   element.style.inset = "0";
@@ -262,11 +269,18 @@ async function startSession(stage: HTMLDivElement, text: DicomViewerText): Promi
       // Lines are a pointing aid of this moment: nothing of them is kept.
       tools.annotation.state.removeAllAnnotations();
       // Decoded images are medical data: do not keep them in memory after closing.
-      core.cache.purgeCache();
-      runtime.forgetImages();
+      const release = () => {
+        if (openSessions > 0) return;
+        core.cache.purgeCache();
+        runtime.forgetImages();
+      };
+      release();
+      // Images that were still on their way arrive after closing.
+      window.setTimeout(release, 5_000);
     },
   };
   bindPrimaryTool(session, "pan");
+  openSessions += 1;
   return session;
 }
 
@@ -280,8 +294,7 @@ export function DicomPane({
   linked,
   toolbar,
   primaryTool,
-  otherImageId,
-  otherSeriesId,
+  other,
   place,
   onPlace,
   onPrimaryTool,
@@ -300,14 +313,16 @@ export function DicomPane({
   /** Where the tools of the chosen window are shown. */
   toolbar: HTMLElement | null;
   primaryTool: PrimaryTool;
-  otherImageId: string | null;
-  otherSeriesId: string | null;
+  /** What the chosen window shows, for the ones beside it. */
+  other: ShownImage | null;
   place: Place | null;
   onPlace: (place: Place) => void;
   onPrimaryTool: (tool: PrimaryTool) => void;
   onActivate: () => void;
-  onShown: (imageId: string) => void;
+  onShown: (shown: ShownImage) => void;
 }) {
+  const otherImageId = other?.imageId ?? null;
+  const otherSeriesId = other?.seriesId ?? null;
   const stageRef = useRef<HTMLDivElement | null>(null);
   const sessionRef = useRef<ViewerSession | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
@@ -328,6 +343,10 @@ export function DicomPane({
   const textRef = useRef(text);
   const otherRef = useRef(otherImageId);
   const placeRef = useRef(place);
+  const seriesRef = useRef(activeSeries);
+  useEffect(() => {
+    seriesRef.current = activeSeries;
+  }, [activeSeries]);
   const onShownRef = useRef(onShown);
   useEffect(() => {
     onShownRef.current = onShown;
@@ -343,12 +362,13 @@ export function DicomPane({
     const session = sessionRef.current;
     if (!session) return;
     const imageId = session.viewport.getCurrentImageId();
-    if (!imageId) return;
+    // The last picture of the series before may still arrive.
+    if (!imageId || !seriesRef.current.imageIds.includes(imageId)) return;
     setHasScale(session.runtime.scaleOf(imageId) !== null);
     setLineCount(linesOf(session).length);
     setInfo(session.runtime.infoOf(imageId));
     refreshMarks();
-    onShownRef.current(imageId);
+    onShownRef.current({ seriesId: seriesRef.current.id, imageId });
   }, [refreshMarks]);
 
   useEffect(() => {
@@ -359,7 +379,9 @@ export function DicomPane({
   // The newest image asked for: while one is loading, the ones passed over are not queued.
   const targetRef = useRef(0);
   const movingRef = useRef(false);
-  const followedRef = useRef<{ series: string; plane: SlicePlane } | null>(null);
+  // Where both windows stood when they were linked, for series without common coordinates.
+  const anchorRef = useRef<{ leader: string; from: SlicePlane; own: SlicePlane } | null>(null);
+  const handledPlaceRef = useRef<Place | null>(null);
 
   // An image without a scale cannot be measured: the ruler rests there.
   const activeTool = (primaryTool === "ruler" && !hasScale) || (primaryTool === "point" && !compared) ? "pan" : primaryTool;
@@ -467,13 +489,16 @@ export function DicomPane({
       () => {
         if (cancelled) return;
         setWaiting(false);
-        mirror(session.viewport, false);
-        session.viewport.setViewPresentation({ rotation: 0 });
-        session.viewport.resetCamera();
-        resetLook(session);
-        session.viewport.render();
-        setZoom(session.viewport.getZoom());
-        imageShown();
+        if (session.viewport.getImageData()) {
+          mirror(session.viewport, false);
+          session.viewport.setViewPresentation({ rotation: 0 });
+          session.viewport.resetCamera();
+          resetLook(session);
+          session.viewport.render();
+          setZoom(session.viewport.getZoom());
+        }
+        if (session.runtime.core.cache.getImage(activeImageIds[0])) imageShown();
+        else setImageFailed(true);
         stopPreload = preloadStack(session.runtime.core, activeImageIds, () => targetRef.current, setLoadedCount);
       },
       () => {
@@ -507,6 +532,8 @@ export function DicomPane({
       while (shown !== targetRef.current && sessionRef.current === session) {
         shown = targetRef.current;
         await session.viewport.setImageIdIndex(shown).catch(() => undefined);
+        // The library keeps the picture before when one cannot be loaded.
+        if (shown === targetRef.current) setImageFailed(!session.runtime.core.cache.getImage(seriesRef.current.imageIds[shown]));
       }
     } finally {
       window.clearTimeout(spinner);
@@ -515,30 +542,43 @@ export function DicomPane({
     }
   }, [imageCount]);
 
+  // While slices are still loading only a sure match counts; afterwards the nearest one
+  // does, unless this series does not reach there at all.
+  const thickness = info?.thickness ?? 4;
+  const reach = loadedCount >= imageCount ? Math.max(10, thickness * 1.5) : thickness * 0.6;
+
   // The window that is not being used goes to the same place in the body.
   useEffect(() => {
     const session = sessionRef.current;
     if (!linked || active || !otherImageId || !session || status !== "ready") return;
     const there = session.runtime.planeOf(otherImageId);
-    const before = followedRef.current;
-    followedRef.current = there && otherSeriesId ? { series: otherSeriesId, plane: there } : null;
-    if (!there) return;
+    if (!there || !otherSeriesId) return;
     const planes = activeImageIds.map((id) => session.runtime.planeOf(id));
-    const index = sliceAtSamePlace(planes, there)
-      ?? (before && before.series === otherSeriesId ? sliceAfterMove(planes, targetRef.current, before.plane, there) : null);
-    if (index !== null && index !== targetRef.current) void showImage(index);
-  }, [active, activeImageIds, linked, otherImageId, otherSeriesId, showImage, status]);
+    let found = sliceAtSamePlace(planes, there);
+    if (!found) {
+      const own = planes[targetRef.current];
+      const anchor = anchorRef.current;
+      if (!anchor || anchor.leader !== otherSeriesId) {
+        anchorRef.current = own ? { leader: otherSeriesId, from: there, own } : null;
+        return;
+      }
+      found = sliceAfterMove(planes, anchor.own, anchor.from, there);
+    }
+    if (found && found.distance <= reach && found.index !== targetRef.current) void showImage(found.index);
+  }, [active, activeImageIds, linked, loadedCount, otherImageId, otherSeriesId, reach, showImage, status]);
   useEffect(() => {
-    if (active || !linked) followedRef.current = null;
-  }, [active, linked]);
+    anchorRef.current = null;
+  }, [active, activeImageIds, linked]);
 
   // Somebody points at a place in another window: this one opens the slice through it.
   useEffect(() => {
     const session = sessionRef.current;
-    if (active || !place || !session || status !== "ready") return;
-    const index = sliceThrough(activeImageIds.map((id) => session.runtime.planeOf(id)), place);
-    if (index !== null && index !== targetRef.current) void showImage(index);
-  }, [active, activeImageIds, place, showImage, status]);
+    if (!place || !session || status !== "ready" || handledPlaceRef.current === place) return;
+    const found = active ? null : sliceThrough(activeImageIds.map((id) => session.runtime.planeOf(id)), place);
+    // A place is opened once: later scrolling is not taken back to it.
+    if (active || loadedCount >= imageCount || (found && found.distance <= reach)) handledPlaceRef.current = place;
+    if (found && found.distance <= reach && found.index !== targetRef.current) void showImage(found.index);
+  }, [active, activeImageIds, imageCount, loadedCount, place, reach, showImage, status]);
 
   // The wheel turns the pages of a series; with Ctrl, with the zoom tool or on a single
   // image it zooms towards the pointer.
@@ -651,7 +691,7 @@ export function DicomPane({
     setFlipped(!flipHorizontal);
   });
 
-  const fit = () => withViewport((viewport) => viewport.resetCamera());
+  const fit = () => withViewport(refit);
 
   const choosePreset = (next: WindowPreset) => withViewport((viewport, session) => {
     const { invert } = viewport.getProperties();
@@ -677,7 +717,7 @@ export function DicomPane({
   /** What is on the screen, with the lines drawn on it, as a picture file. */
   const savePicture = async () => {
     const session = sessionRef.current;
-    if (!session || status !== "ready") return;
+    if (!session || status !== "ready" || imageFailed) return;
     const source = session.viewport.getCanvas();
     const picture = document.createElement("canvas");
     picture.width = source.width;
@@ -864,6 +904,8 @@ export function DicomPane({
               }
             }}
           />
+          {/* Never the picture before under the name of this one. */}
+          {imageFailed ? <div className="pointer-events-none absolute inset-0 bg-black" data-testid="dicom-image-missing" /> : null}
           <p className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded bg-amber-400 px-2 py-0.5 text-xs font-semibold text-black">
             {text.notForDiagnosis}
           </p>

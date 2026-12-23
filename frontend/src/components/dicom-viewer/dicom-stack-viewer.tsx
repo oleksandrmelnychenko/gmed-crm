@@ -9,11 +9,54 @@ import { loadDicomRuntime } from "./cornerstone-runtime";
 import { DicomDocument } from "./dicom-document";
 import { DicomPane } from "./dicom-pane";
 import type { Place } from "./slice-geometry";
-import type { DicomViewerSeries, DicomViewerStudy, DicomViewerText, PrimaryTool } from "./viewer-types";
+import type { DicomViewerSeries, DicomViewerStudy, DicomViewerText, PrimaryTool, ShownImage } from "./viewer-types";
 
 export type { DicomViewerSeries, DicomViewerText } from "./viewer-types";
 
 const MAX_WINDOWS = 3;
+
+const THUMBNAIL = 112;
+
+interface ThumbnailSource {
+  rows: number;
+  columns: number;
+  slope: number;
+  intercept: number;
+  windowCenter: number | number[];
+  windowWidth: number | number[];
+  invert: boolean;
+  getPixelData: () => ArrayLike<number>;
+}
+
+/** Drawn here from the loaded image: the library's own way changes the image for the viewer. */
+function drawThumbnail(canvas: HTMLCanvasElement, image: ThumbnailSource) {
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  const pixels = image.getPixelData();
+  const samples = Math.max(1, Math.round(pixels.length / (image.rows * image.columns)));
+  const first = (value: number | number[]) => (Array.isArray(value) ? value[0] : value);
+  const width = first(image.windowWidth) || 256;
+  const low = (first(image.windowCenter) ?? 128) - width / 2;
+  const picture = context.createImageData(THUMBNAIL, THUMBNAIL);
+  const step = Math.max(image.rows, image.columns) / THUMBNAIL;
+  const [left, top] = [(THUMBNAIL - image.columns / step) / 2, (THUMBNAIL - image.rows / step) / 2];
+  for (let y = 0; y < THUMBNAIL; y += 1) {
+    for (let x = 0; x < THUMBNAIL; x += 1) {
+      const [column, row] = [Math.floor((x - left) * step), Math.floor((y - top) * step)];
+      const to = (y * THUMBNAIL + x) * 4;
+      picture.data[to + 3] = 255;
+      if (column < 0 || row < 0 || column >= image.columns || row >= image.rows) continue;
+      const from = (row * image.columns + column) * samples;
+      for (let channel = 0; channel < 3; channel += 1) {
+        const value = samples >= 3
+          ? pixels[from + channel]
+          : ((pixels[from] * image.slope + image.intercept - low) / width) * 255;
+        picture.data[to + channel] = image.invert ? 255 - value : value;
+      }
+    }
+  }
+  context.putImageData(picture, 0, 0);
+}
 
 /** The middle image of a series, small. */
 function SeriesThumbnail({ imageId }: { imageId: string }) {
@@ -23,18 +66,16 @@ function SeriesThumbnail({ imageId }: { imageId: string }) {
     if (!canvas) return;
     let closed = false;
     void loadDicomRuntime()
-      .then(({ core }) => (closed ? undefined : core.utilities.loadImageToCanvas({ canvas, imageId, thumbnail: true, useCPURendering: true })))
-      .then(() => {
-        // The library fixes the size of the element; the layout decides here.
-        canvas.style.width = "";
-        canvas.style.height = "";
+      .then(({ core }) => core.imageLoader.loadAndCacheImage(imageId))
+      .then((image) => {
+        if (!closed) drawThumbnail(canvas, image);
       })
       .catch(() => undefined);
     return () => {
       closed = true;
     };
   }, [imageId]);
-  return <canvas ref={canvasRef} aria-hidden className="size-14 shrink-0 rounded bg-black object-contain" />;
+  return <canvas ref={canvasRef} aria-hidden width={THUMBNAIL} height={THUMBNAIL} className="size-14 shrink-0 rounded bg-black" />;
 }
 
 export function DicomStackViewer({
@@ -65,9 +106,9 @@ export function DicomStackViewer({
   const [linked, setLinked] = useState(true);
   const [active, setActive] = useState(0);
   const [primaryTool, setPrimaryTool] = useState<PrimaryTool>("pan");
-  const [shown, setShown] = useState<(string | null)[]>([]);
-  const showIn = useMemo(() => Array.from({ length: MAX_WINDOWS }, (_, index) => (imageId: string) =>
-    setShown((current) => Array.from({ length: MAX_WINDOWS }, (_, at) => (at === index ? imageId : current[at] ?? null)))), []);
+  const [shown, setShown] = useState<(ShownImage | null)[]>([]);
+  const showIn = useMemo(() => Array.from({ length: MAX_WINDOWS }, (_, index) => (image: ShownImage) =>
+    setShown((current) => Array.from({ length: MAX_WINDOWS }, (_, at) => (at === index ? image : current[at] ?? null)))), []);
 
   const comparing = windows.length > 1;
   const seriesOf = (id: string) => series.find((item) => item.id === id) ?? series[0];
@@ -215,8 +256,7 @@ export function DicomStackViewer({
               linked={comparing && linked}
               toolbar={toolbar}
               primaryTool={primaryTool}
-              otherImageId={index === active || seriesOf(windows[active]).documentUrl ? null : shown[active] ?? null}
-              otherSeriesId={index === active ? null : windows[active]}
+              other={index !== active && shown[active]?.seriesId === windows[active] ? shown[active] : null}
               place={place}
               onPlace={setPlace}
               onPrimaryTool={setPrimaryTool}

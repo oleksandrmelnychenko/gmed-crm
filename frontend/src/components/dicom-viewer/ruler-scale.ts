@@ -29,6 +29,9 @@ export interface ScaleHeader {
   ImageType?: unknown;
   PixelSpacing?: unknown;
   ImagerPixelSpacing?: unknown;
+  EstimatedRadiographicMagnificationFactor?: unknown;
+  DistanceSourceToDetector?: unknown;
+  DistanceSourceToPatient?: unknown;
   SequenceOfUltrasoundRegions?: unknown;
 }
 
@@ -36,12 +39,21 @@ const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : valu
 
 const SLICES = new Set(["CT", "MR", "PT", "NM"]);
 const PROJECTIONS = new Set(["CR", "DX", "MG", "RF", "XA", "RG", "IO", "PX"]);
+const FAR_FROM_DETECTOR = new Set(["XA", "RF"]);
 const CENTIMETRES = 3;
 
 /** The distance of the rows comes first in the file. */
 function spacingOf(value: unknown): [number, number] | null {
   const [rows, columns] = list(value).map(Number);
   return rows > 0 && columns > 0 ? [rows, columns] : null;
+}
+
+/** How much larger the body is on the detector than it is, where the file says so. */
+function magnificationOf(header: ScaleHeader): number | null {
+  const stated = Number(header.EstimatedRadiographicMagnificationFactor);
+  if (stated >= 1) return stated;
+  const ratio = Number(header.DistanceSourceToDetector) / Number(header.DistanceSourceToPatient);
+  return Number.isFinite(ratio) && ratio >= 1 ? ratio : null;
 }
 
 export function rulerScaleOf(header: ScaleHeader): RulerScale | null {
@@ -54,8 +66,16 @@ export function rulerScaleOf(header: ScaleHeader): RulerScale | null {
     return { x: spacing[1], y: spacing[0], approximate: overview };
   }
   if (PROJECTIONS.has(modality)) {
-    const detector = spacing ?? spacingOf(header.ImagerPixelSpacing);
-    return detector ? { x: detector[1], y: detector[0], approximate: true } : null;
+    const detector = spacingOf(header.ImagerPixelSpacing);
+    // A spacing of its own is already meant for the body; the detector's is not.
+    if (spacing && !(detector && spacing[0] === detector[0] && spacing[1] === detector[1])) {
+      return { x: spacing[1], y: spacing[0], approximate: true };
+    }
+    if (!detector) return null;
+    const magnification = magnificationOf(header);
+    // Film X-rays stand far from the tube and enlarge by up to half or more.
+    if (magnification === null && FAR_FROM_DETECTOR.has(modality)) return null;
+    return { x: detector[1] / (magnification ?? 1), y: detector[0] / (magnification ?? 1), approximate: true };
   }
   if (modality === "US") {
     const regions = list(header.SequenceOfUltrasoundRegions)

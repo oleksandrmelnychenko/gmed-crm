@@ -20,19 +20,22 @@ describe("slice geometry", () => {
   });
 
   it("finds the slice at the same height in a parallel series only", () => {
-    expect(sliceAtSamePlace([axial(0), null, axial(8), axial(20)], axial(11))).toBe(2);
+    expect(sliceAtSamePlace([axial(0), null, axial(8), axial(20)], axial(11))).toEqual({ index: 2, distance: 3 });
     expect(sliceAtSamePlace([axial(0)], sagittal)).toBeNull();
   });
 
   it("moves a parallel series of another day by the same distance", () => {
     const later = [0, 5, 10, 15, 20].map((z) => axial(z + 300, "later"));
-    expect(sliceAfterMove(later, 1, axial(40), axial(52))).toBe(3);
-    expect(sliceAfterMove(later, 1, axial(40), sagittal)).toBeNull();
+    expect(sliceAfterMove(later, later[1], axial(40), axial(52))?.index).toBe(3);
+    expect(sliceAfterMove(later, later[1], axial(40), sagittal)).toBeNull();
+    // One millimetre at a time: the thick series follows when the sum reaches it.
+    const steps = [41, 42, 43, 44, 45, 46].map((z) => sliceAfterMove(later, later[1], axial(40), axial(z))?.index);
+    expect(steps).toEqual([1, 1, 2, 2, 2, 2]);
   });
 
   it("finds a place in the body in another direction of slices", () => {
     const place = { frame: "f", point: [10, 0, 31] as const };
-    expect(sliceThrough([axial(0), axial(30), axial(60)], place)).toBe(1);
+    expect(sliceThrough([axial(0), axial(30), axial(60)], place)).toEqual({ index: 1, distance: 1 });
     expect(distanceTo(axial(30), place)).toBeCloseTo(1);
     expect(distanceTo(sagittal, place)).toBeCloseTo(0);
     expect(sliceThrough([axial(30, "other")], place)).toBeNull();

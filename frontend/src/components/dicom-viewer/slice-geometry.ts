@@ -44,18 +44,33 @@ export function crossingOf(shown: SlicePlane, other: SlicePlane): [Vector, Vecto
   return points.length === 2 ? [points[0], points[1]] : null;
 }
 
-/** The slice of a parallel series that lies at the same height; null when there is none. */
-export function sliceAtSamePlace(planes: readonly (SlicePlane | null)[], target: SlicePlane): number | null {
+/** A slice and how many millimetres it lies from what was looked for. */
+export interface FoundSlice {
+  index: number;
+  distance: number;
+}
+
+function nearest(count: number, away: (index: number) => number | null): FoundSlice | null {
+  let best: FoundSlice | null = null;
+  for (let index = 0; index < count; index += 1) {
+    const distance = away(index);
+    if (distance !== null && (!best || distance < best.distance)) best = { index, distance };
+  }
+  return best;
+}
+
+/**
+ * The slice of a parallel series that lies at the same height. Slices that are not
+ * loaded yet are unknown (null): the caller judges by the distance.
+ */
+export function sliceAtSamePlace(planes: readonly (SlicePlane | null)[], target: SlicePlane): FoundSlice | null {
   const normal = normalOf(target);
   const level = dot(normal, target.origin);
-  let best: number | null = null;
-  let distance = Infinity;
-  planes.forEach((plane, index) => {
-    if (!plane || plane.frame !== target.frame || Math.abs(dot(normal, normalOf(plane))) < 0.95) return;
-    const away = Math.abs(dot(normal, plane.origin) - level);
-    if (away < distance) [best, distance] = [index, away];
+  return nearest(planes.length, (index) => {
+    const plane = planes[index];
+    if (!plane || plane.frame !== target.frame || Math.abs(dot(normal, normalOf(plane))) < 0.95) return null;
+    return Math.abs(dot(normal, plane.origin) - level);
   });
-  return best;
 }
 
 /** The side of the body a direction points to, as on every scanner: R L, A P, H F. */
@@ -69,27 +84,24 @@ export function sideOf(direction: Vector): string {
 
 /**
  * After a parallel series moved from one slice to another: the slice of this series
- * that lies as much further. For examinations of different days, whose coordinates
+ * that lies as much further from where it was then (`own`). Both starting points stay
+ * the same while scrolling, so small steps are not lost to rounding. For examinations of different days, whose coordinates
  * do not match but whose slices run the same way.
  */
 export function sliceAfterMove(
   planes: readonly (SlicePlane | null)[],
-  current: number,
+  own: SlicePlane,
   from: SlicePlane,
   to: SlicePlane,
-): number | null {
-  const own = planes[current];
+): FoundSlice | null {
   const normal = normalOf(to);
-  if (!own || Math.abs(dot(normal, normalOf(from))) < 0.95 || Math.abs(dot(normal, normalOf(own))) < 0.95) return null;
+  if (Math.abs(dot(normal, normalOf(from))) < 0.95 || Math.abs(dot(normal, normalOf(own))) < 0.95) return null;
   const level = dot(normal, own.origin) + dot(normal, to.origin) - dot(normal, from.origin);
-  let best: number | null = null;
-  let distance = Infinity;
-  planes.forEach((plane, index) => {
-    if (!plane || Math.abs(dot(normal, normalOf(plane))) < 0.95) return;
-    const away = Math.abs(dot(normal, plane.origin) - level);
-    if (away < distance) [best, distance] = [index, away];
+  return nearest(planes.length, (index) => {
+    const plane = planes[index];
+    if (!plane || Math.abs(dot(normal, normalOf(plane))) < 0.95) return null;
+    return Math.abs(dot(normal, plane.origin) - level);
   });
-  return best;
 }
 
 export interface Place {
@@ -107,12 +119,9 @@ export function distanceTo(plane: SlicePlane, place: Place): number | null {
 }
 
 /** The slice that runs closest to a place in the body. */
-export function sliceThrough(planes: readonly (SlicePlane | null)[], place: Place): number | null {
-  let best: number | null = null;
-  let distance = Infinity;
-  planes.forEach((plane, index) => {
-    const away = plane && distanceTo(plane, place);
-    if (away !== null && away < distance) [best, distance] = [index, away];
+export function sliceThrough(planes: readonly (SlicePlane | null)[], place: Place): FoundSlice | null {
+  return nearest(planes.length, (index) => {
+    const plane = planes[index];
+    return plane && distanceTo(plane, place);
   });
-  return best;
 }

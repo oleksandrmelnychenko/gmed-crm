@@ -43,12 +43,16 @@ export function setDicomRequestHeaders(provider: HeaderProvider) {
 }
 
 async function initialise(): Promise<DicomRuntime> {
-  const [core, tools, loader] = await Promise.all([
+  const [core, tools, loader, { Enums, utilities }] = await Promise.all([
     import("@cornerstonejs/core"),
     import("@cornerstonejs/tools"),
     import("@cornerstonejs/dicom-image-loader"),
+    import("@cornerstonejs/metadata"),
   ]);
   await core.init();
+  // The loader keeps every file it read, pictures included, until told otherwise.
+  const releaseFiles = (imageId?: string) =>
+    utilities.clearTypedCacheData(Enums.MetadataModules.NATURALIZED, imageId);
   // Decoded images of one long series; the library's own limit is larger than a phone has.
   core.cache.setMaxCacheSize((navigator.maxTouchPoints > 0 && window.innerWidth < 1024 ? 384 : 1024) * 1024 * 1024);
   loader.init({
@@ -140,13 +144,21 @@ async function initialise(): Promise<DicomRuntime> {
     const imageId = (event as CustomEvent<{ image?: { imageId?: string } }>).detail?.image?.imageId;
     if (imageId) factsOf(imageId);
   });
+  core.eventTarget.addEventListener(core.Enums.Events.IMAGE_CACHE_IMAGE_REMOVED, (event: Event) => {
+    const imageId = (event as CustomEvent<{ imageId?: string }>).detail?.imageId;
+    // The pictures of a film share one file.
+    if (imageId && !imageId.includes("frame=")) releaseFiles(imageId);
+  });
   return {
     core,
     tools,
     scaleOf: (imageId) => factsOf(imageId)?.scale ?? null,
     planeOf: (imageId) => factsOf(imageId)?.plane ?? null,
     infoOf: (imageId) => factsOf(imageId)?.info ?? null,
-    forgetImages: () => facts.clear(),
+    forgetImages: () => {
+      facts.clear();
+      releaseFiles();
+    },
   };
 }
 

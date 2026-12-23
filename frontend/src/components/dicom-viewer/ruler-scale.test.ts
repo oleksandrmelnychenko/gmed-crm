@@ -24,6 +24,14 @@ describe("ruler scale", () => {
     expect(rulerScaleOf(header("DX", { ImagerPixelSpacing: [0.2, 0.2] }))).toEqual({ x: 0.2, y: 0.2, approximate: true });
   });
 
+  it("takes the magnification of an X-ray out where the file states it", () => {
+    const at = { ImagerPixelSpacing: [0.3, 0.3], DistanceSourceToDetector: 1200, DistanceSourceToPatient: 800 };
+    expect(rulerScaleOf(header("XA", at))?.x).toBeCloseTo(0.2);
+    expect(rulerScaleOf(header("MG", { ImagerPixelSpacing: [0.18, 0.18], EstimatedRadiographicMagnificationFactor: 1.8 }))?.x).toBeCloseTo(0.1);
+    expect(rulerScaleOf(header("XA", { ImagerPixelSpacing: [0.3, 0.3] }))).toBeNull();
+    expect(rulerScaleOf(header("DX", { ...at, PixelSpacing: [0.25, 0.25] }))?.x).toBe(0.25);
+  });
+
   it("gives no length where the file states no meaningful scale", () => {
     expect(rulerScaleOf(header("CT"))).toBeNull();
     expect(rulerScaleOf(header("DX"))).toBeNull();

@@ -4,6 +4,8 @@ import type { DicomViewerSeries } from "./viewer-types";
 /** A report as PDF that the clinic put on the disc among the images. */
 export const DOCUMENT_MODALITY = "DOC";
 
+const MAX_FRAMES = 20_000;
+
 export interface SeriesNames {
   series: string;
   images: string;
@@ -34,7 +36,7 @@ export function seriesOfStudy(
     }
     const imageId = (id: string) => `wadouri:${urlOf(id)}`;
     const facts = [item.modality, item.body_part].filter(Boolean);
-    const frames = item.instance_ids.map((_, at) => Math.max(1, item.frame_counts?.[at] ?? 1));
+    const frames = item.instance_ids.map((_, at) => Math.min(MAX_FRAMES, Math.max(1, item.frame_counts?.[at] ?? 1)));
     const stills = item.instance_ids.filter((_, at) => frames[at] === 1);
     const films = item.instance_ids.flatMap((id, at) => (frames[at] > 1 ? [{ id, count: frames[at] }] : []));
     return [

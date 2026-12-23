@@ -85,6 +85,7 @@ async fn main() {
     gmed_server::payments::mollie_payments::spawn_reconciler(app_state.clone());
     gmed_server::video::reconcile::spawn(app_state.clone());
     gmed_server::video::privacy::spawn_retention(app_state.db.clone());
+    gmed_server::routes::imaging::spawn_frame_count(app_state.clone());
     gmed_server::routes::cases::spawn_medication_expiry_scheduler(app_state.clone());
     gmed_server::routes::orders::spawn_external_invoice_deadline_scheduler(app_state.clone());
     gmed_server::routes::contracts::spawn_quote_expiry_scheduler(app_state.clone());

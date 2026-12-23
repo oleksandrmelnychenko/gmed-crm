@@ -57,6 +57,12 @@ export interface DicomViewerText {
 
 export type PrimaryTool = "brightness" | "pan" | "zoom" | "ruler" | "angle" | "point";
 
+/** What one window has on the screen. */
+export interface ShownImage {
+  seriesId: string;
+  imageId: string;
+}
+
 /** Another examination of the same patient that can be put beside this one. */
 export interface DicomViewerStudy {
   id: string;
