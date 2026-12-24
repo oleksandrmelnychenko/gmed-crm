@@ -1387,6 +1387,42 @@ FROM ref_document_categories
 GROUP BY origin, selectable
 ORDER BY origin, selectable;
 
+-- -----------------------------------------------------------------------------
+-- L. Medical images (migrations 20261220120000, 20261230100000)
+-- -----------------------------------------------------------------------------
+
+-- L01 (INFO): technical shape of the newest studies. Sizes and counts only; no
+-- patient, description, institution or date of the examination.
+SELECT 'L01_imaging_series_shape' AS check_id,
+       left(st.id::text, 8) AS study, to_char(st.created_at, 'MM-DD HH24:MI') AS stored,
+       st.source, se.series_number AS series, se.modality,
+       count(i.id) AS files, count(*) FILTER (WHERE i.frame_count IS NULL) AS uncounted,
+       max(i.frame_count) AS max_frames,
+       min(i.file_size) AS min_bytes, max(i.file_size) AS max_bytes,
+       count(DISTINCT i.file_size) AS sizes
+FROM (SELECT * FROM imaging_studies ORDER BY created_at DESC LIMIT 6) st
+JOIN imaging_series se ON se.study_id = st.id
+LEFT JOIN imaging_instances i ON i.series_id = se.id
+GROUP BY st.id, st.created_at, st.source, se.id, se.series_number, se.modality
+ORDER BY st.created_at DESC, se.series_number;
+
+-- L02 [BUG] A study whose counters differ from its files. Ids: imaging_studies.id.
+SELECT 'L02_imaging_counters_differ' AS check_id, count(*) AS n,
+       (array_agg(st.id))[1:20] AS sample_ids
+FROM imaging_studies st
+LEFT JOIN LATERAL (
+    SELECT count(*) AS files, COALESCE(sum(i.file_size), 0) AS bytes
+    FROM imaging_instances i WHERE i.study_id = st.id) stored ON true
+WHERE st.instance_count <> stored.files OR st.total_bytes <> stored.bytes;
+
+-- L03 (INFO): image actions of the last seven days.
+SELECT 'L03_imaging_actions' AS check_id, action, count(*) AS n,
+       to_char(max(created_at), 'MM-DD HH24:MI') AS latest
+FROM audit_log
+WHERE action LIKE 'imaging%' AND created_at > now() - interval '7 days'
+GROUP BY action
+ORDER BY action;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
