@@ -1093,6 +1093,13 @@ class ExtractionLimitsTest(unittest.TestCase):
 
         rendered_page.render.assert_not_called()
 
+    def test_an_oversized_page_is_not_enlarged_further(self) -> None:
+        for size, scale in (((595, 842), 2.5), ((1678, 2360), 3000 / 2360), ((3000, 4200), 1.0)):
+            rendered_page = FakeRenderedPage(size=size)
+            with mocked_pdf_modules([FakeNativePage("")], [rendered_page], Mock(return_value="")):
+                extract_text(b"%PDF-photo", "application/pdf")
+            self.assertAlmostEqual(rendered_page.render.call_args.kwargs["scale"], scale)
+
     def test_decompression_bomb_maps_to_pixel_limit_error(self) -> None:
         from PIL import Image
         import app.extraction as extraction_mod

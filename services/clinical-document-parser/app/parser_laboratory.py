@@ -289,6 +289,7 @@ def _history_laboratory_candidates(
     for page_number, page in enumerate(text.split("\f"), 1):
         remaining: list[str] = []
         active = False
+        cumulative = False
         # Only continue into a page that begins with a panel and cell-shaped
         # rows. An unrelated following letter must not inherit old lab dates.
         nonempty = [line for line in page.splitlines() if line.strip()]
@@ -297,7 +298,8 @@ def _history_laboratory_candidates(
                 "\t" not in nonempty[0] and nonempty[0].strip().isupper()
                 and any(len(line.split("\t")) == len(dates) + 3 for line in nonempty[1:5])
             )
-        for raw_line in page.splitlines():
+        page_lines = page.splitlines()
+        for line_index, raw_line in enumerate(page_lines):
             cells = [cell.strip(" |") for cell in raw_line.split("\t")]
             if not raw_line.strip():
                 remaining.append(raw_line)
@@ -308,8 +310,16 @@ def _history_laboratory_candidates(
                 and cells[1].casefold() == "toleranz"
                 and cells[2].casefold() == "einheit"
             )
-            if header:
+            cumulative_header = bool(
+                len(cells) >= 4
+                and cells[0].casefold() == "analyse"
+                and cells[1].casefold().startswith("referenzber")
+                and cells[2].casefold() == "einheit"
+                and all(LAB_COLUMN_DATE_RE.fullmatch(cell) for cell in cells[3:])
+            )
+            if header or cumulative_header:
                 recognized = True
+                cumulative = cumulative_header
                 dates = [
                     _normalize_german_date(cell) if LAB_COLUMN_DATE_RE.fullmatch(cell) else None
                     for cell in cells[3:]
@@ -327,7 +337,14 @@ def _history_laboratory_candidates(
                 dates = []
                 continue
             if len(cells) == 1:
-                if first.isupper() and len(first) < 100:
+                following = next(
+                    (line for line in page_lines[line_index + 1 :] if line.strip()), ""
+                )
+                if len(first) < 100 and (
+                    len(following.split("\t")) == len(dates) + 3
+                    if cumulative
+                    else first.isupper()
+                ):
                     panel = first
                     continue
                 # Paragraphs or a new clinical section end the table.
@@ -348,12 +365,16 @@ def _history_laboratory_candidates(
                 source_code, analyte = coded.groups()
             analyte = " ".join(analyte.split())
             source_analyte = analyte
+            # The Latin recogniser confuses the umlaut with its Romanian lookalike.
+            analyte = analyte.replace("ă", "ä").replace("Ă", "Ä")
             analyte = load_rules()["laboratory_analyte_ocr_aliases"].get(analyte, analyte)
             if not re.search(r"[A-Za-zÄÖÜäöüß]", analyte):
                 continue
             source_unit = cells[2] or None
             unit, unit_reasons = _history_laboratory_unit(source_unit)
             reference = cells[1] or None
+            if cumulative and not any(cells[3:]):
+                warnings.append(f"A laboratory row on page {page_number} has no readable result; verify the source table.")
             for raw_result, measured_on in zip(cells[3:], dates, strict=True):
                 if not raw_result:
                     continue
@@ -365,7 +386,11 @@ def _history_laboratory_candidates(
                 marker_match = re.match(r"^(!\+|!-|\+{1,2}|-{1,2}|!)(?=\d)", result)
                 marker = marker_match.group(1) if marker_match and legend else None
                 numeric_text = result[len(marker):] if marker else result
-                if marker_match and not legend:
+                # This sheet prints the flag behind the value ('63 -').
+                trailing = re.fullmatch(r"(.*\d)\s*([+-])", result) if cumulative else None
+                if trailing:
+                    numeric_text, marker = trailing.groups()
+                elif marker_match and not legend:
                     reasons.append("laboratory_signed_result_requires_confirmation")
                 numeric_match = LAB_RESULT_RE.fullmatch(numeric_text)
                 textual_match = LAB_TEXT_RESULT_RE.fullmatch(numeric_text)
@@ -429,7 +454,13 @@ def _history_laboratory_unit(raw: str | None) -> tuple[str | None, list[str]]:
         return None, []
     # Narrow glyph repairs inside a known unit grammar; the original token is
     # retained. A missing micro-prefix or an unknown numerator is never guessed.
+    if re.fullmatch(r"8\.?", raw):
+        # A lone digit is no unit: a small printed '%' reads like this.
+        return "%", ["laboratory_unit_requires_confirmation"]
     unit = re.sub(r"mo[1I]", "mol", raw)
+    unit = re.sub(r"^f\s?[1Il]$", "fl", unit)
+    unit = re.sub(r"^10\s*[\^°*]\s*(?=\d/)", "10^", unit)
+    unit = re.sub(r"/di$", "/dl", unit)
     unit = re.sub(r"(?<=/)([dmnµμu]?)?[1I\]\)]$", lambda m: (m.group(1) or "") + "l", unit)
     unit = re.sub(r"^([kmunpµμ]?)[uU]/", r"\1U/", unit)
     unit = re.sub(r"^[iI][uU]/", "IU/", unit)
@@ -438,7 +469,7 @@ def _history_laboratory_unit(raw: str | None) -> tuple[str | None, list[str]]:
     unit = re.sub(r"^u(?=(?:g|mol)/)", "µ", unit)
     unit = re.sub(r"(?<=/mmol )Cho[1I\]]$", "Chol", unit)
     supported = _looks_like_lab_unit(unit) or bool(re.fullmatch(
-        r"(?:kU/l|nmol/l|mmol/mol|Zellen/nl|[µμu]mol/mmol Chol)", unit, re.I
+        r"(?:10\^\d+/[µμ]l|[mµμ]U/l|kU/l|nmol/l|mmol/mol|Zellen/nl|[µμu]mol/mmol Chol)", unit, re.I
     ))
     if supported:
         return unit, []

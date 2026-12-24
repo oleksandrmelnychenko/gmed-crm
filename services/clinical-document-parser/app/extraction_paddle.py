@@ -130,7 +130,7 @@ def _outcome_from_paddle_results(results: object) -> _OcrOutcome:
     for block_number, row in enumerate(rows, start=1):
         bbox = row["bbox"]
         if output_parts:
-            separator = _paddle_block_separator(previous_bbox, bbox)
+            separator = row.get("separator") or _paddle_block_separator(previous_bbox, bbox)
             output_parts.append(separator)
             cursor += len(separator)
         start_char = cursor
@@ -180,6 +180,11 @@ def _sort_paddle_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     if len(rows) < 2 or any(row["bbox"] == (0, 0, 0, 0) for row in rows):
         return rows
+    from .cumulative_sheet import cumulative_sheet_rows
+
+    sheet = cumulative_sheet_rows(rows)
+    if sheet is not None:
+        return sheet
     top_sorted = _row_major_order(rows)
     if len(rows) < 4:
         return top_sorted

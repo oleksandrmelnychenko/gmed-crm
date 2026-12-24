@@ -23,6 +23,9 @@ MAX_IMAGE_PIXELS = int(os.environ.get("PARSER_MAX_IMAGE_PIXELS", "50000000"))
 _DEFAULT_MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 MAX_EXTRACTED_TEXT_CHARS = int(os.environ.get("PARSER_MAX_EXTRACTED_TEXT_CHARS", "500000"))
 PDF_RENDER_SCALE = float(os.environ.get("PARSER_PDF_RENDER_SCALE", "2.5"))
+# A photo saved as a PDF can have a page several times larger than A4 (2105 pixels
+# high at the normal scale); enlarging it further only uses up the page deadline.
+MAX_RENDER_EDGE_PIXELS = 3000
 
 # Keep OCR bounded. The document deadline prevents a pathological multi-page
 # scan from multiplying the per-Tesseract timeout by MAX_PDF_PAGES.
@@ -554,7 +557,7 @@ def _ocr_weak_pdf_pages(
                 else:
                     page = pdf[page_number]
                     _check_rendered_page_size(page)
-                    bitmap = page.render(scale=PDF_RENDER_SCALE)
+                    bitmap = page.render(scale=_render_scale(page))
                     image = bitmap.to_pil()
                     _check_image_size(image.width, image.height)
                     outcome = _ocr_pil_image(image, deadline, native_text)
@@ -1052,13 +1055,23 @@ def _check_pdf_page_limit(page_count: int) -> None:
         raise _PdfPageLimitExceeded("PDF exceeds the parser page limit")
 
 
+def _render_scale(page: object) -> float:
+    try:
+        longest = max(float(side) for side in page.get_size())  # type: ignore[attr-defined]
+    except (AttributeError, TypeError, ValueError):
+        return PDF_RENDER_SCALE
+    # Never below the page's own size: that could blur small print.
+    return min(PDF_RENDER_SCALE, max(1.0, MAX_RENDER_EDGE_PIXELS / max(1.0, longest)))
+
+
 def _check_rendered_page_size(page: object) -> None:
     try:
         width, height = page.get_size()  # type: ignore[attr-defined]
     except (AttributeError, TypeError, ValueError):
         return
-    render_width = math.ceil(float(width) * PDF_RENDER_SCALE)
-    render_height = math.ceil(float(height) * PDF_RENDER_SCALE)
+    scale = _render_scale(page)
+    render_width = math.ceil(float(width) * scale)
+    render_height = math.ceil(float(height) * scale)
     _check_image_size(render_width, render_height)
 
 
