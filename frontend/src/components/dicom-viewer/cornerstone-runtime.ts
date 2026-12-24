@@ -1,6 +1,7 @@
 // The imaging libraries are large and only needed once a study is opened, so they are
 // loaded on demand and initialised exactly once per page.
 
+import { fetchImageFile, pictureOnly, withoutCharacterSet } from "./image-source";
 import { rulerScaleOf, type RulerScale } from "./ruler-scale";
 import { normalOf, type SlicePlane, type Vector } from "./slice-geometry";
 
@@ -43,11 +44,12 @@ export function setDicomRequestHeaders(provider: HeaderProvider) {
 }
 
 async function initialise(): Promise<DicomRuntime> {
-  const [core, tools, loader, { Enums, utilities }] = await Promise.all([
+  const [core, tools, loader, { Enums, utilities }, parser] = await Promise.all([
     import("@cornerstonejs/core"),
     import("@cornerstonejs/tools"),
     import("@cornerstonejs/dicom-image-loader"),
     import("@cornerstonejs/metadata"),
+    import("dicom-parser"),
   ]);
   await core.init();
   // The loader keeps every file it read, pictures included, until told otherwise.
@@ -58,6 +60,38 @@ async function initialise(): Promise<DicomRuntime> {
   loader.init({
     maxWebWorkers: Math.max(1, Math.min(MAX_DECODE_WORKERS, Math.floor((navigator.hardwareConcurrency || 2) / 2))),
     beforeSend: async () => headerProvider(),
+  });
+  // The files are fetched and prepared here; the library only decodes them.
+  const natural = Enums.MetadataModules.NATURALIZED;
+  const arriving = new Map<string, Promise<void>>();
+  const readFile = async (fileId: string) => {
+    const bytes = await fetchImageFile(fileId.slice(fileId.indexOf(":") + 1), headerProvider);
+    try {
+      await utilities.addDicomPart10Instance(fileId, withoutCharacterSet(parser, bytes));
+    } catch (error) {
+      const picture = pictureOnly(parser, bytes);
+      if (!picture) throw error;
+      releaseFiles(fileId);
+      await utilities.addDicomPart10Instance(fileId, picture);
+    }
+  };
+  core.imageLoader.registerImageLoader("wadouri", (imageId, options) => {
+    // The pictures of a film share one file.
+    const fileId = imageId.replace(/[?&]frame=\d+$/, "");
+    const promise = (async () => {
+      if (!core.metaData.get(natural, imageId)) {
+        let file = arriving.get(fileId);
+        if (!file) {
+          file = readFile(fileId).finally(() => arriving.delete(fileId));
+          arriving.set(fileId, file);
+        }
+        await file;
+      }
+      return loader.wadouri.loadImageFromNaturalizedMetadata(imageId, options).promise;
+    })();
+    // The only trace of why a picture stays black; the file itself is never written out.
+    promise.catch((error: unknown) => console.warn("Medical image not shown:", error instanceof Error ? error.message : "unreadable file"));
+    return { promise: promise as Promise<import("@cornerstonejs/core").Types.IImage> };
   });
   await tools.init();
   // A ruler and an angle, nothing more on purpose: this is no diagnostic program.

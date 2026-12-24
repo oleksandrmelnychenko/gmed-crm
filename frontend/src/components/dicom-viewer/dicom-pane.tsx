@@ -923,7 +923,7 @@ export function DicomPane({
               <span className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 font-mono text-sm text-amber-300 max-sm:hidden" data-testid="dicom-side-bottom">{marks.sides.bottom}</span>
             </>
           ) : null}
-          {measuring && info ? (
+          {measuring && info && !imageFailed ? (
             <>
               <p className="pointer-events-none absolute top-2 right-2 max-w-[45%] text-right font-mono text-xs leading-5 text-amber-300 tabular-nums max-sm:hidden" data-testid="dicom-info">
                 <span className="block truncate">{[activeSeries.modality, activeSeries.label].filter(Boolean).join(" ")}</span>
