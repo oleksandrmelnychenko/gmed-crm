@@ -1543,6 +1543,27 @@ async fn documents_sort_by_document_date_and_mark_the_applied_import() {
     assert_eq!(state(older), Some(json!("applied")), "{body}");
     assert_eq!(state(newer), Some(json!("review_required")), "{body}");
 
+    // The patient card reads its own list.
+    let (status, card) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient}/documents"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{card}");
+    let card: Value = serde_json::from_str(&card).unwrap();
+    for (id, expected) in [(older, "applied"), (newer, "review_required")] {
+        let item = card
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id.to_string())
+            .unwrap_or_else(|| panic!("{id} in {card}"));
+        assert_eq!(item["clinical_import_state"], expected, "{card}");
+    }
+
     let (status, body) = call(
         &app,
         "GET",

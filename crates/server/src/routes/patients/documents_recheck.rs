@@ -190,6 +190,15 @@ pub(super) async fn list_patient_documents(
                     SELECT 1 FROM documents newer WHERE newer.replaces_document_id = d.id
                   ) AS is_latest_version,
                   d.signed_at,
+                  -- As in the list of all documents (documents/listing.rs).
+                  (SELECT CASE
+                              WHEN bool_or(run.status = 'applied') THEN 'applied'
+                              WHEN bool_or(run.status IN ('review_required', 'applying')) THEN 'review_required'
+                              WHEN bool_or(run.status IN ('queued', 'processing')) THEN 'processing'
+                              WHEN bool_or(run.status = 'failed') THEN 'failed'
+                          END
+                     FROM clinical_document_imports run
+                    WHERE run.document_id = d.id AND run.deleted_at IS NULL) AS clinical_import_state,
                   document_signature_state(d.id) AS signature_state,
                   document_signature_sent_at(d.id) AS signature_sent_at
            FROM documents d
@@ -275,6 +284,7 @@ pub(super) async fn list_patient_documents(
                 "created_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").map(|value| value.to_rfc3339()).unwrap_or_default(),
                 "is_latest_version": row.try_get::<bool, _>("is_latest_version").unwrap_or(true),
                 "signed_at": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("signed_at").unwrap_or_default().map(|value| value.to_rfc3339()),
+                "clinical_import_state": row.try_get::<Option<String>, _>("clinical_import_state").unwrap_or_default(),
                 "signature_state": row.try_get::<Option<String>, _>("signature_state").unwrap_or_default(),
                 "signature_sent_at": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("signature_sent_at").unwrap_or_default().map(|value| value.to_rfc3339()),
             }));
