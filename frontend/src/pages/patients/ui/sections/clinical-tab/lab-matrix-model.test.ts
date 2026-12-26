@@ -43,8 +43,7 @@ describe("lab matrix", () => {
     expect(iron.change).toBeNull();
   });
 
-  it("makes up no difference between units or to a limit", () => {
-    expect(rowOf([result("Glucose", "2026-06-17", 90), result("Glucose", "2026-06-23", 5, { unit: "mmol/l" })], "Glucose").change).toBeNull();
+  it("makes up no difference to a limit", () => {
     expect(rowOf([result("D-Dimer", "2026-06-17", 100, { comparator: "<" }), result("D-Dimer", "2026-06-23", 120)], "D-Dimer").change).toBeNull();
     expect(rowOf([result("X", "2026-06-17", 0), result("X", "2026-06-23", 0.3)], "X").change).toMatchObject({ difference: 0.3, percent: null });
   });
@@ -63,8 +62,14 @@ describe("lab matrix", () => {
     expect(matrix.panels.map((panel) => panel.key)).toEqual(["diffRelative", "diffAbsolute"]);
     expect(new Set(rows.map((row) => row.key)).size).toBe(2);
     expect(rows.every((row) => row.cells.get("2026-06-17")!.results.length === 1)).toBe(true);
-    // A laboratory that changed its unit still measured the same thing.
-    expect(buildLabMatrix([result("DHEA", "2026-06-17", 342, { unit: "µg/dl" }), result("DHEA", "2026-06-23", 11.6, { unit: "µmol/l" })]).rowCount).toBe(1);
+  });
+
+  it("gives every unit a row of its own, also when the days differ", () => {
+    const count = (...units: (string | null)[]) => buildLabMatrix(units.map((unit, index) => result("DHEA", `2026-06-1${index + 1}`, 5, { unit }))).rowCount;
+    expect(count("\u00b5g/dl", "\u00b5mol/l")).toBe(2);
+    expect(count("\u00b5g/dl", "\u03bcg / dL")).toBe(1);
+    expect(count("mg/dl", null)).toBe(1);
+    expect(count("mg/dl", null, "mmol/l")).toBe(3);
   });
 
   it("gathers one analyte from different headings and keeps the order of the cabinet", () => {

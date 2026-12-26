@@ -1,7 +1,7 @@
 import { appDateKeyOf } from "@/lib/app-time-zone";
 
 import type { PatientLabResult } from "../../../model/detail-resource-types";
-import { labCategoryOf, type LabCategoryDecisions } from "../../../model/lab-categories";
+import { labCategoryOf, labUnitKey, type LabCategoryDecisions } from "../../../model/lab-categories";
 
 export interface LabCell {
   /** What was measured on that day, latest first; equal values are named once. */
@@ -50,7 +50,7 @@ export function isAbnormal(result: PatientLabResult) {
 }
 
 const keyOf = (text: string) => text.trim().replace(/\s+/g, " ").toLocaleLowerCase();
-const unitOf = (result: PatientLabResult) => (result.unit ?? "").replace(/\s+/g, "").replace(/μ/g, "µ").toLowerCase();
+const unitOf = (result: PatientLabResult) => labUnitKey(result.unit);
 
 /** A plain number; "< 0,5" is none, a difference to it would be made up. */
 function numberOf(result: PatientLabResult): number | null {
@@ -73,29 +73,17 @@ function changeOf(results: readonly PatientLabResult[], dateOf: (result: Patient
 }
 
 /**
- * "Lymphozyten" in % and in Tsd./µl are two measurements: units that occur side by
- * side on one day, and a share beside an amount, get rows of their own.
+ * Another unit is another measurement and gets a row of its own. A value stored
+ * without a unit joins the row there is, as long as only one is possible.
  */
-function splitByUnit(results: PatientLabResult[], dateOf: (result: PatientLabResult) => string): PatientLabResult[][] {
+function splitByUnit(results: PatientLabResult[]): PatientLabResult[][] {
   const units = new Map<string, PatientLabResult[]>();
   for (const result of results) {
-    const unit = unitOf(result);
-    const known = units.get(unit);
+    const known = units.get(unitOf(result));
     if (known) known.push(result);
-    else units.set(unit, [result]);
+    else units.set(unitOf(result), [result]);
   }
-  if (units.size < 2) return [results];
-  const parts: { units: Set<string>; results: PatientLabResult[] }[] = [];
-  for (const [unit, own] of units) {
-    const days = new Set(own.map(dateOf));
-    const home = parts.find((part) => part.units.has("%") === (unit === "%")
-      && !part.results.some((result) => days.has(dateOf(result)) && unit && unitOf(result)));
-    if (home) {
-      home.units.add(unit);
-      home.results.push(...own);
-    } else parts.push({ units: new Set([unit]), results: [...own] });
-  }
-  return parts.map((part) => part.results);
+  return units.size === 2 && units.has("") ? [results] : [...units.values()];
 }
 
 /** Analytes down, days of measurement across. */
@@ -124,7 +112,7 @@ export function buildLabMatrix(
   }
 
   const panels = new Map<string, LabMatrixPanel>();
-  const rows = [...analytes].flatMap(([key, own]) => splitByUnit(own, dateOf).map((part, index) => [index ? `${key}|${index}` : key, part] as const));
+  const rows = [...analytes].flatMap(([key, own]) => splitByUnit(own).map((part) => [`${key}|${part.map(unitOf).find(Boolean) ?? ""}`, part] as const));
   for (const [key, own] of rows) {
     // The day counts before the clock: a sheet may name the day alone.
     own.sort((a, b) => dateOf(b).localeCompare(dateOf(a))

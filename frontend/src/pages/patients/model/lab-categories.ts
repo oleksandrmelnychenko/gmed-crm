@@ -185,3 +185,8 @@ export function labCategoryOf(
   if (!named) return { key: "", rank: UNNAMED_CATEGORY_RANK, label: null, own: true };
   return { key: `panel:${text}`, rank: labCategoryRank(panel), label: panel, own: false };
 }
+
+/** One unit whatever way it is written: spaces, capitals and the two signs for micro do not count. */
+export function labUnitKey(unit: string | null | undefined): string {
+  return (unit ?? "").replace(/\s+/g, "").replace(/\u03bc/g, "\u00b5").toLowerCase();
+}
