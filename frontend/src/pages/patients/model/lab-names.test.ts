@@ -33,6 +33,11 @@ describe("names of one laboratory analyte", () => {
     for (const [a, b] of [["мкмоль/л", "µmol/l"], ["ммоль/л", "mmol/L"], ["Ед/л", "U/l"], ["×10⁹/л", "10^9/L"], ["Tsd/µl", "Tsd./μl"], ["uUI/ml", "μIU/mL"], ["г/л", "g/l"], ["мм/ч", "mm/h"], ["ml/min/1,73m²", "mL/min/1.73m2"]]) {
       expect(labUnitKey(a), a).toBe(labUnitKey(b));
     }
+    // The same size under another name.
+    for (const [a, b] of [["Tsd./µl", "10^9/L"], ["×10⁹/л", "Tsd/µl"], ["Mio./μl", "10^12/L"], ["×10¹²/л", "Mio/µl"], ["ng/mL", "ug/L"], ["pg/Ery", "pg"], ["pg/ml", "ng/l"], ["uUI/ml", "mU/l"], ["mmol/mol Hb", "mmol/mol"], ["10*3/uL", "10^9/L"]]) {
+      expect(labUnitKey(a), a).toBe(labUnitKey(b));
+    }
+    for (const [a, b] of [["L/L", "%"], ["ng/ml", "ng/dl"], ["µg/l", "µg/dl"], ["mg/l", "mg/l FEU"], ["U/l", "mU/l"], ["10^9/L", "10^12/L"]]) expect(labUnitKey(a), a).not.toBe(labUnitKey(b));
     for (const [a, b] of [["mg/dl", "mmol/l"], ["g/dl", "g/l"], ["pg/ml", "pmol/l"], ["%", "Tsd./µl"]]) expect(labUnitKey(a)).not.toBe(labUnitKey(b));
   });
 

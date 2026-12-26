@@ -195,9 +195,26 @@ const CYRILLIC_UNITS: readonly [RegExp, string][] = [
   [/ед/g, "u"], [/г/g, "g"], [/л/g, "l"], [/ч/g, "h"],
 ];
 
+/** Units of the same size under another name (owner 2026-12-27): the number is the same, nothing is converted. */
+const SAME_SIZE: Record<string, string> = Object.fromEntries([
+  ["109/l", "tsd/µl", "103/µl", "k/µl", "/nl", "1/nl"],
+  ["1012/l", "mio/µl", "106/µl", "/pl", "1/pl"],
+  ["µg/l", "ng/ml"],
+  ["ng/l", "pg/ml"],
+  ["mg/l", "µg/ml"],
+  ["g/l", "mg/ml"],
+  ["nmol/l", "pmol/ml"],
+  ["µmol/l", "nmol/ml"],
+  ["miu/l", "µiu/ml", "mu/l", "µu/ml"],
+  ["iu/l", "miu/ml"],
+  ["pg", "pg/ery"],
+  ["mmol/mol", "mmol/molhb"],
+].flatMap(([key, ...others]) => others.map((other) => [other, key])));
+
 /** One unit whatever way it is written: spaces, dots, capitals, alphabet and the signs for micro do not count. */
 export function labUnitKey(unit: string | null | undefined): string {
-  let key = (unit ?? "").replace(/[\s.,×^]/g, "").toLowerCase().replace(/\u03bc/g, "\u00b5").replace(/²/g, "2").replace(/⁹/g, "9").replace(/¹²/g, "12");
+  let key = (unit ?? "").replace(/[\s.,×^*]/g, "").toLowerCase().replace(/\u03bc/g, "\u00b5").replace(/¹/g, "1").replace(/²/g, "2").replace(/³/g, "3").replace(/⁶/g, "6").replace(/⁹/g, "9");
   for (const [pattern, latin] of CYRILLIC_UNITS) key = key.replace(pattern, latin);
-  return key.replace(/^u(?=g|mol|l|ui|iu)/, "\u00b5").replace(/ui\//, "iu/");
+  key = key.replace(/^u(?=g|mol|l|ui|iu)/, "\u00b5").replace(/ui\//, "iu/").replace(/\/ul$/, "/\u00b5l");
+  return SAME_SIZE[key] ?? key;
 }
