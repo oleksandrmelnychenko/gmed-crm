@@ -35,10 +35,17 @@ import {
   type PortalLabMatrixRow,
   type PortalLabResult,
 } from "./model/portal-lab-results-model";
+import {
+  labCategoryDecisions,
+  labCategoryOf,
+  type LabCategoryDecision,
+  type LabCategoryDecisions,
+} from "./model/lab-categories";
 import { PortalLabChart } from "./ui/portal-lab-chart";
 
 type ClinicalLabsPayload = {
   lab_results?: PortalLabResult[];
+  lab_categories?: LabCategoryDecision[];
 };
 
 const AUTO_COLLAPSE_THRESHOLD = 24;
@@ -379,6 +386,7 @@ export function PatientLabResultsPage() {
   const [version, setVersion] = useState(0);
 
   const [search, setSearch] = useState("");
+  const [decisions, setDecisions] = useState<LabCategoryDecisions>(() => labCategoryDecisions([]));
   const [sortMode, setSortMode] = useState<LabSortMode>("category");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [abnormalOnly, setAbnormalOnly] = useState(false);
@@ -396,6 +404,7 @@ export function PatientLabResultsPage() {
       .then((payload) => {
         if (!cancelled) {
           setLabs(payload.lab_results ?? []);
+          setDecisions(labCategoryDecisions(payload.lab_categories));
           setError("");
         }
       })
@@ -415,8 +424,8 @@ export function PatientLabResultsPage() {
   const allLabs = useMemo(() => labs ?? [], [labs]);
 
   const allGroups = useMemo(
-    () => buildLabCategoryGroups(allLabs, portalLang),
-    [allLabs, portalLang],
+    () => buildLabCategoryGroups(allLabs, portalLang, decisions),
+    [allLabs, decisions, portalLang],
   );
 
   const abnormalTotal = useMemo(
@@ -429,6 +438,11 @@ export function PatientLabResultsPage() {
     portalLang,
   );
   const { tr } = translation;
+
+  const categoryLabel = (item: PortalLabResult) => {
+    const category = labCategoryOf(item, portalLang, decisions);
+    return category.label === null || category.own ? category.label : tr(category.label);
+  };
 
   const deferredSearch = useDeferredValue(search);
   const trimmedQuery = deferredSearch.trim().toLocaleLowerCase();
@@ -444,6 +458,7 @@ export function PatientLabResultsPage() {
       if (!trimmedQuery) return true;
       const haystack = [
         item.analyte_name,
+        labCategoryOf(item, portalLang, decisions).label ?? "",
         item.panel ?? "",
         item.laboratory_name ?? "",
         item.result_text,
@@ -452,22 +467,22 @@ export function PatientLabResultsPage() {
         .toLocaleLowerCase();
       return haystack.includes(trimmedQuery);
     });
-  }, [abnormalOnly, allGroups, allLabs, selectedCategory, trimmedQuery]);
+  }, [abnormalOnly, allGroups, allLabs, decisions, portalLang, selectedCategory, trimmedQuery]);
 
   const filteredGroups = useMemo(
-    () => buildLabCategoryGroups(filteredLabs, portalLang),
-    [filteredLabs, portalLang],
+    () => buildLabCategoryGroups(filteredLabs, portalLang, decisions),
+    [decisions, filteredLabs, portalLang],
   );
 
   const flatRows = useMemo(
-    () => sortLabResultsFlat(filteredLabs, sortMode),
-    [filteredLabs, sortMode],
+    () => sortLabResultsFlat(filteredLabs, sortMode, decisions),
+    [decisions, filteredLabs, sortMode],
   );
 
   // The chart under a row shows the analyte's whole history, whatever the filter.
   const allSeries = useMemo(
-    () => buildLabAnalyteSeries(allLabs, portalLang),
-    [allLabs, portalLang],
+    () => buildLabAnalyteSeries(allLabs, portalLang, decisions),
+    [allLabs, decisions, portalLang],
   );
   const allSeriesByKey = useMemo(
     () => new Map(allSeries.map((s) => [s.key, s])),
@@ -538,7 +553,7 @@ export function PatientLabResultsPage() {
               showCategoryTag={showCategoryTag}
               portalLang={portalLang}
               analyteLabel={tr(item.analyte_name)}
-              panelLabel={item.panel ? tr(item.panel) : null}
+              panelLabel={categoryLabel(item)}
               colReferenceLabel={copy.colReference}
               openChartLabel={copy.openChart}
               closeChartLabel={copy.closeChart}
@@ -582,7 +597,7 @@ export function PatientLabResultsPage() {
                   showCategoryTag={showCategoryTag}
                   portalLang={portalLang}
                   analyteLabel={tr(item.analyte_name)}
-                  panelLabel={item.panel ? tr(item.panel) : null}
+                  panelLabel={categoryLabel(item)}
                   colReferenceLabel={copy.colReference}
                   openChartLabel={copy.openChart}
                   closeChartLabel={copy.closeChart}
@@ -895,7 +910,7 @@ export function PatientLabResultsPage() {
                           : "border-border/70 bg-background text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <span>{tr(group.label)}</span>
+                      <span>{(group.own ? group.label : tr(group.label))}</span>
                       <span className="font-mono text-[11px] tabular-nums opacity-80">
                         {group.rows.length}
                       </span>
@@ -944,7 +959,7 @@ export function PatientLabResultsPage() {
                         <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                       )}
                       <span className="min-w-0 truncate text-sm font-semibold text-foreground">
-                        {tr(group.label)}
+                        {(group.own ? group.label : tr(group.label))}
                       </span>
                       <Badge variant="outline" className="shrink-0 rounded-full font-mono text-[11px] tabular-nums">
                         {group.rows.length}

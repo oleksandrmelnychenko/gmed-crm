@@ -57,12 +57,13 @@ function Change({ change, tx }: { change: LabChange; tx: Bilingual }) {
   );
 }
 
-export function LabMatrix({ matrix, tx, renderDetails }: {
+export function LabMatrix({ matrix, tx, closedPanels, onClosedPanelsChange, renderDetails }: {
   matrix: Matrix;
+  closedPanels: ReadonlySet<string>;
+  onClosedPanelsChange: (next: ReadonlySet<string>) => void;
   tx: Bilingual;
   renderDetails: (row: LabMatrixRow) => ReactNode;
 }) {
-  const [closedPanels, setClosedPanels] = useState<ReadonlySet<string>>(new Set());
   const [openRow, setOpenRow] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement | null>(null);
   const newest = matrix.dates.at(-1);
@@ -84,11 +85,11 @@ export function LabMatrix({ matrix, tx, renderDetails }: {
     if (scroller.current) scroller.current.scrollLeft = scroller.current.scrollWidth;
   }, [matrix.dates.length]);
 
-  const togglePanel = (key: string) => setClosedPanels((current) => {
-    const next = new Set(current);
+  const togglePanel = (key: string) => {
+    const next = new Set(closedPanels);
     if (!next.delete(key)) next.add(key);
-    return next;
-  });
+    onClosedPanelsChange(next);
+  };
 
   return (
     <div ref={scroller} className="max-h-[680px] overflow-auto" data-testid="lab-matrix">
@@ -115,7 +116,7 @@ export function LabMatrix({ matrix, tx, renderDetails }: {
                     <button type="button" aria-expanded={open} onClick={() => togglePanel(panel.key)}
                       className="sticky left-0 flex max-w-full items-center gap-2 px-3 py-2 text-left">
                       <ChevronRight aria-hidden="true" className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
-                      <span className="truncate text-sm font-semibold text-foreground">{panel.name ?? tx("Без раздела", "Ohne Gruppe")}</span>
+                      <span className="truncate text-sm font-semibold text-foreground">{panel.name ?? tx("Без категории", "Ohne Kategorie")}</span>
                       <span className="shrink-0 text-xs font-normal text-muted-foreground">{formatCount(uiLang(tx), panel.rows.length, PARAMETER_WORDS)}</span>
                       {panel.abnormal > 0 ? (
                         <span className="shrink-0 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">

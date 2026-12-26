@@ -1,6 +1,7 @@
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
 import type { ClinicalDocumentImportCandidate } from "@/pages/patients/data/clinical-document-import";
+import { LabCategorySelect } from "../../lab-category-select";
 import {
   labCandidateDisplay,
   localizedLabNumber,
@@ -114,15 +115,13 @@ export function LabCandidateEditor({
         />
       </label>
       <label className="space-y-1 sm:col-span-1 xl:col-span-2">
-        <span className="text-[10px] font-semibold text-muted-foreground">{tx("Группа", "Laborgruppe")}</span>
-        <Input
-          value={typeof candidate.normalized.panel === "string" ? candidate.normalized.panel : ""}
+        <span className="text-[10px] font-semibold text-muted-foreground">{tx("Категория", "Kategorie")}</span>
+        <LabCategorySelect
+          analyteName={typeof candidate.normalized.analyte_name === "string" ? candidate.normalized.analyte_name : ""}
+          unit={typeof candidate.normalized.unit === "string" ? candidate.normalized.unit : null}
+          panel={typeof candidate.normalized.panel === "string" ? candidate.normalized.panel : null}
           disabled={snapshotReadOnly || !candidate.selected}
-          className="h-10 bg-field disabled:text-foreground disabled:opacity-100"
-          onChange={(event) => {
-            const nextNormalized = { ...candidate.normalized, panel: event.target.value };
-            onPatch({ normalized: nextNormalized });
-          }}
+          className="h-10"
         />
       </label>
       <label className="space-y-1">

@@ -38,6 +38,7 @@ mod clinical_narrative;
 mod clinical_warnings;
 mod clinical_writes;
 mod documents_recheck;
+mod lab_categories;
 mod lab_results;
 mod lab_results_parsing;
 mod legal_portal;
@@ -60,6 +61,7 @@ use clinical_narrative::*;
 use clinical_warnings::*;
 use clinical_writes::*;
 use documents_recheck::*;
+use lab_categories::*;
 use lab_results::*;
 use lab_results_parsing::*;
 use legal_portal::*;
@@ -149,6 +151,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/patients/{patient_id}/lab-results",
             get(list_patient_lab_results).post(create_patient_lab_result),
+        )
+        .route(
+            "/lab-analytes",
+            get(list_lab_analytes).put(set_lab_category),
         )
         .route(
             "/patients/{patient_id}/lab-results/merge",

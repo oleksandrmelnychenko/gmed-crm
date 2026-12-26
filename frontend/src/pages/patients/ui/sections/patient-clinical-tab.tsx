@@ -85,6 +85,8 @@ import {
 import { MedicationBmpImportAction } from "./clinical-tab/medication-bmp-import-trigger";
 import { MedicationHistoryTree } from "./clinical-tab/medication-history-tree";
 import { PatientExaminationsSection } from "./clinical-tab/patient-examinations-section";
+import type { LabCategoryDecision } from "../../model/lab-categories";
+import { receiveLabCategories } from "../../data/lab-categories-store";
 import { PatientLabHistorySection } from "./clinical-tab/patient-lab-history-section";
 import { PatientMedicationTable } from "./clinical-tab/patient-medication-table";
 import {
@@ -240,7 +242,7 @@ export function PatientClinicalTab(props: {
         items: [] as PatientVitalMeasurement[],
         patient_entries: [] as OwnMeasurement[],
       })),
-      apiFetch<{ items: PatientLabResult[] }>(`/patients/${patientId}/lab-results`, { signal }).catch(() => ({
+      apiFetch<{ items: PatientLabResult[]; categories?: LabCategoryDecision[] }>(`/patients/${patientId}/lab-results`, { signal }).catch(() => ({
         items: [] as PatientLabResult[],
       })),
       apiFetch<{ items: PatientRiskScore[] }>(`/patients/${patientId}/risk-scores`, { signal }).catch(() => ({
@@ -267,6 +269,7 @@ export function PatientClinicalTab(props: {
         setPatientEntries(Array.isArray(vitals?.patient_entries) ? vitals.patient_entries : []);
         const nextLabResults = Array.isArray(labs?.items) ? labs.items : [];
         setLabResults(nextLabResults);
+        receiveLabCategories("categories" in labs ? labs.categories : null);
         if (labPeriodPatientIdRef.current !== patientId) {
           setLabPeriodDraft(patientLabWholePeriod(nextLabResults));
           setLabPeriodApplied({ dateFrom: "", dateTo: "" });

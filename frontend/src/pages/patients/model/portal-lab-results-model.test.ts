@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  CANONICAL_LAB_CATEGORY_ORDER,
   buildLabAnalyteSeries,
   buildLabCategoryGroups,
   computeLabYAxisGeometry,
-  labCategoryRank,
   parseLabReferenceRange,
   parseNumericLabValue,
   sortLabResultsFlat,
   type PortalLabResult,
 } from "./portal-lab-results-model";
+import { LAB_CATEGORY_IDS, labCategoryDecisions, labCategoryName } from "./lab-categories";
 
 function makeLab(overrides: Partial<PortalLabResult> & { id: string; analyte_name: string }): PortalLabResult {
   return {
@@ -26,34 +25,19 @@ function makeLab(overrides: Partial<PortalLabResult> & { id: string; analyte_nam
 }
 
 describe("portal lab results canonical category ordering", () => {
-  it("orders all 20 canonical German categories in exact clinical sequence", () => {
-    const reversed = [...CANONICAL_LAB_CATEGORY_ORDER]
-      .reverse()
-      .map((panel, index) =>
-        makeLab({
-          id: `cat-${index}`,
-          panel,
-          analyte_name: `Marker ${index}`,
-        }),
-      );
-
-    const grouped = buildLabCategoryGroups(reversed, "de");
-    expect(grouped.map((g) => g.label)).toEqual([...CANONICAL_LAB_CATEGORY_ORDER]);
-
-    // Also verify strictly increasing rank for every adjacent pair.
-    for (let i = 1; i < CANONICAL_LAB_CATEGORY_ORDER.length; i += 1) {
-      expect(labCategoryRank(CANONICAL_LAB_CATEGORY_ORDER[i])).toBeGreaterThan(
-        labCategoryRank(CANONICAL_LAB_CATEGORY_ORDER[i - 1]),
-      );
-    }
+  it("orders the categories as the owner set them, whatever the sheet calls them", () => {
+    const headings = ["Blutbild", "Differenzial Blutbild relativ", "Differenzial Blutbild absolut", "Gerinnung", "Elektrolyte", "Nierenwerte", "Diabetologie", "Lipide", "Leberwerte", "Pankreas", "Schilddrüse", "Eisenstoffwechsel", "Tumormarker", "Hormone", "Entzündungsparameter", "Vitamine", "Herzparameter", "Antikörper", "Infektion", "Urin"];
+    const rows = headings.toReversed().map((panel, index) => makeLab({ id: `cat-${index}`, panel, analyte_name: `Marker ${index}` }));
+    const own = LAB_CATEGORY_IDS.filter((id) => id !== "protein" && id !== "allergy");
+    expect(buildLabCategoryGroups(rows, "de").map((group) => group.label)).toEqual(own.map((id) => labCategoryName(id, "de")));
   });
 
-  it("distinguishes Blutbild, Differenzial relativ, and Differenzial absolut", () => {
-    expect(labCategoryRank("Blutbild")).toBeLessThan(labCategoryRank("Differenzial Blutbild relativ"));
-    expect(labCategoryRank("Differenzial Blutbild relativ")).toBeLessThan(
-      labCategoryRank("Differenzial Blutbild absolut"),
-    );
-    expect(labCategoryRank("Differenzial Blutbild absolut")).toBeLessThan(labCategoryRank("Gerinnung"));
+  it("follows what the office decided for an analyte", () => {
+    const rows = [makeLab({ id: "a", analyte_name: "Sonderwert", panel: "Labor" })];
+    expect(buildLabCategoryGroups(rows, "de")[0].label).toBe("Sonstige");
+    const decisions = labCategoryDecisions([{ analyte_key: "sonderwert", kind: "amount", category: "hormones" }, { analyte_key: "x", kind: "amount", category: "gone" }]);
+    expect(decisions.size).toBe(1);
+    expect(buildLabCategoryGroups(rows, "de", decisions)[0].label).toBe("Hormone");
   });
 
   it("maps Russian and English panel names to canonical positions and puts uncategorized last", () => {
@@ -70,11 +54,11 @@ describe("portal lab results canonical category ordering", () => {
     const grouped = buildLabCategoryGroups(rows, "ru");
     expect(grouped.map((g) => g.label)).toEqual([
       "Общий анализ крови",
-      "Коагулограмма",
-      "Биохимия",
+      "Свёртываемость",
+      "Углеводный обмен",
       "Щитовидная железа",
       "Инфекции",
-      "Анализ мочи",
+      "Моча",
       "Другое",
     ]);
   });

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { LabCategorySelect } from "../lab-category-select";
 import {
   FlaskConical,
   Hash,
@@ -597,14 +598,8 @@ function PatientLabResultEditSheetContent({
                   required
                 />
               </Field>
-              <Field label={tx("Панель", "Panel")} htmlFor="lab-correction-panel">
-                <Input
-                  id="lab-correction-panel"
-                  value={form.panel}
-                  onChange={(event) => patchForm({ panel: event.target.value })}
-                  className={inputClass}
-                  maxLength={160}
-                />
+              <Field label={tx("Категория", "Kategorie")} htmlFor="lab-correction-category">
+                <LabCategorySelect id="lab-correction-category" analyteName={form.analyteName} unit={form.unit} panel={form.panel} className={inputClass} />
               </Field>
             </div>
             <Field label={tx("Лаборатория", "Labor")} htmlFor="lab-correction-laboratory">

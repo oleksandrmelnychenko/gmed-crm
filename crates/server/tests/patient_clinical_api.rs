@@ -5992,3 +5992,116 @@ async fn ceo_can_merge_two_names_of_one_lab_test_with_audit() {
     .expect("audit count");
     assert_eq!(audit_rows, 1);
 }
+
+#[tokio::test]
+async fn a_lab_category_is_set_once_for_all_patients() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("lab-category");
+    let analyte = format!("Sonderwert  {tag}");
+    let key = analyte
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let bearer = auth_header_for(admin_id, "ceo");
+    let mut patients = Vec::new();
+    for (index, panel) in ["Enzyme", "Leberwerte"].into_iter().enumerate() {
+        let patient_id = seed_patient(&pool, admin_id, &format!("{tag}-{index}")).await;
+        let (status, created) = json_request(
+            &app,
+            "POST",
+            &format!("/api/v1/patients/{patient_id}/lab-results"),
+            &bearer,
+            Some(json!({
+                "measured_at": "2026-06-17T00:00:00Z",
+                "analyte_name": analyte,
+                "panel": panel,
+                "result_text": "5",
+                "unit": "U/l",
+                "abnormal_flag": "normal",
+                "source_country": "DE",
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{created:?}");
+        patients.push(patient_id);
+    }
+
+    let choose = |category: Value| json!({ "analyte_name": analyte, "kind": "amount", "category": category });
+    for role in ["billing", "sales", "concierge", "interpreter"] {
+        let other = auth_header_for(admin_id, role);
+        for (method, body) in [("GET", None), ("PUT", Some(choose(json!("liver"))))] {
+            let (status, _) =
+                json_request(&app, method, "/api/v1/lab-analytes", &other, body).await;
+            assert!(
+                matches!(status, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED),
+                "{role} {method}: {status}"
+            );
+        }
+    }
+    let (status, _) = json_request(
+        &app,
+        "PUT",
+        "/api/v1/lab-analytes",
+        &bearer,
+        Some(choose(json!("Leberwerte"))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let decision = |body: &Value| {
+        body["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["analyte_key"] == json!(key))
+            .map(|entry| entry["category"].clone())
+    };
+    for category in ["liver", "heart"] {
+        let (status, body) = json_request(
+            &app,
+            "PUT",
+            "/api/v1/lab-analytes",
+            &bearer,
+            Some(choose(json!(category))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body:?}");
+        for patient_id in &patients {
+            let path = format!("/api/v1/patients/{patient_id}/lab-results");
+            let (_, labs) = json_request(&app, "GET", &path, &bearer, None).await;
+            assert_eq!(decision(&labs), Some(json!(category)));
+        }
+    }
+    // The heading of each document stays with its result.
+    let (_, list) = json_request(&app, "GET", "/api/v1/lab-analytes", &bearer, None).await;
+    let headings: Vec<_> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["analyte_name"].as_str().unwrap().contains(&tag))
+        .map(|item| item["panel"].clone())
+        .collect();
+    assert_eq!(headings, [json!("Enzyme"), json!("Leberwerte")]);
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'set_lab_analyte_category' AND new_value->>'analyte' = $1",
+    )
+    .bind(&key)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 2);
+
+    let (status, body) = json_request(
+        &app,
+        "PUT",
+        "/api/v1/lab-analytes",
+        &bearer,
+        Some(choose(Value::Null)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(decision(&body), None);
+}

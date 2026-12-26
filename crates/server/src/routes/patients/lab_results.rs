@@ -44,7 +44,16 @@ pub(super) async fn list_patient_lab_results(
 
     let items = rows.iter().map(patient_lab_result_json).collect::<Vec<_>>();
     let count = items.len();
-    Ok(Json(json!({ "items": items, "count": count })))
+    let categories = lab_category_decisions(&state.db).await.map_err(|error| {
+        tracing::error!(error = %error, "Failed to load laboratory categories");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to load patient lab results",
+        )
+    })?;
+    Ok(Json(
+        json!({ "items": items, "count": count, "categories": categories }),
+    ))
 }
 
 pub(super) fn patient_lab_result_json(row: &PgRow) -> Value {

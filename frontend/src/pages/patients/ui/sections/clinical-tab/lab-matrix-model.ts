@@ -1,6 +1,7 @@
 import { appDateKeyOf } from "@/lib/app-time-zone";
 
 import type { PatientLabResult } from "../../../model/detail-resource-types";
+import { labCategoryOf, type LabCategoryDecisions } from "../../../model/lab-categories";
 
 export interface LabCell {
   /** What was measured on that day, latest first; equal values are named once. */
@@ -30,8 +31,9 @@ export interface LabMatrixRow {
 
 export interface LabMatrixPanel {
   key: string;
-  /** `null`: the document names no section. */
+  /** `null`: neither known nor named by the document. */
   name: string | null;
+  rank: number;
   rows: LabMatrixRow[];
   abnormal: number;
 }
@@ -97,7 +99,11 @@ function splitByUnit(results: PatientLabResult[], dateOf: (result: PatientLabRes
 }
 
 /** Analytes down, days of measurement across. */
-export function buildLabMatrix(results: readonly PatientLabResult[]): LabMatrix {
+export function buildLabMatrix(
+  results: readonly PatientLabResult[],
+  lang: "ru" | "de" = "de",
+  decisions?: LabCategoryDecisions,
+): LabMatrix {
   const days = new Map<string, string>();
   const dateOf = (result: PatientLabResult) => {
     let day = days.get(result.id);
@@ -134,12 +140,13 @@ export function buildLabMatrix(results: readonly PatientLabResult[]): LabMatrix 
         cell.results.push(result);
       }
     }
-    // "Labor" is what the import writes when the document has no sections.
-    const panelName = own.map((result) => result.panel?.trim() ?? "").find((name) => name && keyOf(name) !== "labor") ?? null;
-    const panelKey = panelName ? keyOf(panelName) : "";
+    // Sheets name different headings or none; one that says something decides.
+    const categories = own.map((result) => labCategoryOf(result, lang, decisions));
+    const category = categories.reduce((best, next) => (next.rank < best.rank ? next : best));
+    const panelKey = category.key;
     let panel = panels.get(panelKey);
     if (!panel) {
-      panel = { key: panelKey, name: panelName, rows: [], abnormal: 0 };
+      panel = { key: panelKey, name: category.label, rank: category.rank, rows: [], abnormal: 0 };
       panels.set(panelKey, panel);
     }
     const [latest] = own;
@@ -155,8 +162,7 @@ export function buildLabMatrix(results: readonly PatientLabResult[]): LabMatrix 
     if (isAbnormal(latest)) panel.abnormal += 1;
   }
 
-  const sorted = [...panels.values()].sort((a, b) =>
-    Number(a.name === null) - Number(b.name === null) || (a.name ?? "").localeCompare(b.name ?? ""));
+  const sorted = [...panels.values()].sort((a, b) => a.rank - b.rank || (a.name ?? "").localeCompare(b.name ?? ""));
   for (const panel of sorted) panel.rows.sort((a, b) => a.name.localeCompare(b.name));
   return { dates, panels: sorted, rowCount: rows.length };
 }

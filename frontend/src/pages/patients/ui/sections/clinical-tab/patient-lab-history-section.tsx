@@ -27,6 +27,9 @@ import {
 import { ClinicalRecordSource } from "../clinical-record-source";
 import { LabResultsPdfAction } from "../lab-results-pdf-action";
 
+import { useLabCategories } from "../../../data/lab-categories-store";
+import { LabCategorySelect } from "../../lab-category-select";
+
 import { Field } from "./clinical-primitives";
 import { LabMatrix } from "./lab-matrix";
 import { buildLabMatrix, isAbnormal } from "./lab-matrix-model";
@@ -255,6 +258,9 @@ export function PatientLabHistorySection({
   const [labMergeOpen, setLabMergeOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [abnormalOnly, setAbnormalOnly] = useState(false);
+  const decisions = useLabCategories();
+  const [category, setCategory] = useState<string | null>(null);
+  const [closedPanels, setClosedPanels] = useState<ReadonlySet<string>>(new Set());
 
   const filteredLabResults = useMemo(
     () => filterPatientLabResultsByPeriod(
@@ -266,10 +272,11 @@ export function PatientLabHistorySection({
   );
 
   const matrix = useMemo(() => {
-    const whole = buildLabMatrix(filteredLabResults);
+    const whole = buildLabMatrix(filteredLabResults, uiLang(tx), decisions);
     const query = search.trim().toLocaleLowerCase();
-    if (!query && !abnormalOnly) return whole;
+    if (!query && !abnormalOnly && !category) return whole;
     const panels = whole.panels
+      .filter((panel) => !category || panel.key === category)
       .map((panel) => ({
         ...panel,
         rows: panel.rows.filter((row) =>
@@ -277,7 +284,11 @@ export function PatientLabHistorySection({
       }))
       .filter((panel) => panel.rows.length > 0);
     return { ...whole, panels, rowCount: panels.reduce((sum, panel) => sum + panel.rows.length, 0) };
-  }, [abnormalOnly, filteredLabResults, search]);
+  }, [abnormalOnly, category, decisions, filteredLabResults, search, tx]);
+  const categories = useMemo(
+    () => buildLabMatrix(filteredLabResults, uiLang(tx), decisions).panels,
+    [decisions, filteredLabResults, tx],
+  );
   const allLabResultGroups = useMemo(() => groupPatientLabResults(labResults), [labResults]);
 
   const labPeriodIsApplied = Boolean(labPeriodApplied.dateFrom || labPeriodApplied.dateTo);
@@ -397,6 +408,38 @@ export function PatientLabHistorySection({
           </Button>
         </div>
 
+        {categories.length > 1 ? (
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-border/50 px-3 py-2.5" data-testid="lab-categories">
+            {[{ key: null, name: tx("Все категории", "Alle Kategorien"), count: categories.reduce((sum, panel) => sum + panel.rows.length, 0), abnormal: 0 },
+              ...categories.map((panel) => ({ key: panel.key, name: panel.name ?? tx("Без категории", "Ohne Kategorie"), count: panel.rows.length, abnormal: panel.abnormal }))].map((pill) => (
+              <button
+                key={pill.key ?? "all"}
+                type="button"
+                aria-pressed={category === pill.key}
+                onClick={() => setCategory(category === pill.key ? null : pill.key)}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors pointer-coarse:min-h-10",
+                  category === pill.key
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border/70 bg-background text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {pill.name}
+                <span className="font-mono text-[11px] tabular-nums opacity-80">{pill.count}</span>
+                {pill.abnormal > 0 && category !== pill.key ? <span aria-hidden="true" className="size-1.5 rounded-full bg-rose-500" /> : null}
+              </button>
+            ))}
+            <span className="ml-auto flex gap-2">
+              <Button type="button" size="sm" variant="outline" className="h-8 rounded-lg" disabled={closedPanels.size === 0} onClick={() => setClosedPanels(new Set())}>
+                {tx("Развернуть все", "Alle aufklappen")}
+              </Button>
+              <Button type="button" size="sm" variant="outline" className="h-8 rounded-lg" disabled={categories.every((panel) => closedPanels.has(panel.key))} onClick={() => setClosedPanels(new Set(categories.map((panel) => panel.key)))}>
+                {tx("Свернуть все", "Alle zuklappen")}
+              </Button>
+            </span>
+          </div>
+        ) : null}
+
         {matrix.rowCount === 0 ? (
           <div className="m-3 rounded-xl border border-dashed border-border/60 bg-muted/25 px-4 py-6 text-sm text-muted-foreground">
             {labResults.length === 0
@@ -407,7 +450,16 @@ export function PatientLabHistorySection({
           <LabMatrix
             matrix={matrix}
             tx={tx}
+            closedPanels={closedPanels}
+            onClosedPanelsChange={setClosedPanels}
             renderDetails={(row) => (
+              <>
+              {canManage ? (
+                <div className="flex flex-wrap items-center gap-2 px-1.5 pt-1 pb-2 text-xs font-semibold text-muted-foreground">
+                  {tx("Категория", "Kategorie")}
+                  <LabCategorySelect analyteName={row.latest.analyte_name} unit={row.latest.unit} panel={row.latest.panel} className="w-72 max-w-full" />
+                </div>
+              ) : null}
               <PatientLabHistoryTable
                 rows={row.results}
                 storageKey={`patient-clinical:lab-history:${row.key}`}
@@ -416,6 +468,7 @@ export function PatientLabHistorySection({
                 onEdit={setLabResultEditor}
                 onDelete={setLabResultDeleteTarget}
               />
+              </>
             )}
           />
         )}

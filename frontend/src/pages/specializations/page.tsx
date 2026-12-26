@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   BriefcaseMedical,
+  FlaskConical,
   FolderTree,
   LoaderCircle,
   Pencil,
@@ -20,6 +21,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
+import { hasCapability } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import {
   createSpecialization,
@@ -50,6 +52,7 @@ import {
 } from "./model/specializations-catalog";
 import { differingLanguageNames } from "./specialization-names";
 import { DocumentCategoriesDirectory } from "./ui/document-categories-directory";
+import { LabAnalytesDirectory } from "./ui/lab-analytes-directory";
 import { SpecializationSheet } from "./ui/specialization-sheet";
 import { activeBadge } from "./ui/specializations-primitives";
 import { WorkTypeSheet } from "./ui/work-type-sheet";
@@ -60,12 +63,14 @@ export function SpecializationsPage() {
   const { lang } = useLang();
   const [params, setParams] = useSearchParams();
   if (!providerPermissions(user).canManageRegistry) return <SpecializationsDirectory />;
-  const tab = params.get("tab") === "categories" ? "categories" : "specializations";
+  const canSeeLabs = hasCapability(user, "patients.medical.edit");
+  const wanted = params.get("tab");
+  const tab = wanted === "categories" || (wanted === "labs" && canSeeLabs) ? wanted : "specializations";
   const tabs = (
     <Tabs
       value={tab}
       onValueChange={(value) =>
-        setParams(value === "categories" ? { tab: "categories" } : {}, { replace: true })
+        setParams(value === "specializations" ? {} : { tab: value }, { replace: true })
       }
     >
       <TabsList className="w-max max-w-full flex-wrap justify-start gap-1 rounded-none bg-transparent p-0 group-data-horizontal/tabs:h-auto">
@@ -77,9 +82,16 @@ export function SpecializationsPage() {
           <FolderTree />
           {lang === "ru" ? "Категории документов" : "Dokumentkategorien"}
         </TabsTrigger>
+        {canSeeLabs ? (
+          <TabsTrigger value="labs" className="h-9 min-w-0 px-3 text-xs sm:h-8">
+            <FlaskConical />
+            {lang === "ru" ? "Категории анализов" : "Laborkategorien"}
+          </TabsTrigger>
+        ) : null}
       </TabsList>
     </Tabs>
   );
+  if (tab === "labs") return <LabAnalytesDirectory tabs={tabs} />;
   return tab === "categories" ? (
     <DocumentCategoriesDirectory tabs={tabs} />
   ) : (

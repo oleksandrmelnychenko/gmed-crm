@@ -25,12 +25,13 @@ import {
   isAbnormalLabFlag,
   type PortalLabResult,
 } from "./model/portal-lab-results-model";
+import { labCategoryDecisions, type LabCategoryDecision } from "./model/lab-categories";
+import { PortalExaminations } from "./ui/portal-medical-examinations";
 import type { PortalVitalPoint } from "./ui/portal-vitals-trends";
 import { cn } from "@/lib/utils";
 import { NO_KNOWN_ALLERGIES_TEXT, allergyCategoryLabel, splitAllergiesByPriority, withoutNoKnownAllergies } from "./model/allergy-categories";
 import { allergySeverityLabel } from "./model/allergy-severity";
 import { vaccinationDiseaseName, vaccinationDoseProgress, vaccinationStatusName } from "./model/vaccinations";
-import { ParagraphText } from "@/components/paragraph-text";
 
 /**
  * The patient's own medical record (owner 2026-11-28): the sections of the
@@ -74,6 +75,7 @@ type MedicalRecord = {
   doctors?: Doctor[];
   medication_list?: MedicationState[];
   lab_results?: PortalLabResult[];
+  lab_categories?: LabCategoryDecision[];
   vitals_history?: PortalVitalPoint[];
   vaccination_overview?: VaccinationOverviewItem[];
   vaccination_updated_at?: Text;
@@ -229,12 +231,14 @@ function renderMedicalRecordSection(
   testId: string,
   count: number | null,
   body: ReactNode,
+  actions: ReactNode = null,
 ) {
   return (
     <section data-testid={testId} className="min-w-0 rounded-xl border border-border/70 bg-card">
       <header className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-3 sm:px-4">
         <h2 className="min-w-0 text-sm font-semibold text-foreground"><SectionHeading icon={icon}>{heading}</SectionHeading></h2>
         {count === null ? null : <Badge variant="outline" className="rounded-full text-xs sm:text-[11px]">{count}</Badge>}
+        {actions}
       </header>
       {body}
     </section>
@@ -405,7 +409,7 @@ export function PatientMedicalRecordPage() {
   ].filter((group) => group.rows.length > 0);
   const splitAllergies = splitAllergiesByPriority(record?.allergies ?? []);
   const labs = record?.lab_results ?? [];
-  const labGroups = buildLabCategoryGroups(labs, portalLang);
+  const labGroups = buildLabCategoryGroups(labs, portalLang, labCategoryDecisions(record?.lab_categories));
   const abnormalLabCount = labs.filter((item) => isAbnormalLabFlag(item.abnormal_flag)).length;
   const latestLabDate = labs.reduce<string | null>((latest, item) => {
     const key = appDateKeyOf(item.measured_at);
@@ -855,17 +859,28 @@ export function PatientMedicalRecordPage() {
             </div>
           ))) : null}
 
-          {record.examinations.length > 0 ? renderMedicalRecordSection(FlaskConical, copy.examinations, "portal-medical-examinations", record.examinations.length, renderMedicalRecordRows(record.examinations, (item) => (
-            <>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className={rowTitle}>{tr(item.title)}</span>
-                {item.kind?.trim() ? <StatusChip>{examinationKindLabel[item.kind] ?? tr(item.kind)}</StatusChip> : null}
-                {item.performed_on ? <span className={rowMeta}>{clinicalDate(item.performed_on)}</span> : null}
-                {doctorLine(item) ? <span className={cn(rowMeta, "sm:ml-auto")}>{doctorLine(item)}</span> : null}
-              </div>
-              {item.result ? <ParagraphText text={tr(item.result)} className="mt-1 text-sm leading-snug text-foreground" /> : null}
-            </>
-          ))) : null}
+          {record.examinations.length > 0 ? (
+            <PortalExaminations
+              rows={record.examinations.map((item) => ({
+                id: item.id,
+                title: <span className={rowTitle}>{tr(item.title)}</span>,
+                meta: (
+                  <>
+                    {item.kind?.trim() ? <StatusChip>{examinationKindLabel[item.kind] ?? tr(item.kind)}</StatusChip> : null}
+                    {item.performed_on ? <span className={rowMeta}>{clinicalDate(item.performed_on)}</span> : null}
+                    {doctorLine(item) ? <span className={cn(rowMeta, "sm:ml-auto")}>{doctorLine(item)}</span> : null}
+                  </>
+                ),
+                result: item.result ? tr(item.result) : null,
+              }))}
+              labels={{
+                expandAll: ptx({ ru: "Развернуть все", de: "Alle aufklappen", en: "Expand all", es: "Desplegar todo" }),
+                collapseAll: ptx({ ru: "Свернуть все", de: "Alle zuklappen", en: "Collapse all", es: "Plegar todo" }),
+              }}
+            >
+              {(body, actions) => renderMedicalRecordSection(FlaskConical, copy.examinations, "portal-medical-examinations", record.examinations.length, body, actions)}
+            </PortalExaminations>
+          ) : null}
 
           {labs.length > 0 ? renderMedicalRecordSection(Droplet, copy.labs, "portal-medical-labs", labs.length, (
             <div className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3.5">

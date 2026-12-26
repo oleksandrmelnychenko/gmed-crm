@@ -25,7 +25,7 @@ describe("lab matrix", () => {
     const matrix = buildLabMatrix(results);
     expect(matrix.dates).toEqual(["2026-06-17", "2026-06-23"]);
     expect(matrix.rowCount).toBe(3);
-    expect(matrix.panels[0].abnormal).toBe(1);
+    expect(matrix.panels.reduce((sum, panel) => sum + panel.abnormal, 0)).toBe(1);
     const iron = rowOf(results, "Eisen");
     expect(iron.change).toMatchObject({ difference: 16, percent: 25 });
     expect(iron.isNew).toBe(false);
@@ -59,15 +59,21 @@ describe("lab matrix", () => {
     ]);
     const matrix = buildLabMatrix(results);
     expect(matrix.rowCount).toBe(2);
-    expect(matrix.panels[0].rows.map((row) => row.latest.unit).sort()).toEqual(["%", "Tsd./µl"]);
-    expect(new Set(matrix.panels[0].rows.map((row) => row.key)).size).toBe(2);
-    expect(matrix.panels[0].rows.every((row) => row.cells.get("2026-06-17")!.results.length === 1)).toBe(true);
+    const rows = matrix.panels.flatMap((panel) => panel.rows);
+    expect(matrix.panels.map((panel) => panel.key)).toEqual(["diffRelative", "diffAbsolute"]);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(2);
+    expect(rows.every((row) => row.cells.get("2026-06-17")!.results.length === 1)).toBe(true);
     // A laboratory that changed its unit still measured the same thing.
     expect(buildLabMatrix([result("DHEA", "2026-06-17", 342, { unit: "µg/dl" }), result("DHEA", "2026-06-23", 11.6, { unit: "µmol/l" })]).rowCount).toBe(1);
   });
 
-  it("lists results without a section last", () => {
-    const matrix = buildLabMatrix([result("A", "2026-06-17", 1, { panel: "Labor" }), result("B", "2026-06-17", 1)]);
-    expect(matrix.panels.map((panel) => panel.name)).toEqual(["Klinische Chemie", null]);
+  it("gathers one analyte from different headings and keeps the order of the cabinet", () => {
+    const matrix = buildLabMatrix([
+      result("AP (Alkalische Phosphatase)", "2026-06-17", 70, { panel: "Enzyme" }),
+      result("AP (Alkalische Phosphatase)", "2026-06-23", 72, { panel: "Leberwerte" }),
+      result("AP (Alkalische Phosphatase)", "2026-07-01", 71, { panel: null }),
+      result("Hämoglobin", "2026-06-17", 14, { panel: null }), result("Unklar", "2026-06-17", 1, { panel: "Labor" }),
+    ]);
+    expect(matrix.panels.map((panel) => [panel.name, panel.rows.length])).toEqual([["Blutbild", 1], ["Leberwerte", 1], [null, 1]]);
   });
 });

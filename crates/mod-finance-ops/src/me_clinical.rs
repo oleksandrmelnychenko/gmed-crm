@@ -245,6 +245,13 @@ pub async fn portal_clinical_view_with_deps<D: MeClinicalDeps>(
         .bind(patient_id)
         .fetch_all(&state.db)
         .await?;
+        // One category per analyte for everybody, as the office set it.
+        let lab_categories = sqlx::query_scalar::<_, Value>(
+            "SELECT jsonb_build_object('analyte_key', analyte_key, 'kind', kind, 'category', category)
+               FROM ref_lab_analyte_categories ORDER BY analyte_key, kind",
+        )
+        .fetch_all(&state.db)
+        .await?;
         // The vaccination status per disease and the section's last change
         // («Für den Patienten»): statuses and dates only, never the lot,
         // the vaccinating site, the note or the proof document.
@@ -264,6 +271,7 @@ pub async fn portal_clinical_view_with_deps<D: MeClinicalDeps>(
             doctors,
             medication_list,
             lab_results,
+            lab_categories,
             vaccination_overview,
             vaccinations_updated_at,
         ))
@@ -274,6 +282,7 @@ pub async fn portal_clinical_view_with_deps<D: MeClinicalDeps>(
         doctors,
         medication_list,
         lab_results,
+        lab_categories,
         vaccination_overview,
         vaccinations_updated_at,
     ) = match extras {
@@ -297,6 +306,7 @@ pub async fn portal_clinical_view_with_deps<D: MeClinicalDeps>(
             view["doctors"] = json!(doctors);
             view["medication_list"] = json!(medication_list);
             view["lab_results"] = json!(lab_results);
+            view["lab_categories"] = json!(lab_categories);
             view["vaccination_overview"] = json!(vaccination_overview);
             view["vaccination_updated_at"] = json!(vaccinations_updated_at);
             Ok(view)

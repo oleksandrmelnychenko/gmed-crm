@@ -1,6 +1,8 @@
 import { appDateKeyOf } from "@/lib/app-time-zone";
 import type { PortalLang } from "@/lib/portal-i18n";
 
+import { labCategoryOf, type LabCategoryDecisions } from "./lab-categories";
+
 export type PortalLabResult = {
   id: string;
   measured_at: string;
@@ -16,244 +18,6 @@ export type PortalLabResult = {
   reference_high?: number | string | null;
   abnormal_flag: string;
 };
-
-/**
- * Canonical initial sorting order of laboratory categories in the patient portal
- * (owner 2026-12-13):
- * Blutbild > Differenzial Blutbild relativ > Differenzial Blutbild absolut >
- * Gerinnung > Elektrolyte > Nierenwerte > Diabetologie > Lipide > Leberwerte >
- * Pankreas > Schilddrüse > Eisenstoffwechsel > Tumormarker > Hormone >
- * Entzündungsparameter > Vitamine > Herzparameter > Antikörper > Infektion > Urin
- */
-export const CANONICAL_LAB_CATEGORY_ORDER = [
-  "Blutbild",
-  "Differenzial Blutbild relativ",
-  "Differenzial Blutbild absolut",
-  "Gerinnung",
-  "Elektrolyte",
-  "Nierenwerte",
-  "Diabetologie",
-  "Lipide",
-  "Leberwerte",
-  "Pankreas",
-  "Schilddrüse",
-  "Eisenstoffwechsel",
-  "Tumormarker",
-  "Hormone",
-  "Entzündungsparameter",
-  "Vitamine",
-  "Herzparameter",
-  "Antikörper",
-  "Infektion",
-  "Urin",
-] as const;
-
-type CategoryRule = {
-  rank: number;
-  patterns: RegExp[];
-};
-
-const CANONICAL_CATEGORY_RULES: readonly CategoryRule[] = [
-  {
-    rank: 1,
-    patterns: [
-      /\bdifferen[tz]ial[\s-]*blutbild\b.*\brelativ\b/i,
-      /\bdiff[\s.-]*blutbild\b.*\brel\b/i,
-      /дифференц.*относ|лейкоцитарн.*формул.*относ/i,
-      /\bdifferential\b.*\brelative\b/i,
-    ],
-  },
-  {
-    rank: 2,
-    patterns: [
-      /\bdifferen[tz]ial[\s-]*blutbild\b.*\babsolut\b/i,
-      /\bdiff[\s.-]*blutbild\b.*\babs\b/i,
-      /дифференц.*абсол|лейкоцитарн.*формул.*абсол/i,
-      /\bdifferential\b.*\babsolute\b/i,
-    ],
-  },
-  {
-    rank: 0,
-    patterns: [
-      /\bblutbild\b/i,
-      /\bh[aä]matologie\b/i,
-      /общий\s+анализ\s+крови|клинический\s+анализ\s+крови|гематолог/i,
-      /\bblood\s*count\b|\bcbc\b|\bhematology\b|\bhemograma\b/i,
-    ],
-  },
-  {
-    rank: 3,
-    patterns: [
-      /\bgerinnung/i,
-      /\bh[aä]mostase/i,
-      /коагулограмм|св[её]ртываем|гемостаз/i,
-      /\bcoagulation\b|\bcoagulaci[oó]n\b/i,
-    ],
-  },
-  {
-    rank: 4,
-    patterns: [
-      /\belektrolyt/i,
-      /\bspurenelement/i,
-      /электролит|микроэлемент/i,
-      /\belectrolyte|\belectrolito/i,
-    ],
-  },
-  // Broad biochemistry panels ("Биохимия" / "Klinische Chemie") sit in the clinical
-  // chemistry band right after Gerinnung/Elektrolyte and before Tumormarker/Infektion/Urin.
-  {
-    rank: 4.5,
-    patterns: [
-      /биохим/i,
-      /\bbiochem/i,
-      /\bklinische\s+chemie\b/i,
-      /\bstoffwechsel\b/i,
-      /\bbioqu[ií]mica\b/i,
-    ],
-  },
-  {
-    rank: 5,
-    patterns: [
-      /\bnieren/i,
-      /\bniere\b/i,
-      /\bharntrakt\b/i,
-      /почк|почечн/i,
-      /\bkidney\b|\brenal\b/i,
-    ],
-  },
-  {
-    rank: 6,
-    patterns: [
-      /\bdiabet/i,
-      /\bglukose|\bglucose|\bblutzucker/i,
-      /диабет|углеводн/i,
-    ],
-  },
-  {
-    rank: 7,
-    patterns: [
-      /\blipid/i,
-      /\bfettstoffwechsel\b|\bfettwerte\b/i,
-      /липид|холестерин/i,
-      /\bl[ií]pido/i,
-    ],
-  },
-  {
-    rank: 8,
-    patterns: [
-      /\bleber/i,
-      /\bgalle\b/i,
-      /\benzyme\b/i,
-      /печен|печ[её]ноч/i,
-      /\bliver\b|\bhep[aá]tic/i,
-    ],
-  },
-  {
-    rank: 9,
-    patterns: [
-      /\bpankreas\b|\bpancreas\b|\bp[aá]ncreas\b/i,
-      /панкреас|поджелудоч/i,
-    ],
-  },
-  {
-    rank: 10,
-    patterns: [
-      /\bschilddr[uü]se/i,
-      /щитовидн/i,
-      /\bthyroid\b|\btiroides\b/i,
-    ],
-  },
-  {
-    rank: 11,
-    patterns: [
-      /\beisen/i,
-      /желез|ферритин/i,
-      /\biron\b|\bhierro\b/i,
-    ],
-  },
-  {
-    rank: 12,
-    patterns: [
-      /\btumor/i,
-      /онкомаркер|опухол/i,
-    ],
-  },
-  {
-    rank: 13,
-    patterns: [
-      /\bhormon/i,
-      /гормон|эндокрин/i,
-    ],
-  },
-  {
-    rank: 14,
-    patterns: [
-      /\bentz[uü]ndung/i,
-      /воспален/i,
-      /\binflamm|\binflamac/i,
-    ],
-  },
-  {
-    rank: 15,
-    patterns: [
-      /\bvitamin/i,
-      /витамин/i,
-    ],
-  },
-  {
-    rank: 16,
-    patterns: [
-      /\bherz/i,
-      /\bkardio|\bcardiac|\bcard[ií]ac/i,
-      /сердц|кардиомаркер|кардиолог/i,
-    ],
-  },
-  {
-    rank: 17,
-    patterns: [
-      /\b(?:auto)?antik[oö]rper/i,
-      /\bimmun/i,
-      /антител|аутоантител|иммунолог/i,
-      /\bantibod|\banticuerpo/i,
-    ],
-  },
-  {
-    rank: 18,
-    patterns: [
-      /\binfekt/i,
-      /\bserolog|\bimpftiter/i,
-      /инфекц|серолог/i,
-      /\binfect|\binfecc/i,
-    ],
-  },
-  {
-    rank: 19,
-    patterns: [
-      /\burin/i,
-      /моч[аиуе]/i,
-      /\borina\b/i,
-    ],
-  },
-];
-
-const GENERIC_PANEL_RE = /^(?:labor|sonstiges|sonstige|other|others|otros|другое|прочее|общее)$/i;
-
-export function normalizeLabCategoryKey(panel: string | null | undefined): string {
-  return (panel ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
-}
-
-export function labCategoryRank(panel: string | null | undefined): number {
-  const normalized = normalizeLabCategoryKey(panel);
-  if (!normalized || GENERIC_PANEL_RE.test(normalized)) {
-    return 200;
-  }
-  for (const rule of CANONICAL_CATEGORY_RULES) {
-    if (rule.patterns.some((pattern) => pattern.test(normalized))) {
-      return rule.rank;
-    }
-  }
-  return 100;
-}
 
 export function uncategorizedPanelLabel(lang: PortalLang): string {
   switch (lang) {
@@ -363,6 +127,8 @@ export function formatLabShortDate(iso: string): string {
 export type LabCategoryGroup = {
   key: string;
   label: string;
+  /** Ours and already in the reader's language; otherwise the document's heading. */
+  own: boolean;
   rank: number;
   rows: PortalLabResult[];
   abnormalCount: number;
@@ -381,21 +147,23 @@ function compareMeasuredAtDesc(a: PortalLabResult, b: PortalLabResult): number {
 export function buildLabCategoryGroups(
   rows: readonly PortalLabResult[],
   lang: PortalLang,
+  decisions?: LabCategoryDecisions,
 ): LabCategoryGroup[] {
   const map = new Map<string, LabCategoryGroup>();
   const fallbackLabel = uncategorizedPanelLabel(lang);
 
   for (const row of rows) {
-    const trimmed = row.panel?.trim() ?? "";
-    const key = normalizeLabCategoryKey(trimmed) || "__uncategorized__";
-    const label = trimmed || fallbackLabel;
-    const rank = labCategoryRank(trimmed);
+    const category = labCategoryOf(row, lang, decisions);
+    const key = category.key || "__uncategorized__";
+    const label = category.label ?? fallbackLabel;
+    const { own, rank } = category;
 
     let group = map.get(key);
     if (!group) {
       group = {
         key,
         label,
+        own,
         rank,
         rows: [],
         abnormalCount: 0,
@@ -426,13 +194,16 @@ export function buildLabCategoryGroups(
 export function sortLabResultsFlat(
   rows: readonly PortalLabResult[],
   mode: LabSortMode,
+  decisions?: LabCategoryDecisions,
 ): PortalLabResult[] {
   const copy = [...rows];
+  const categories = new Map(rows.map((row) => [row, labCategoryOf(row, "de", decisions)]));
+  const rankOf = (row: PortalLabResult) => categories.get(row)?.rank ?? 0;
   if (mode === "date") {
     return copy.sort((a, b) => {
       const cmp = compareMeasuredAtDesc(a, b);
       if (cmp !== 0) return cmp;
-      return labCategoryRank(a.panel) - labCategoryRank(b.panel);
+      return rankOf(a) - rankOf(b);
     });
   }
   if (mode === "analyte") {
@@ -443,9 +214,9 @@ export function sortLabResultsFlat(
     });
   }
   return copy.sort((a, b) => {
-    const rankDiff = labCategoryRank(a.panel) - labCategoryRank(b.panel);
+    const rankDiff = rankOf(a) - rankOf(b);
     if (rankDiff !== 0) return rankDiff;
-    const panelCmp = (a.panel ?? "").localeCompare(b.panel ?? "", undefined, { sensitivity: "base" });
+    const panelCmp = (categories.get(a)?.key ?? "").localeCompare(categories.get(b)?.key ?? "");
     if (panelCmp !== 0) return panelCmp;
     return compareMeasuredAtDesc(a, b);
   });
@@ -492,6 +263,7 @@ export function analyteSeriesKey(analyteName: string, unit: string | null | unde
 export function buildLabAnalyteSeries(
   rows: readonly PortalLabResult[],
   lang: PortalLang,
+  decisions?: LabCategoryDecisions,
 ): PortalLabAnalyteSeries[] {
   const byKey = new Map<string, {
     analyteName: string;
@@ -508,8 +280,9 @@ export function buildLabAnalyteSeries(
     const unit = (row.unit ?? "").trim();
     const key = analyteSeriesKey(row.analyte_name, unit);
     const bounds = parseLabReferenceRange(row);
-    const categoryLabel = row.panel?.trim() || fallbackLabel;
-    const categoryRank = labCategoryRank(row.panel);
+    const category = labCategoryOf(row, lang, decisions);
+    const categoryLabel = category.label ?? fallbackLabel;
+    const categoryRank = category.rank;
 
     let bucket = byKey.get(key);
     if (!bucket) {
