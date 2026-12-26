@@ -3510,7 +3510,7 @@ async fn patient_vitals_round_trip_and_clinical_warnings_flow_through_profile() 
     assert_eq!(
         lab_items
             .iter()
-            .filter(|row| row["analyte_name"] == "Leukocytes")
+            .filter(|row| row["analyte_name"] == "Leukozyten")
             .count(),
         2
     );
