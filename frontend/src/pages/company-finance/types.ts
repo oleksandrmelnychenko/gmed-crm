@@ -219,6 +219,9 @@ export type CompanyFinancialAccount = {
   movement_count: number;
   transfer_count: number;
   latest_movement_on: string | null;
+  /** The concierge who carries this card. */
+  holder_user_id?: string | null;
+  holder_name?: string | null;
   is_default: boolean;
   is_active: boolean;
   created_at: string;
@@ -350,6 +353,9 @@ export type CompanyConciergeExpenseItem = {
   paid_by_submitter?: boolean;
   /** Paid by the concierge from money GMED gave him beforehand. */
   from_advance?: boolean;
+  /** The company card its author paid with. */
+  paid_account_id?: string | null;
+  paid_account_name?: string | null;
   /** Who should bear the cost in the view of whoever filed the receipt. */
   billing_suggestion?: "patient" | "agency" | null;
   purchase_limit?: string | null;

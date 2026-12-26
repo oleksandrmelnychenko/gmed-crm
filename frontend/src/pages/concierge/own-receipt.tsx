@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { ApiRequestError, clearApiCache } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
-import { formatMoneyAmount, moneyInputMessage } from "@/lib/money";
+import { moneyInputMessage } from "@/lib/money";
 
 import { BillingSuggestionChoice, type BillingSuggestion } from "./billing-suggestion";
 import { ConciergeDialogSection, ConciergeField } from "./dialog-layout";
@@ -16,11 +16,12 @@ import {
   conciergeExpenseSubmitErrorMessage,
   isExpenseRequestIdReused,
   validateConciergeExpenseReceiptFile,
+  type CompanyCard,
 } from "./expense-receipt-model";
 import type { ConciergeTask } from "./model";
 import { availableAdvance, getMyExpenses } from "./my-expenses-api";
+import { PayerChoice, usualPayer } from "./payer-choice";
 import {
-  PAID_BY_OPTIONS,
   choiceActiveClass,
   choiceClass,
   copy as quickCopy,
@@ -91,6 +92,7 @@ export function useOwnReceipt({ active, patientId, workDay, lang, disabled }: {
   const [vatRate, setVatRate] = useState<QuickExpenseVatRate>("19");
   const [paidBy, setPaidBy] = useState<PaidBy>("agency");
   const [advanceLeft, setAdvanceLeft] = useState(0);
+  const [cards, setCards] = useState<CompanyCard[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [orderId, setOrderId] = useState("");
   const [suggestion, setSuggestion] = useState<BillingSuggestion | null>("patient");
@@ -111,6 +113,7 @@ export function useOwnReceipt({ active, patientId, workDay, lang, disabled }: {
     setVatRate("19");
     setPaidBy("agency");
     setAdvanceLeft(0);
+    setCards([]);
     setOrders([]);
     setOrderId("");
     setPickedDate(null);
@@ -119,9 +122,11 @@ export function useOwnReceipt({ active, patientId, workDay, lang, disabled }: {
     // Whoever has GMED's money in his hands usually pays with it.
     void getMyExpenses().catch(() => null).then((response) => {
       const left = availableAdvance(response?.advances?.find((row) => row.currency === "EUR"));
-      if (cancelled || left === 0) return;
+      if (cancelled) return;
+      const ownCards = (response?.cards ?? []).filter((card) => card.currency === "EUR");
       setAdvanceLeft(left);
-      if (!paidTouchedRef.current) setPaidBy("advance");
+      setCards(ownCards);
+      if (!paidTouchedRef.current) setPaidBy(usualPayer(ownCards, left));
     });
     return () => { cancelled = true; };
   }, [active]);
@@ -239,16 +244,16 @@ export function useOwnReceipt({ active, patientId, workDay, lang, disabled }: {
                 <Input className="bg-field" value={vendor} maxLength={QUICK_EXPENSE_VENDOR_MAX} disabled={disabled} onChange={(event) => setVendor(event.target.value)} />
               </ConciergeField>
             </div>
-            <Choices label={labels.paidBy} className="grid-cols-2">
-              {advanceLeft > 0 ? (
-                <Choice active={paidBy === "advance"} disabled={disabled} className="flex-wrap gap-x-2" onClick={() => { paidTouchedRef.current = true; setPaidBy("advance"); }}>
-                  {labels.paidAdvance} <span className="money">{formatMoneyAmount(advanceLeft, "EUR")}</span>
-                </Choice>
-              ) : null}
-              {PAID_BY_OPTIONS.map((option) => (
-                <Choice key={option.value} active={paidBy === option.value} disabled={disabled} className={option.value === "agency" && advanceLeft === 0 ? "col-span-2" : undefined} onClick={() => { paidTouchedRef.current = true; setPaidBy(option.value); }}>{labels[option.label]}</Choice>
-              ))}
-            </Choices>
+            <PayerChoice
+              value={paidBy}
+              cards={cards}
+              advanceLeft={advanceLeft}
+              lang={lang}
+              disabled={disabled}
+              buttonClassName={cn(choiceClass, "min-h-10 text-sm")}
+              activeClassName={choiceActiveClass}
+              onChange={(payer) => { paidTouchedRef.current = true; setPaidBy(payer); }}
+            />
             {paidBy === "patient" ? null : <BillingSuggestionChoice value={suggestion} lang={lang} disabled={disabled} onChange={setSuggestion} />}
             <Choices label={own.vat} className="grid-cols-3">
               {QUICK_EXPENSE_VAT_RATES.map((rate) => (

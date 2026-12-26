@@ -8,6 +8,7 @@ import {
   refreshAuthSession,
 } from "@/lib/api";
 
+import { payerCardId } from "./expense-receipt-model";
 import type {
   ConciergeExpenseContext,
   ConciergeExpenseListResponse,
@@ -26,7 +27,9 @@ function expenseFormData(input: ConciergeExpenseSubmitInput) {
   form.set("amount_vat", input.amountVat);
   form.set("amount_gross", input.amountGross);
   form.set("currency", input.currency);
-  form.set("paid_by", input.paidBy);
+  const cardId = payerCardId(input.paidBy);
+  form.set("paid_by", cardId ? "agency" : input.paidBy);
+  if (cardId) form.set("paid_account_id", cardId);
   // The patient has paid already: nobody is left to bill.
   if (input.billingSuggestion && input.paidBy !== "patient") form.set("billing_suggestion", input.billingSuggestion);
   form.set("service_delivered", String(input.serviceDelivered));

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { LoaderCircle, RefreshCw } from "lucide-react";
+import { CreditCard, LoaderCircle, RefreshCw } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,7 @@ import {
   type MyExpensesResponse,
   hasOwnMoneyReceipts,
 } from "./my-expenses-api";
+import { payerCopy } from "./payer-choice";
 
 const copy = {
   de: {
@@ -247,7 +248,7 @@ function ExpenseRow({
           {money(item.amount_gross, item.currency)}
         </span>
         <span className="text-xs text-muted-foreground">
-          {labels.paidBy}: {labels[myExpensePayer(item)]}
+          {labels.paidBy}: {item.paid_account_name ? `${payerCopy[lang].card}: ${item.paid_account_name}` : labels[myExpensePayer(item)]}
         </span>
       </div>
     </>
@@ -336,6 +337,13 @@ export function MyExpensesPanel({
     >
       {!orderId && data?.advances?.length ? (
         <AdvanceStrip advances={data.advances} moves={data.advance_moves ?? []} labels={labels} />
+      ) : null}
+      {!orderId && data?.cards?.length ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 px-3.5 py-2.5 text-sm" data-testid="my-company-cards">
+          <CreditCard aria-hidden="true" className="size-4 text-muted-foreground" />
+          <span className="text-xs text-muted-foreground">{payerCopy[lang].card}</span>
+          <span className="font-medium">{data.cards.map((card) => card.name).join(" · ")}</span>
+        </div>
       ) : null}
       {!orderId && ownMoney ? <TotalsStrip totals={data?.totals ?? []} labels={labels} /> : null}
       {failed ? (

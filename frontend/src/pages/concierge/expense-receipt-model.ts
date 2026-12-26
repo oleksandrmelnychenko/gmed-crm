@@ -46,6 +46,9 @@ export type ConciergeExpenseItem = {
   paid_by_submitter?: boolean;
   /** Paid from money GMED gave him beforehand. */
   from_advance?: boolean;
+  /** The company card it was paid with. */
+  paid_account_id?: string | null;
+  paid_account_name?: string | null;
   /** Its author corrected it before the review. */
   corrected?: boolean;
   billing_suggestion?: BillingSuggestion | null;
@@ -110,6 +113,10 @@ const EXPENSE_SUBMIT_ERRORS: Record<string, Record<Lang, string>> = {
     de: "Ausgaben werden nur mit Geld von GMED bezahlt. Bitte eine andere Zahlungsart wählen.",
     ru: "Расходы оплачиваются только деньгами GMED. Выберите другой способ оплаты.",
   },
+  company_card_not_yours: {
+    de: "Diese Karte ist Ihnen nicht mehr zugeordnet. Bitte eine andere Zahlungsart wählen.",
+    ru: "Эта карта за вами больше не закреплена. Выберите другой способ оплаты.",
+  },
   advance_exceeded: {
     de: "Der Betrag ist höher als das GMED-Geld in Ihrer Hand.",
     ru: "Сумма больше, чем у вас на руках от GMED.",
@@ -168,8 +175,9 @@ export function expenseHeading(
 }
 
 /** Who paid: the books keep an own-pocket receipt as paid by GMED. */
-export function expensePayerOf(item: Pick<ConciergeExpenseItem, "paid_by" | "paid_by_submitter" | "from_advance">): ConciergeExpensePayer {
+export function expensePayerOf(item: Pick<ConciergeExpenseItem, "paid_by" | "paid_by_submitter" | "from_advance" | "paid_account_id">): ConciergeExpensePayer {
   if (item.from_advance) return "advance";
+  if (item.paid_account_id) return `card:${item.paid_account_id}`;
   return item.paid_by_submitter ? "submitter" : item.paid_by;
 }
 
@@ -204,8 +212,16 @@ export type ConciergeExpenseMappedOrder = {
   mapped_leistung: ConciergeExpenseMappedService | null;
 };
 
-/** Who paid, as the form offers it: "advance" is GMED's money in his hands. */
-export type ConciergeExpensePayerChoice = ConciergeExpensePaidBy | "advance";
+/** A company card the concierge carries. */
+export type CompanyCard = { id: string; name: string; currency: string };
+
+/** Who paid, as the form offers it: "advance" is GMED's money in his hands, "card:…" his company card. */
+export type ConciergeExpensePayerChoice = ConciergeExpensePaidBy | "advance" | `card:${string}`;
+
+/** The account of a card, or null for every other payer. */
+export function payerCardId(payer: ConciergeExpensePayerChoice): string | null {
+  return payer.startsWith("card:") ? payer.slice(5) : null;
+}
 /** Older receipts also name the person who paid with his own money. */
 export type ConciergeExpensePayer = ConciergeExpensePayerChoice | "submitter";
 
@@ -235,6 +251,8 @@ export type ConciergeExpenseContext = {
   purchase?: { limit: string; receipts_total: string | null } | null;
   /** What the reader himself still holds of the money GMED gave him. */
   own_advance?: { balance: string; pending: string | null } | null;
+  /** The company cards the reader carries. */
+  own_cards?: CompanyCard[];
 };
 
 /** The task's receipts with this one, when together they pass the limit. */

@@ -8,7 +8,8 @@ pub(super) async fn lock_expense_for_scope(
     match sqlx::query(
         r#"SELECT id, patient_id, order_id, order_leistung_id, receipt_document_id,
                   vendor_name, expense_date, amount_net, amount_vat, amount_gross,
-                  currency, paid_by, paid_by_submitter, service_delivered, note
+                  currency, paid_by, paid_by_submitter, paid_account_id,
+                  service_delivered, note
            FROM concierge_expense_submissions
            WHERE id = $3
              AND (($1::uuid IS NOT NULL AND concierge_service_id = $1)
@@ -51,6 +52,7 @@ pub(super) async fn lock_expense_for_scope(
                 .try_get("paid_by")
                 .unwrap_or_else(|_| "unpaid".to_string()),
             paid_by_submitter: row.try_get("paid_by_submitter").unwrap_or(false),
+            paid_account_id: row.try_get("paid_account_id").unwrap_or_default(),
             service_delivered: row.try_get("service_delivered").unwrap_or(false),
             note: row.try_get("note").unwrap_or_default(),
         }),
@@ -484,7 +486,8 @@ pub(super) async fn post_expense_for_scope<D: ConciergeExpensesDeps>(
             }
         }
     } else if expense.paid_by == "agency" {
-        let account_id = if let Some(value) = body.financial_account_id {
+        let account_id = if let Some(value) = body.financial_account_id.or(expense.paid_account_id)
+        {
             value
         } else {
             match sqlx::query_scalar::<_, Uuid>(

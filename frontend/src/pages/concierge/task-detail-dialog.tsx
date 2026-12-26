@@ -98,6 +98,7 @@ import { openSubtaskCount, subtaskProgress } from "./task-workflow";
 import { closeOpenSubtasks, completableParentAfterChild, completeParentTask, needsOpenChecklistConfirmation, openChecklistCount, OpenChecklistCompletionDialog, ParentCloseChoiceDialog, skippedSubtasksNotice, subtaskCloseStatus, tickSubtask, ParentCompletionSuggestionDialog, type OpenChecklistRequest, type ParentCloseRequest, type ParentCompletionSuggestion } from "./subtask-flow";
 import { conciergeTaskHistoryDetail, conciergeTaskHistoryEventLabel } from "./task-history";
 import { billingSuggestionCopy } from "./billing-suggestion";
+import { payerCopy } from "./payer-choice";
 import { TaskChildrenList } from "./task-children-list";
 import { TaskWorkLogDialog } from "./task-work-log-dialog";
 import { taskWorkLogCopy } from "./task-work-log-fields";
@@ -1161,6 +1162,7 @@ export function ConciergeTaskDetailDialog({
   const plannedEnd = detail?.item.kind === "event" ? detail.item.ends_at : detail?.item.due_at;
   const expensePayerText = (item: ConciergeExpenseItem) => {
     if (item.from_advance) return labels.paidFromAdvance;
+    if (item.paid_account_name) return `${payerCopy[lang].card}: ${item.paid_account_name}`;
     if (item.paid_by_submitter) return item.submitted_by.id === user?.id ? labels.paidSelf : `${labels.paidByPerson}: ${item.submitted_by.display_name ?? "—"}`;
     return { patient: labels.paidPatient, agency: labels.paidAgency, unpaid: labels.unpaid }[item.paid_by];
   };

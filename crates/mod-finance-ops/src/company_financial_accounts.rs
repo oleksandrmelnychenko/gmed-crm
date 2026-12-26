@@ -11,7 +11,7 @@ use chrono::{NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::Row;
+use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use gmed_domain::access::capabilities::Capability;
@@ -60,6 +60,7 @@ struct CreateAccountRequest {
     opening_balance: String,
     opening_balance_on: String,
     is_default: Option<bool>,
+    holder_user_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +72,8 @@ struct UpdateAccountRequest {
     opening_balance_on: Option<String>,
     is_default: Option<bool>,
     is_active: Option<bool>,
+    /// Absent leaves the holder, an empty text takes the card from him.
+    holder_user_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -155,6 +158,40 @@ fn clean_optional(value: Option<&str>, max: usize) -> Result<Option<String>, &'s
         return Err("Value is too long");
     }
     Ok(value.map(str::to_string))
+}
+
+/// Only an active concierge carries a company card, and only a card is carried.
+async fn check_card_holder(
+    transaction: &mut Transaction<'_, Postgres>,
+    account_type: &str,
+    holder: Uuid,
+) -> Result<(), axum::response::Response> {
+    if account_type != "card" {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Only a card has a holder",
+        ));
+    }
+    match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND role = 'concierge' AND is_active)",
+    )
+    .bind(holder)
+    .fetch_one(&mut **transaction)
+    .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The card holder must be an active concierge",
+        )),
+        Err(error) => {
+            tracing::error!(error = %error, holder = %holder, "check company card holder");
+            Err(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to save financial account",
+            ))
+        }
+    }
 }
 
 fn account_type_is_valid(value: &str) -> bool {
@@ -327,6 +364,8 @@ fn account_row_payload(row: &sqlx::postgres::PgRow) -> Value {
         "movement_count": row.try_get::<i64, _>("movement_count").unwrap_or(0),
         "transfer_count": row.try_get::<i64, _>("transfer_count").unwrap_or(0),
         "latest_movement_on": row.try_get::<Option<NaiveDate>, _>("latest_movement_on").unwrap_or_default().map(|date| date.to_string()),
+        "holder_user_id": row.try_get::<Option<Uuid>, _>("holder_user_id").unwrap_or_default(),
+        "holder_name": row.try_get::<Option<String>, _>("holder_name").unwrap_or_default(),
         "is_default": row.try_get::<bool, _>("is_default").unwrap_or(false),
         "is_active": row.try_get::<bool, _>("is_active").unwrap_or(false),
         "created_at": row.try_get::<chrono::DateTime<Utc>, _>("created_at").map(|value| value.to_rfc3339()).unwrap_or_default(),
@@ -392,6 +431,9 @@ async fn load_company_financial_account_currency_data(
             r#"SELECT account.id, account.name, account.account_type, account.currency,
                       account.iban, account.opening_balance, account.opening_balance_on,
                       account.is_default, account.is_active, account.created_at, account.updated_at,
+                      account.holder_user_id,
+                      (SELECT holder.name FROM users holder WHERE holder.id = account.holder_user_id)
+                          AS holder_name,
                       COALESCE((
                           SELECT SUM(CASE WHEN entry.direction = 'income'
                                           THEN entry.amount_gross ELSE -entry.amount_gross END)
@@ -738,11 +780,16 @@ async fn create_company_financial_account(
         tracing::error!(error = %error, "clear default company financial account");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create financial account");
     }
+    if let Some(holder) = body.holder_user_id
+        && let Err(response) = check_card_holder(&mut transaction, &account_type, holder).await
+    {
+        return response;
+    }
     let account_id = match sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO company_financial_accounts (
                name, account_type, currency, iban, opening_balance,
-               opening_balance_on, is_default, created_by
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+               opening_balance_on, is_default, created_by, holder_user_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
            RETURNING id"#,
     )
     .bind(&name)
@@ -753,6 +800,7 @@ async fn create_company_financial_account(
     .bind(opening_balance_on)
     .bind(is_default)
     .bind(auth.user_id)
+    .bind(body.holder_user_id)
     .fetch_one(&mut *transaction)
     .await
     {
@@ -772,7 +820,7 @@ async fn create_company_financial_account(
             Some(auth.user_id),
             "company_financial_account",
             Some(account_id),
-            json!({ "name": name, "account_type": account_type, "currency": currency, "is_default": is_default }),
+            json!({ "name": name, "account_type": account_type, "currency": currency, "is_default": is_default, "holder_user_id": body.holder_user_id }),
         ),
     )
     .await
@@ -860,6 +908,19 @@ async fn update_company_financial_account(
         },
         None => None,
     };
+    let holder = match body.holder_user_id.as_deref().map(str::trim) {
+        None => None,
+        Some("") => Some(None),
+        Some(value) => match Uuid::parse_str(value) {
+            Ok(value) => Some(Some(value)),
+            Err(_) => {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "holder_user_id must be a UUID",
+                );
+            }
+        },
+    };
     let mut transaction = match state.db.begin().await {
         Ok(value) => value,
         Err(error) => {
@@ -871,7 +932,7 @@ async fn update_company_financial_account(
         }
     };
     let current = match sqlx::query(
-        "SELECT currency, account_type, opening_balance, is_default, is_active FROM company_financial_accounts WHERE id = $1 FOR UPDATE",
+        "SELECT currency, account_type, opening_balance, is_default, is_active, holder_user_id FROM company_financial_accounts WHERE id = $1 FOR UPDATE",
     )
     .bind(account_id)
     .fetch_optional(&mut *transaction)
@@ -896,6 +957,17 @@ async fn update_company_financial_account(
     let target_account_type = account_type
         .as_deref()
         .unwrap_or(current_account_type.as_str());
+    let current_holder = current
+        .try_get::<Option<Uuid>, _>("holder_user_id")
+        .unwrap_or_default();
+    // An account that stops being a card stops having a holder.
+    let target_holder = holder.unwrap_or(current_holder.filter(|_| target_account_type == "card"));
+    if let Some(value) = target_holder
+        && target_holder != current_holder
+        && let Err(response) = check_card_holder(&mut transaction, target_account_type, value).await
+    {
+        return response;
+    }
     let target_opening_balance = opening_balance.unwrap_or(current_opening_balance);
     let target_default = body.is_default.unwrap_or(current_default);
     let target_active = body.is_active.unwrap_or(current_active);
@@ -956,6 +1028,7 @@ async fn update_company_financial_account(
                account_type = COALESCE($6, account_type),
                opening_balance = COALESCE($7, opening_balance),
                opening_balance_on = COALESCE($8, opening_balance_on),
+               holder_user_id = $9,
                updated_at = now()
            WHERE id = $1
            RETURNING id"#,
@@ -968,6 +1041,7 @@ async fn update_company_financial_account(
     .bind(account_type.as_deref())
     .bind(opening_balance)
     .bind(opening_balance_on)
+    .bind(target_holder)
     .fetch_optional(&mut *transaction)
     .await;
     match updated {
@@ -1003,7 +1077,12 @@ async fn update_company_financial_account(
             Some(auth.user_id),
             "company_financial_account",
             Some(account_id),
-            json!({ "is_default": body.is_default, "is_active": body.is_active }),
+            json!({
+                "is_default": body.is_default,
+                "is_active": body.is_active,
+                "holder_user_id": target_holder,
+                "previous_holder_user_id": current_holder,
+            }),
         ),
     )
     .await

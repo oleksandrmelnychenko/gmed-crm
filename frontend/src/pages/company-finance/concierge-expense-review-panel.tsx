@@ -483,8 +483,10 @@ export function ConciergeExpenseReviewPanel({
       ...emptyForm,
       orderId: row.order_id ?? "",
       orderLeistungId: row.order_leistung_id ?? "",
-      paidOn: row.paid_by === "agency" ? appDateKey() : "",
-      financialAccountId: row.paid_by === "agency" ? defaultAccount?.id ?? "" : "",
+      // A card was charged on the day of the receipt.
+      paidOn: row.paid_by === "agency" ? (row.paid_account_id ? row.expense_date : appDateKey()) : "",
+      financialAccountId: row.paid_by === "agency" ? row.paid_account_id ?? defaultAccount?.id ?? "" : "",
+      ...(row.paid_account_id ? { paymentMethod: "card" as const, paymentReference: row.paid_account_name ?? "" } : {}),
     });
     await runAsyncAction(
       async () => {
@@ -602,8 +604,8 @@ export function ConciergeExpenseReviewPanel({
   })[status], [text]);
 
   const suggestionText = billingSuggestionCopy[lang];
-  const payerLabel = useCallback((row: Pick<CompanyConciergeExpenseReviewRow, "paid_by" | "paid_by_submitter" | "from_advance">) => (
-    row.from_advance ? text.advancePaid : row.paid_by_submitter ? text.submitterPaid : ({
+  const payerLabel = useCallback((row: Pick<CompanyConciergeExpenseReviewRow, "paid_by" | "paid_by_submitter" | "from_advance" | "paid_account_name">) => (
+    row.paid_account_name ? `${text.card}: ${row.paid_account_name}` : row.from_advance ? text.advancePaid : row.paid_by_submitter ? text.submitterPaid : ({
       patient: text.patientPaid,
       agency: text.agencyPaid,
       unpaid: text.unpaid,

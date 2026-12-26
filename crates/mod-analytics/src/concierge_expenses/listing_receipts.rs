@@ -8,6 +8,7 @@ const EXPENSE_ITEM_SELECT_SQL: &str = r#"SELECT submission.id, submission.concie
                   submission.amount_gross, submission.currency,
                   submission.paid_by, submission.paid_by_submitter,
                   submission.from_advance,
+                  submission.paid_account_id, paid_account.name AS paid_account_name,
                   submission.replaces_submission_id IS NOT NULL AS corrected,
                   submission.billing_suggestion,
                   receipt_task.purchase_limit,
@@ -54,6 +55,8 @@ const EXPENSE_ITEM_SELECT_SQL: &str = r#"SELECT submission.id, submission.concie
            FROM concierge_expense_submissions submission
            JOIN users submitter ON submitter.id = submission.submitted_by
            LEFT JOIN tasks receipt_task ON receipt_task.id = submission.task_id
+           LEFT JOIN company_financial_accounts paid_account
+             ON paid_account.id = submission.paid_account_id
            LEFT JOIN documents document ON document.id = submission.receipt_document_id
            LEFT JOIN concierge_expense_review_events initial
              ON initial.expense_id = submission.id
@@ -228,6 +231,8 @@ fn expense_item_from_row(
         "paid_by": paid_by,
         "paid_by_submitter": row.try_get::<bool, _>("paid_by_submitter").unwrap_or(false),
         "from_advance": row.try_get::<bool, _>("from_advance").unwrap_or(false),
+        "paid_account_id": row.try_get::<Option<Uuid>, _>("paid_account_id").unwrap_or_default().filter(|_| reads_limit),
+        "paid_account_name": row.try_get::<Option<String>, _>("paid_account_name").unwrap_or_default().filter(|_| reads_limit),
         "billing_suggestion": row.try_get::<Option<String>, _>("billing_suggestion").unwrap_or_default(),
         "corrected": row.try_get::<bool, _>("corrected").unwrap_or(false),
         "purchase_limit": row.try_get::<Option<Decimal>, _>("purchase_limit").unwrap_or_default().filter(|_| reads_limit).map(own_expense_money),
@@ -792,6 +797,8 @@ pub(super) async fn list_my_expenses(
                   UPPER(submission.currency) AS currency,
                   submission.paid_by, submission.paid_by_submitter,
                   submission.from_advance,
+                  (SELECT account.name FROM company_financial_accounts account
+                   WHERE account.id = submission.paid_account_id) AS paid_account_name,
                   submission.created_at,
                   CASE WHEN reversal.id IS NOT NULL THEN 'reversed'
                        ELSE COALESCE(initial.action, 'pending_review')
@@ -937,6 +944,7 @@ pub(super) async fn list_my_expenses(
             "paid_by": row.try_get::<String, _>("paid_by").unwrap_or_else(|_| "unpaid".to_string()),
             "paid_by_submitter": paid_by_submitter,
             "from_advance": from_advance,
+            "paid_account_name": row.try_get::<Option<String>, _>("paid_account_name").unwrap_or_default(),
             "status": status,
             "reimbursed": reimbursed,
             "reimbursed_on": reimbursed_on,
@@ -963,7 +971,15 @@ pub(super) async fn list_my_expenses(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to list expenses");
         }
     };
+    let cards = match own_cards(&state, auth.user_id).await {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, user_id = %auth.user_id, "list own company cards");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to list expenses");
+        }
+    };
     Json(json!({
+        "cards": cards,
         "items": items,
         "totals": totals,
         "advances": advances,

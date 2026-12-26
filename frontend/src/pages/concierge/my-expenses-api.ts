@@ -1,5 +1,7 @@
 import { apiFetch } from "@/lib/api";
 
+import type { CompanyCard } from "./expense-receipt-model";
+
 /**
  * The receipts an order page lists: the order's own, and those of its patient
  * that have no order yet, so a fresh receipt does not vanish until it is posted.
@@ -34,6 +36,8 @@ export type MyExpenseItem = {
   paid_by_submitter: boolean;
   /** Paid from money GMED gave him beforehand, so nothing is owed back. */
   from_advance?: boolean;
+  /** The company card it was paid with. */
+  paid_account_name?: string | null;
   status: MyExpenseStatus;
   reimbursed: boolean;
   reimbursed_on: string | null;
@@ -82,6 +86,7 @@ export type MyAdvanceMove = {
 };
 
 export type MyExpensesResponse = {
+  cards?: CompanyCard[];
   items: MyExpenseItem[];
   totals: MyExpenseTotals[];
   advances?: MyAdvanceBalance[];

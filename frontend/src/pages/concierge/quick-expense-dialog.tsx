@@ -27,6 +27,7 @@ import {
   conciergeExpenseSubmitErrorMessage,
   isExpenseRequestIdReused,
   validateConciergeExpenseReceiptFile,
+  type CompanyCard,
   type ConciergeExpenseContext,
   type ConciergeExpenseItem,
   type ConciergeExpenseSubmitInput,
@@ -56,6 +57,7 @@ import {
   type QuickExpenseAttempt,
   type QuickExpenseVatRate,
 } from "./quick-expense-model";
+import { PayerChoice, usualPayer } from "./payer-choice";
 import { sameTaskWorkLog } from "./task-work-log-model";
 
 export const copy = {
@@ -79,11 +81,6 @@ export const copy = {
     fileRequired: "Bitte einen Beleg auswählen.",
     fileTooLarge: "Die Datei ist leer oder größer als 25 MB.",
     fileUnsupported: "Nur PDF-, JPEG-, PNG- oder WEBP-Dateien sind erlaubt.",
-    paidBy: "Bezahlt von",
-    paidAdvance: "Aus GMED-Vorschuss",
-    paidPatient: "Patient",
-    paidAgency: "GMED (Karte / Konto)",
-    unpaid: "Noch nicht bezahlt",
     comment: "Kommentar",
     order: "Auftrag",
     pickOrder: "Bitte den Auftrag auswählen.",
@@ -123,11 +120,6 @@ export const copy = {
     fileRequired: "Выберите подтверждающий документ.",
     fileTooLarge: "Файл пустой или превышает 25 МБ.",
     fileUnsupported: "Разрешены только PDF, JPEG, PNG и WEBP.",
-    paidBy: "Кто оплатил",
-    paidAdvance: "Из выданных GMED",
-    paidPatient: "Пациент",
-    paidAgency: "GMED (карта / счёт)",
-    unpaid: "Ещё не оплачено",
     comment: "Комментарий",
     order: "Заказ",
     pickOrder: "Выберите заказ.",
@@ -155,12 +147,6 @@ type QuickExpenseOrder = { id: string; order_number: string; currency?: string; 
 /** The task context also lists the orders a receipt may go to; the shared type does not name them. */
 export type QuickExpenseContext = ConciergeExpenseContext & { eligible_orders?: QuickExpenseOrder[] };
 type PatientOption = { id: string; name: string; pid: string };
-
-export const PAID_BY_OPTIONS: Array<{ value: PaidBy; label: keyof Labels }> = [
-  { value: "agency", label: "paidAgency" },
-  { value: "patient", label: "paidPatient" },
-  { value: "unpaid", label: "unpaid" },
-];
 
 export const choiceClass =
   "flex min-h-12 w-full items-center justify-center rounded-md border border-input bg-field px-2 py-2 text-center text-sm leading-tight text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:opacity-60";
@@ -228,6 +214,7 @@ export function QuickExpenseDialog({
   const [paidBy, setPaidBy] = useState<PaidBy>("agency");
   const paidByTouchedRef = useRef(false);
   const [advanceLeft, setAdvanceLeft] = useState(0);
+  const [cards, setCards] = useState<CompanyCard[]>([]);
   const [vatRate, setVatRate] = useState<QuickExpenseVatRate>("19");
   const [comment, setComment] = useState("");
   const [suggestion, setSuggestion] = useState<BillingSuggestion | null>("patient");
@@ -263,6 +250,7 @@ export function QuickExpenseDialog({
     setPaidBy("agency");
     paidByTouchedRef.current = false;
     setAdvanceLeft(0);
+    setCards([]);
     setVatRate("19");
     setComment("");
     setSuggestion("patient");
@@ -313,9 +301,11 @@ export function QuickExpenseDialog({
       .catch(() => null)
       .then((response) => {
         const left = availableAdvance(response?.advances?.find((row) => row.currency === "EUR"));
-        if (cancelled || left === 0) return;
+        if (cancelled) return;
+        const ownCards = (response?.cards ?? []).filter((card) => card.currency === "EUR");
         setAdvanceLeft(left);
-        if (!paidByTouchedRef.current) setPaidBy("advance");
+        setCards(ownCards);
+        if (!paidByTouchedRef.current) setPaidBy(usualPayer(ownCards, left));
       });
     return () => { cancelled = true; };
   }, [open]);
@@ -710,41 +700,19 @@ export function QuickExpenseDialog({
               </div>
             </div>
 
-            <div className="grid gap-1 text-xs text-muted-foreground" role="group" aria-label={labels.paidBy}>
-              <span className="font-mono font-medium">{labels.paidBy}</span>
-              <div className="grid grid-cols-2 gap-2">
-                {advanceLeft > 0 ? (
-                  <button
-                    type="button"
-                    aria-pressed={paidBy === "advance"}
-                    disabled={locked}
-                    className={cn(choiceClass, "flex-wrap gap-x-2", paidBy === "advance" && choiceActiveClass)}
-                    onClick={() => {
-                      paidByTouchedRef.current = true;
-                      setPaidBy("advance");
-                    }}
-                  >
-                    {labels.paidAdvance}
-                    <span className="money">{formatMoneyAmount(advanceLeft, "EUR")}</span>
-                  </button>
-                ) : null}
-                {PAID_BY_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={paidBy === option.value}
-                    disabled={locked}
-                    className={cn(choiceClass, option.value === "agency" && advanceLeft === 0 && "col-span-2", paidBy === option.value && choiceActiveClass)}
-                    onClick={() => {
-                      paidByTouchedRef.current = true;
-                      setPaidBy(option.value);
-                    }}
-                  >
-                    {labels[option.label]}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <PayerChoice
+              value={paidBy}
+              cards={cards}
+              advanceLeft={advanceLeft}
+              lang={lang}
+              disabled={locked}
+              buttonClassName={choiceClass}
+              activeClassName={choiceActiveClass}
+              onChange={(payer) => {
+                paidByTouchedRef.current = true;
+                setPaidBy(payer);
+              }}
+            />
 
             {paidBy === "patient" ? null : <BillingSuggestionChoice value={suggestion} lang={lang} disabled={locked} onChange={setSuggestion} />}
 

@@ -103,6 +103,28 @@ pub(super) async fn own_advances(
     ))
 }
 
+/// The company cards this concierge carries, by name: what is on them is not
+/// his to read.
+pub(super) async fn own_cards(state: &AppState, user_id: Uuid) -> Result<Vec<Value>, sqlx::Error> {
+    Ok(sqlx::query(
+        r#"SELECT id, name, currency FROM company_financial_accounts
+           WHERE holder_user_id = $1 AND account_type = 'card' AND is_active
+           ORDER BY lower(name), id"#,
+    )
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await?
+    .iter()
+    .map(|row| {
+        json!({
+            "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+            "name": row.try_get::<String, _>("name").unwrap_or_default(),
+            "currency": row.try_get::<String, _>("currency").unwrap_or_default(),
+        })
+    })
+    .collect())
+}
+
 pub(super) async fn list_advances(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,

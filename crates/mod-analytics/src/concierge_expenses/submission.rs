@@ -122,6 +122,14 @@ pub(super) async fn parse_expense_multipart(
             "amount_gross" => input.amount_gross = Some(parse_money(&value, "amount_gross")?),
             "currency" => input.currency = Some(normalize_currency(&value)?),
             "paid_by" => input.paid_by = Some(value.trim().to_ascii_lowercase()),
+            "paid_account_id" if !value.trim().is_empty() => {
+                input.paid_account_id = Some(Uuid::parse_str(value.trim()).map_err(|_| {
+                    err(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "paid_account_id must be a UUID",
+                    )
+                })?)
+            }
             "billing_suggestion" if !value.trim().is_empty() => {
                 input.billing_suggestion = Some(match value.trim() {
                     "patient" => "patient".to_string(),
@@ -435,6 +443,36 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
             );
         }
     };
+    let paid_account_id = input.paid_account_id;
+    if let Some(account_id) = paid_account_id {
+        let own_card = sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS(SELECT 1 FROM company_financial_accounts
+                             WHERE id = $1 AND holder_user_id = $2 AND account_type = 'card'
+                               AND is_active AND currency = $3)"#,
+        )
+        .bind(account_id)
+        .bind(auth.user_id)
+        .bind(&currency)
+        .fetch_one(&state.db)
+        .await;
+        match own_card {
+            Ok(true) if paid_by == "agency" && !from_advance => {}
+            Ok(_) => {
+                return deps.coded_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "company_card_not_yours",
+                    "The receipt names a company card its author does not carry",
+                );
+            }
+            Err(error) => {
+                tracing::error!(error = %error, account_id = %account_id, "check company card of a receipt");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to submit expense",
+                );
+            }
+        }
+    }
     // The author's proposal for Billing; nothing is left to bill once the
     // patient paid himself.
     let billing_suggestion = input
@@ -549,6 +587,9 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
     });
     if from_advance {
         payload_value["from_advance"] = json!(true);
+    }
+    if let Some(account_id) = paid_account_id {
+        payload_value["paid_account_id"] = json!(account_id);
     }
     if let Some(suggestion) = billing_suggestion.as_deref() {
         payload_value["billing_suggestion"] = json!(suggestion);
@@ -874,13 +915,13 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
                amount_net, amount_vat, amount_gross, currency, paid_by,
                service_delivered, note, payload_hash, receipt_sha256,
                submitted_by, paid_by_submitter, from_advance, replaces_submission_id,
-               billing_suggestion
+               billing_suggestion, paid_account_id
            ) VALUES (
                $1, $2, $3, $4, $5, $6,
                $7, $8, $9, $10,
                $11, $12, $13, $14, $15,
                $16, $17, $18, $19,
-               $20, $21, $22, $23, $24
+               $20, $21, $22, $23, $24, $25
            )"#,
     )
     .bind(expense_id)
@@ -911,6 +952,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
     .bind(from_advance)
     .bind(replaces)
     .bind(billing_suggestion.as_deref())
+    .bind(paid_account_id)
     .execute(&mut *transaction)
     .await;
     if let Err(error) = expense_insert {
@@ -997,6 +1039,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
                 "currency": currency,
                 "paid_by": paid_by,
                 "from_advance": from_advance,
+                "paid_account_id": paid_account_id,
                 "replaces_expense_id": replaces,
                 "billing_suggestion": billing_suggestion,
                 "status": "pending_review",

@@ -4729,3 +4729,130 @@ async fn a_billing_suggestion_reaches_finance_and_decides_nothing() {
         .unwrap();
     assert_eq!(own_row["billing_outcome"], json!("open"), "{own_row}");
 }
+
+#[tokio::test]
+async fn a_concierge_pays_with_the_company_card_he_carries() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(&context.pool, "concierge", &format!("card-{tag}")).await;
+    let other_id = seed_user(&context.pool, "concierge", &format!("card-other-{tag}")).await;
+    let billing_id = seed_user(&context.pool, "billing", &format!("card-{tag}")).await;
+    let (_, _, service_id, order_id, order_leistung_id) =
+        seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
+    let task_id = linked_task_id(&context.pool, service_id).await;
+    let concierge = auth_header(concierge_id, "concierge");
+    let other = auth_header(other_id, "concierge");
+    let billing = auth_header(billing_id, "billing");
+    let today = gmed_server::app_time::today();
+    let day = today - Duration::days(1);
+    let get = |path: String, bearer: String| {
+        let app = context.app.clone();
+        async move { json_request(&app, "GET", &path, &bearer, None).await }
+    };
+    let post = |path: String, bearer: String, body: Value| {
+        let app = context.app.clone();
+        async move { json_request(&app, "POST", &path, &bearer, Some(body)).await }
+    };
+
+    // Only a card has a holder, and only a concierge is one.
+    let accounts = "/api/v1/company-financial-accounts".to_string();
+    let account = |kind: &str, holder: Uuid| {
+        json!({
+            "name": format!("{kind} {tag}"), "account_type": kind, "currency": "EUR",
+            "opening_balance": "500", "opening_balance_on": "2020-01-01",
+            "holder_user_id": holder,
+        })
+    };
+    for bad in [account("bank", concierge_id), account("card", billing_id)] {
+        let (status, body) = post(accounts.clone(), billing.clone(), bad).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    let (status, card) = post(
+        accounts.clone(),
+        billing.clone(),
+        account("card", concierge_id),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{card}");
+    let card_id = card["id"].as_str().unwrap().to_string();
+
+    // He sees his card by name, a colleague does not, and cannot name it.
+    let mine = "/api/v1/concierge-expenses/mine".to_string();
+    let (_, own) = get(mine.clone(), concierge.clone()).await;
+    assert_eq!(
+        own["cards"],
+        json!([{ "id": card_id, "name": format!("card {tag}"), "currency": "EUR" }]),
+        "{own}"
+    );
+    let (_, foreign) = get(mine.clone(), other.clone()).await;
+    assert_eq!(foreign["cards"], json!([]), "{foreign}");
+    let (status, form) = get(
+        format!("/api/v1/tasks/{task_id}/expense-context"),
+        concierge.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    assert_eq!(form["own_cards"][0]["id"], json!(card_id), "{form}");
+    let submit = |paid_by: &'static str, account_id: String| {
+        let app = context.app.clone();
+        let concierge = concierge.clone();
+        async move {
+            let mut fields = submission_fields(Uuid::new_v4(), paid_by, true, day);
+            fields.push(("document_missing".to_string(), "true".to_string()));
+            fields.push(("paid_account_id".to_string(), account_id));
+            multipart_fields_request(
+                &app,
+                &format!("/api/v1/tasks/{task_id}/expenses"),
+                &concierge,
+                &fields,
+            )
+            .await
+        }
+    };
+    let (status, body) = submit("patient", card_id.clone()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, receipt) = submit("agency", card_id.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{receipt}");
+    assert_eq!(receipt["item"]["paid_account_id"], json!(card_id));
+    assert_eq!(
+        receipt["item"]["paid_account_name"],
+        json!(format!("card {tag}"))
+    );
+
+    // Approved without naming an account, it is booked on the card.
+    let expense_id = receipt["item"]["id"].as_str().unwrap();
+    let (status, posted) = post(
+        format!("/api/v1/tasks/{task_id}/expenses/{expense_id}/post"),
+        billing.clone(),
+        json!({
+            "request_id": Uuid::new_v4(), "order_id": order_id,
+            "order_leistung_id": order_leistung_id, "paid_on": day,
+            "payment_method": "card", "payment_reference": "Card",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+    let booked: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM external_invoice_provider_payment_transactions
+           WHERE financial_account_id = $1::uuid AND amount_gross = 119"#,
+    )
+    .bind(&card_id)
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    assert_eq!(booked, 1);
+
+    // Taken from him, the card pays no receipt of his any more.
+    let (status, body) = post(
+        format!("{accounts}/{card_id}"),
+        billing.clone(),
+        json!({ "holder_user_id": "" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = submit("agency", card_id.clone()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "company_card_not_yours", "{body}");
+}

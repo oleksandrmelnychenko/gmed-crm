@@ -41,11 +41,13 @@ import {
   type ConciergeExpenseContext,
   type ConciergeExpenseItem,
   type ConciergeExpenseMutationResponse,
+  type ConciergeExpensePaidBy,
   type ConciergeExpensePayerChoice,
   type ConciergeExpenseSubmitInput,
   type ReceiptFileValidationError,
 } from "./expense-receipt-model";
 import { availableAdvance } from "./my-expenses-api";
+import { payerCopy } from "./payer-choice";
 import {
   ConciergeDialogBody,
   ConciergeDialogHeader,
@@ -298,8 +300,14 @@ export function ConciergeExpenseReceiptDialog({
   const amountVat = keptAmounts ? keptAmounts.amount_vat : amountSource === "gross"
     ? calculateConciergeExpenseVatFromGross(grossInput, vatRate)
     : calculateConciergeExpenseVat(netInput, vatRate);
-  const consequence = conciergeExpenseConsequencePreview(paidBy === "advance" ? "agency" : paidBy, serviceDelivered, amountGross);
-  const paidLabel = { agency: labels.companyPaid, advance: labels.fromAdvance, patient: null, unpaid: null }[paidBy];
+  const consequence = conciergeExpenseConsequencePreview(paidBy === "advance" || paidBy.startsWith("card:") ? "agency" : paidBy as ConciergeExpensePaidBy, serviceDelivered, amountGross);
+  const paidLabel = paidBy === "advance" ? labels.fromAdvance
+    : paidBy === "agency" || paidBy.startsWith("card:") ? labels.companyPaid : null;
+  // The card of a receipt being corrected stays on offer, also when it was taken from him since.
+  const cards = [...(context?.own_cards ?? [])];
+  if (correcting?.paid_account_id && !cards.some((card) => card.id === correcting.paid_account_id)) {
+    cards.push({ id: correcting.paid_account_id, name: correcting.paid_account_name ?? "", currency: correcting.currency });
+  }
   const currency = context?.task?.currency || context?.service?.currency || service?.currency || "EUR";
   // A receipt being corrected frees the money it had taken.
   const advanceLeft = availableAdvance(context?.own_advance)
@@ -582,7 +590,8 @@ export function ConciergeExpenseReceiptDialog({
                       </div>
                       <ConciergeField label={labels.paidBy} className="sm:col-span-2">
                         <NativeComboboxSelect className={selectClass} value={paidBy} onChange={(event) => setPaidBy(event.target.value as ConciergeExpensePayerChoice)}>
-                          <option value="agency">{labels.paidAgency}</option>
+                          {cards.map((card) => <option key={card.id} value={`card:${card.id}`}>{payerCopy[lang].card}: {card.name}</option>)}
+                          <option value="agency">{cards.length > 0 ? payerCopy[lang].account : labels.paidAgency}</option>
                           <option value="patient">{labels.paidPatient}</option>
                           {advanceLeft > 0 || paidBy === "advance" ? <option value="advance">{labels.paidAdvance} · {formatMoneyAmount(advanceLeft, currency)}</option> : null}
                           <option value="unpaid">{labels.unpaid}</option>

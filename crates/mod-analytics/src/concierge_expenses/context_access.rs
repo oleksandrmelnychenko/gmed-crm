@@ -436,7 +436,7 @@ pub(super) async fn get_expense_context<D: ConciergeExpensesDeps>(
         Ok(value) => value,
         Err(response) => return response,
     };
-    let (purchase, own_advance) =
+    let (purchase, own_advance, own_cards) =
         match receipt_money_hints(&state, &auth, context.task_id, &context.currency).await {
             Ok(value) => value,
             Err(response) => return response,
@@ -449,6 +449,7 @@ pub(super) async fn get_expense_context<D: ConciergeExpensesDeps>(
         "partners": partners,
         "purchase": purchase,
         "own_advance": own_advance,
+        "own_cards": own_cards,
     }))
     .into_response()
 }
@@ -612,7 +613,7 @@ pub(super) async fn get_task_expense_context<D: ConciergeExpensesDeps>(
         Ok(value) => value,
         Err(response) => return response,
     };
-    let (purchase, own_advance) =
+    let (purchase, own_advance, own_cards) =
         match receipt_money_hints(&state, &auth, Some(task_id), &context.currency).await {
             Ok(value) => value,
             Err(response) => return response,
@@ -633,6 +634,7 @@ pub(super) async fn get_task_expense_context<D: ConciergeExpensesDeps>(
         "eligible_orders": orders,
         "purchase": purchase,
         "own_advance": own_advance,
+        "own_cards": own_cards,
     }))
     .into_response()
 }
@@ -644,7 +646,12 @@ async fn receipt_money_hints(
     auth: &AuthUser,
     task_id: Option<Uuid>,
     currency: &str,
-) -> Result<(Value, Value), Response> {
+) -> Result<(Value, Value, Vec<Value>), Response> {
+    let mut cards = own_cards(state, auth.user_id).await.map_err(|error| {
+        tracing::error!(error = %error, "load own company cards");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load context")
+    })?;
+    cards.retain(|card| card["currency"] == currency);
     let row = sqlx::query(
         r#"SELECT task.purchase_limit,
                   CASE WHEN task.purchase_limit IS NOT NULL
@@ -678,7 +685,7 @@ async fn receipt_money_hints(
         Value::Null,
         |balance| json!({ "balance": balance, "pending": amount("pending") }),
     );
-    Ok((purchase, own_advance))
+    Ok((purchase, own_advance, cards))
 }
 
 /// The non-medical partners a receipt can name: the concierge picks the

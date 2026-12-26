@@ -40,6 +40,7 @@ import { formatPluralCount, useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { runAsyncAction } from "./async-action";
+import { CardHolderField } from "./card-holder-field";
 import {
   createCompanyFinancialAccount,
   createCompanyFinancialAccountAdjustment,
@@ -77,6 +78,8 @@ const copy = {
     edit: "Редактировать",
     editTitle: "Редактировать счет",
     activeAccount: "Счет активен",
+    holder: "Карта у консьержа",
+    noHolder: "Ни за кем",
     delete: "Удалить",
     deleteTitle: "Удалить счет?",
     deleteDescription: "Удалить можно только счет без операций. Счет с историей отключите в редактировании.",
@@ -147,6 +150,8 @@ const copy = {
     edit: "Bearbeiten",
     editTitle: "Konto bearbeiten",
     activeAccount: "Konto aktiv",
+    holder: "Karte bei Concierge",
+    noHolder: "Niemand",
     delete: "Löschen",
     deleteTitle: "Konto löschen?",
     deleteDescription: "Nur ein Konto ohne Buchungen lässt sich löschen. Konten mit Verlauf bitte in der Bearbeitung deaktivieren.",
@@ -246,6 +251,7 @@ export function CompanyAccountsWorkspace({ payload, currency, money, onChanged }
     name: "",
     accountType: "bank",
     iban: "",
+    holderId: "",
     openingBalance: "0,00",
     openingBalanceOn: todayIso(),
     isDefault: false,
@@ -278,6 +284,7 @@ export function CompanyAccountsWorkspace({ payload, currency, money, onChanged }
     name: "",
     accountType: "bank",
     iban: "",
+    holderId: "",
     openingBalance: "0,00",
     openingBalanceOn: todayIso(),
     isActive: true,
@@ -368,6 +375,7 @@ export function CompanyAccountsWorkspace({ payload, currency, money, onChanged }
       name: "",
       accountType: "bank",
       iban: "",
+      holderId: "",
       openingBalance: "0,00",
       openingBalanceOn: todayIso(),
       isDefault: false,
@@ -498,6 +506,7 @@ export function CompanyAccountsWorkspace({ payload, currency, money, onChanged }
           account_type: createForm.accountType,
           currency,
           iban: createForm.iban.trim() || null,
+          holder_user_id: createForm.accountType === "card" ? createForm.holderId || null : null,
           opening_balance: normalizeAmountInput(createForm.openingBalance),
           opening_balance_on: createForm.openingBalanceOn,
           is_default: createForm.isDefault,
@@ -519,6 +528,7 @@ export function CompanyAccountsWorkspace({ payload, currency, money, onChanged }
       name: account.name,
       accountType: account.account_type,
       iban: account.iban ?? "",
+      holderId: account.holder_user_id ?? "",
       openingBalance: amountInputText(account.opening_balance),
       openingBalanceOn: account.opening_balance_on,
       isActive: account.is_active,
@@ -542,6 +552,7 @@ export function CompanyAccountsWorkspace({ payload, currency, money, onChanged }
           name: editForm.name.trim(),
           account_type: editForm.accountType,
           iban: editForm.iban.trim(),
+          holder_user_id: editForm.accountType === "card" ? editForm.holderId : "",
           opening_balance: normalizeAmountInput(editForm.openingBalance),
           opening_balance_on: editForm.openingBalanceOn,
           is_active: editForm.isActive,
@@ -810,6 +821,7 @@ export function CompanyAccountsWorkspace({ payload, currency, money, onChanged }
                       {account.is_default ? <Badge variant="secondary">{text.default}</Badge> : null}
                       {!account.is_active ? <Badge variant="destructive">{text.inactive}</Badge> : null}
                     </div>
+                    {account.holder_name ? <p className="mt-1 truncate text-xs text-foreground">{text.holder}: {account.holder_name}</p> : null}
                     {account.iban ? <p className="mt-1 truncate font-mono text-xs text-muted-foreground">{account.iban}</p> : null}
                   </div>
                 </div>
@@ -982,6 +994,7 @@ export function CompanyAccountsWorkspace({ payload, currency, money, onChanged }
               <label className="block space-y-1.5 text-sm"><span>{text.openingBalance}</span><Input required inputMode="decimal" value={editForm.openingBalance} onChange={(event) => setEditForm((current) => ({ ...current, openingBalance: event.target.value }))} /></label>
               <label className="block space-y-1.5 text-sm"><span>{text.openingDate}</span><Input required type="date" value={editForm.openingBalanceOn} onChange={(event) => setEditForm((current) => ({ ...current, openingBalanceOn: event.target.value }))} /></label>
             </div>
+            {editForm.accountType === "card" ? <CardHolderField label={text.holder} none={text.noHolder} value={editForm.holderId} currentName={editAccount?.holder_user_id === editForm.holderId ? editAccount?.holder_name ?? null : null} onChange={(holderId) => setEditForm((current) => ({ ...current, holderId }))} /> : null}
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editForm.isActive} disabled={editAccount?.is_default} onChange={(event) => setEditForm((current) => ({ ...current, isActive: event.target.checked }))} />{text.activeAccount}</label>
             <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={closeEditDialog}>{text.cancel}</Button><Button type="submit" disabled={editBusy || !editForm.name.trim()}>{text.save}</Button></div>
           </form>
@@ -1009,6 +1022,7 @@ export function CompanyAccountsWorkspace({ payload, currency, money, onChanged }
               <label className="block space-y-1.5 text-sm"><span>{text.openingBalance}</span><Input required inputMode="decimal" value={createForm.openingBalance} onChange={(event) => setCreateForm((current) => ({ ...current, openingBalance: event.target.value }))} /></label>
               <label className="block space-y-1.5 text-sm"><span>{text.openingDate}</span><Input required type="date" value={createForm.openingBalanceOn} onChange={(event) => setCreateForm((current) => ({ ...current, openingBalanceOn: event.target.value }))} /></label>
             </div>
+            {createForm.accountType === "card" ? <CardHolderField label={text.holder} none={text.noHolder} value={createForm.holderId} currentName={null} onChange={(holderId) => setCreateForm((current) => ({ ...current, holderId }))} /> : null}
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={createForm.isDefault} onChange={(event) => setCreateForm((current) => ({ ...current, isDefault: event.target.checked }))} />{text.defaultAccount}</label>
             <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={closeCreateDialog}>{text.cancel}</Button><Button type="submit" disabled={createBusy || !createForm.name.trim()}>{text.save}</Button></div>
           </form>
