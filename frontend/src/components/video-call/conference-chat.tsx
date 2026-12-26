@@ -471,7 +471,6 @@ function Thread({ id, myId, lang, drafts, draftKey, onClose, inCall }: Props & {
         title={t.deleteFile} message={t.confirmDelete} cancelLabel={common.common_cancel}
         confirmLabel={common.common_delete} destructive confirmDisabled={deleting}
         onCancel={() => { if (!deleting) setDeleteSeq(null); }} onConfirm={() => void confirmDelete()} />
-      {thread && inCall && <p className="px-3 py-1.5 text-xs leading-4 text-muted-foreground">{t.saved}</p>}
       {thread && draft.files.length > 0 && (
         <div data-testid="conference-attachment-queue" className="max-h-[34%] shrink-0 space-y-1 overflow-y-auto border-t p-2">
           {draft.files.map(({ id, file }) => (

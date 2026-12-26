@@ -1905,6 +1905,87 @@ async fn conference_chat_requires_actual_attendance_and_preserves_the_join_bound
 }
 
 #[tokio::test]
+async fn a_call_between_two_people_has_its_chat() {
+    use gmed_server::video::lifecycle::record_join;
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let mut people = Vec::new();
+    for role in ["ceo", "concierge"] {
+        let id = seed_user(&test.pool, &unique_tag(&format!("pair-{role}")), role).await;
+        people.push((id, sign_in(&test.pool, id, role).await));
+    }
+    let [(ceo, ceo_bearer), (concierge, concierge_bearer)] = &people[..] else {
+        unreachable!()
+    };
+    let (status, body) = call_api(
+        &test.app,
+        "POST",
+        "",
+        ceo_bearer,
+        Some(json!({"user_ids":[concierge]})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = call_id_of(&body);
+    let path = format!("/{id}/chat");
+    let msg = |text: &str| Some(json!({"text":text,"client_id":Uuid::new_v4()}));
+    // Nobody reads or writes before being in the call.
+    let (status, _) = call_api(&test.app, "GET", &path, ceo_bearer, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    record_join(&test.state, id, *ceo, "ceo", Utc::now())
+        .await
+        .unwrap();
+    // An empty chat of two does not fill the list of chats.
+    let (status, body) = call_api(&test.app, "GET", "/chats", ceo_bearer, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"], json!([]));
+    let (status, body) = call_api(
+        &test.app,
+        "POST",
+        &path,
+        ceo_bearer,
+        msg("While ringing"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = call_api(&test.app, "GET", &path, concierge_bearer, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    record_join(&test.state, id, *concierge, "concierge", Utc::now())
+        .await
+        .unwrap();
+    let (status, body) = call_api(
+        &test.app,
+        "POST",
+        &path,
+        concierge_bearer,
+        msg("Answer"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for bearer in [ceo_bearer, concierge_bearer] {
+        let (status, body) = call_api(&test.app, "GET", &path, bearer, None, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let texts: Vec<_> = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["text"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(texts, ["While ringing", "Answer"]);
+        let (_, body) = call_api(&test.app, "GET", "/chats", bearer, None, None).await;
+        assert_eq!(body["items"].as_array().unwrap().len(), 1, "{body}");
+    }
+    let outsider = seed_user(&test.pool, &unique_tag("pair-other"), "ceo").await;
+    let other = sign_in(&test.pool, outsider, "ceo").await;
+    let (status, _) = call_api(&test.app, "GET", &path, &other, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn conference_chat_follows_portal_subscription_without_blocking_video() {
     use gmed_server::video::lifecycle::record_join;
     let Some(test) = video_test().await else {
@@ -1950,6 +2031,19 @@ async fn conference_chat_follows_portal_subscription_without_blocking_video() {
     let (status, group) = call_api(&test.app, "GET", &path, manager, None, None).await;
     assert_eq!(status, StatusCode::OK, "{group}");
     assert_eq!(group["thread"]["members"].as_array().unwrap().len(), 2);
+    // In the running call everybody has the chat, with or without a plan.
+    let (status, body) = call_api(&test.app, "POST", &path, patient, msg(), scope).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call_api(&test.app, "GET", &path, patient, None, scope).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+    let (status, _) = call_api(&test.app, "GET", "/chats", patient, None, scope).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    sqlx::query("UPDATE video_calls SET ended_at = now(), end_reason = 'completed' WHERE id = $1")
+        .bind(id)
+        .execute(&test.pool)
+        .await
+        .unwrap();
     for (method, route, payload) in [
         ("GET", "/chats", None),
         ("GET", path.as_str(), None),
@@ -1961,18 +2055,9 @@ async fn conference_chat_follows_portal_subscription_without_blocking_video() {
         assert_eq!(body["error"], "subscription_required");
     }
     change_plan("paused").await.unwrap();
-    let (status, body) = call_api(&test.app, "POST", &path, patient, msg(), scope).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = call_api(&test.app, "GET", &path, patient, None, scope).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["messages"].as_array().unwrap().len(), 1);
-    change_plan("cancelled").await.unwrap();
-    assert_eq!(
-        call_api(&test.app, "GET", &path, patient, None, scope)
-            .await
-            .0,
-        StatusCode::FORBIDDEN
-    );
 }
 
 #[tokio::test]

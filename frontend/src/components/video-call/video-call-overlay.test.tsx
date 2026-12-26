@@ -103,14 +103,14 @@ afterEach(() => {
 });
 
 describe("VideoCallOverlayView", () => {
-  it("offers the shared thread to staff and portal attendees in a conference only", () => {
+  it("offers the chat to staff and portal attendees in every call", () => {
     const call = makeCall({ kind: "group", participants: people(3) });
-    expect(buttonNames(overlay({ call }, { lang: "ru" }))).toContain("Чат конференции");
-    expect(buttonNames(overlay({ call }, { portal: true, lang: "en" }))).toContain("Conference chat");
+    expect(buttonNames(overlay({ call }, { lang: "ru" }))).toContain("Чат звонка");
+    expect(buttonNames(overlay({ call }, { portal: true, lang: "en" }))).toContain("Call chat");
     const videoOnly = buttonNames(overlay({ call }, { portal: true, canChat: false, lang: "en" }));
-    expect(videoOnly).not.toContain("Conference chat");
+    expect(videoOnly).not.toContain("Call chat");
     expect(videoOnly).toContain("Leave");
-    expect(buttonNames(overlay({ call: makeCall() }, { lang: "ru" }))).not.toContain("Чат конференции");
+    expect(buttonNames(overlay({ call: makeCall() }, { lang: "ru" }))).toContain("Чат звонка");
   });
 
   it("marks the camera of whoever speaks, not a shared screen", () => {

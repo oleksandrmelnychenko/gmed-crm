@@ -3,8 +3,6 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { hasCapability } from "@/lib/permissions";
-import { usePortalPatientId } from "@/lib/portal-patient-context";
-import { isPortalRouteLocked } from "@/lib/portal-subscription";
 import { usePortalLang } from "@/lib/portal-i18n";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import { callNotes } from "@/lib/video-call/call-notes-store";
@@ -46,10 +44,7 @@ export function useCallScreen(): CallScreen | null {
   // Both patient portal and lead cabinet logins are non-staff.
   const portal = call.enabled && !call.isStaff;
   const { user } = useAuth();
-  const patientId = usePortalPatientId(user?.id);
-  const canChat = portal
-    ? user?.role === "patient" && !isLeadPortalUser(user) && !isPortalRouteLocked(user, patientId, "/chat")
-    : hasCapability(user, "chat.use");
+  const canChat = portal || hasCapability(user, "chat.use");
   const lang = useVideoCallLang(portal);
   const notesCallId = useOpenNotesCallId();
   const activeCallId = call.snapshot.call?.id;

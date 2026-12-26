@@ -47,7 +47,7 @@ import { TrackView } from "./track-view";
 import "./video-call-mobile.css";
 import "./video-call-desktop.css";
 import { useCallClock, useCallScreen } from "./use-call-screen";
-import { conferenceTexts, hasConferenceChat } from "@/lib/video-call/conference-chat";
+import { conferenceTexts } from "@/lib/video-call/conference-chat";
 import { ConferenceChat, ConferenceUnread, type ConferenceDrafts } from "./conference-chat";
 import { VideoCallNotesColumn } from "./video-call-notes";
 
@@ -120,7 +120,7 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
     }
   };
 
-  const chatAvailable = screen.canChat && hasConferenceChat(call);
+  const chatAvailable = screen.canChat;
   const chatOpen = chatAvailable && chatId === call.id;
   const ringingOut = snapshot.phase === "connected" && call.state === "ringing";
   const absent = absentParticipants(call, screen.meId);

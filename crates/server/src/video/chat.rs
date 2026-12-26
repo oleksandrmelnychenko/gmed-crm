@@ -1,4 +1,4 @@
-//! One durable group per conference. Joining the media room (not an invitation,
+//! One durable chat per call, whether two people talk or six. Joining the media room (not an invitation,
 //! a token or permission to administer video history) establishes membership.
 use axum::{
     Extension, Json, Router,
@@ -80,9 +80,12 @@ async fn permitted(state: &AppState, auth: &AuthUser, call: &CallRow) -> Result<
         {
             return Ok(false);
         }
-        if patient_portal_closure::gate_for(state, patient)
-            .await?
-            .is_closed()
+        // While the call lasts, whoever may be in it may write in it; the rule
+        // for joining already knows about a closed cabinet.
+        if call.ended_at.is_some()
+            && patient_portal_closure::gate_for(state, patient)
+                .await?
+                .is_closed()
         {
             return Ok(false);
         }
@@ -105,6 +108,27 @@ async fn permitted(state: &AppState, auth: &AuthUser, call: &CallRow) -> Result<
     access::person_may_take_part(state, &parties, auth.user_id, auth.role, None).await
 }
 
+async fn in_running_call(
+    state: &AppState,
+    user_id: Uuid,
+    id: Option<Uuid>,
+) -> Result<bool, Response> {
+    let Some(id) = id else {
+        return Ok(false);
+    };
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM video_call_participants p
+            JOIN video_calls c ON c.id = p.call_id
+            WHERE p.call_id = $1 AND p.user_id = $2
+              AND p.chat_joined_at IS NOT NULL AND c.ended_at IS NULL)",
+    )
+    .bind(id)
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(failed)
+}
+
 const PAGE: i64 = 30;
 async fn threads(
     state: &AppState,
@@ -118,9 +142,9 @@ async fn threads(
     if access::counts_as_staff(auth.role) {
         auth.require_capability(Capability::ChatUse)?;
         auth.require_capability(Capability::VideoCallsUse)?;
-    } else {
-        // The portal middleware exempts video calls so invited patients can
-        // join without a plan. Only the shared thread follows the chat gate.
+    } else if !in_running_call(state, auth.user_id, id).await? {
+        // Everybody in a call has its chat (owner, 2026-12-26), a lead and a
+        // patient without a plan too. Afterwards the usual chat gate applies.
         portal_subscription::require_subscription_or_pause(state, auth).await?;
     }
     let rows = sqlx::query(
@@ -137,8 +161,11 @@ async fn threads(
                 WHERE a.call_id=c.id AND a.chat_joined_at IS NOT NULL) AS members
           FROM video_call_participants p JOIN video_calls c ON c.id=p.call_id
           WHERE p.user_id=$1 AND p.chat_joined_at IS NOT NULL AND ($2::uuid IS NULL OR c.id=$2)
-            AND (c.kind='group' OR (c.kind='appointment' AND EXISTS
-              (SELECT 1 FROM video_call_participants x WHERE x.call_id=c.id OFFSET 2)))
+            -- The list of chats names a call of two only once something was written.
+            AND ($2::uuid IS NOT NULL OR c.kind='group'
+              OR EXISTS (SELECT 1 FROM video_call_participants x WHERE x.call_id=c.id OFFSET 2)
+              OR EXISTS (SELECT 1 FROM video_call_chat_messages m
+                  WHERE m.call_id=c.id AND m.created_at>=p.chat_joined_at))
           ORDER BY updated DESC,c.id DESC LIMIT $3 OFFSET $4"#)
         .bind(auth.user_id).bind(id).bind(PAGE+1).bind(offset)
         .fetch_all(&state.db).await.map_err(failed)?;

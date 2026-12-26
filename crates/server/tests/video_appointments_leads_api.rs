@@ -1648,7 +1648,7 @@ async fn lead_only_login_accesses_video_calls_and_notifications_while_patient_pa
     let Some(test) = video_test().await else {
         return;
     };
-    let (_, sales_bearer) = colleague(&test, "lead-guard", "sales").await;
+    let (sales, sales_bearer) = colleague(&test, "lead-guard", "sales").await;
     let (_, pm_bearer) = colleague(&test, "lead-guard", "patient_manager").await;
     let (lead_id, lead_user, lead_bearer) =
         seed_adult_lead_with_login(&test, &pm_bearer, "lead-guard").await;
@@ -1694,6 +1694,28 @@ async fn lead_only_login_accesses_video_calls_and_notifications_while_patient_pa
         token_claims(joined["token"].as_str().unwrap())["sub"],
         json!(lead_user.to_string())
     );
+
+    // The chat of the running call is there for the lead as well.
+    for (user, session) in [(sales, "sales"), (lead_user, "lead")] {
+        gmed_server::video::lifecycle::record_join(
+            &test.state,
+            call_id,
+            user,
+            session,
+            chrono::Utc::now(),
+        )
+        .await
+        .unwrap();
+    }
+    let chat = format!("/{call_id}/chat");
+    for bearer in [&sales_bearer, &lead_bearer] {
+        let message = json!({ "text": "Hello", "client_id": Uuid::new_v4() });
+        let (status, body) = call_api(&test.app, "POST", &chat, bearer, Some(message), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, body) = call_api(&test.app, "GET", &chat, &lead_bearer, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["messages"].as_array().unwrap().len(), 2, "{body}");
 
     let (status, notifs) = api_json(
         &test.app,

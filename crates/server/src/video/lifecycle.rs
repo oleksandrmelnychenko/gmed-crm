@@ -503,10 +503,14 @@ pub async fn record_join(
     if inserted {
         // The same call can grow from direct to group. Keep the first confirmed join
         // even across reconnects, including the users who joined before it grew.
+        // Between two people a message written while it still rings is meant for
+        // the one being called; in a group it stays with those who were there.
         sqlx::query(
-            "UPDATE video_call_participants SET chat_joined_at = COALESCE(chat_joined_at, clock_timestamp()),
+            "UPDATE video_call_participants p SET chat_joined_at = COALESCE(p.chat_joined_at,
+                    CASE WHEN c.kind = 'direct' THEN c.created_at ELSE clock_timestamp() END),
                 joining_until=NULL, return_invited=false, busy=false
-             WHERE call_id = $1 AND user_id = $2",
+             FROM video_calls c
+             WHERE c.id = p.call_id AND p.call_id = $1 AND p.user_id = $2",
         )
         .bind(call_id)
         .bind(user_id)
