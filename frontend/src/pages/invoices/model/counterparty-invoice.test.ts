@@ -19,7 +19,7 @@ import {
   payerFormToPayload,
   recipientEntityTypeLabel,
 } from "./invoice-model";
-import type { InvoiceItem, RecipientDirectoryItem } from "./types";
+import type { InvoiceItem, RecipientDirectoryItem, TaxProfileOption } from "./types";
 import {
   applyDirectoryRecordToForm,
   blankCounterpartyInvoiceForm,
@@ -377,5 +377,22 @@ describe("counterparty outgoing invoices model", () => {
     form.receivedPayment = { ...form.receivedPayment, receivedOn: "2026-10-26", amount: "10.000,00" };
     expect(buildCounterpartyInvoicePayload(form, "r").payment_received).toEqual({ received_on: "2026-10-26", amount_gross: "10000.00", payment_method: "bank_transfer" });
     expect(buildCounterpartyInvoicePayload(blankCounterpartyInvoiceForm(), "r").payment_received).toBeNull();
+  });
+
+  it("passes on what clinics were paid, beside own services or alone", () => {
+    const form = blankCounterpartyInvoiceForm(true);
+    form.contactName = "Max Muster";
+    form.receivedPayment = { ...form.receivedPayment, receivedOn: "2026-10-26", amount: "10000" };
+    form.providerCosts = [{ key: "cost-1", provider: "Klinikum Nord", invoiceNumber: "R-17", date: "2026-11-02", amount: "7120,50" }];
+    const profiles = [{ id: "costs", vat_rate: "0", vat_category: "pass_through", is_active: true }] as TaxProfileOption[];
+    expect(counterpartyInvoiceFormProblem(form, "ru", "2026-12-26")).toBeNull();
+    expect(buildCounterpartyInvoicePayload(form, "r", profiles).line_items).toEqual([
+      expect.objectContaining({ description: "Klinikum Nord, Rechnung R-17", service_date: "2026-11-02", unit_price_net: "7120.50", tax_profile_id: "costs" }),
+    ]);
+    expect(buildCounterpartyInvoicePayload(form, "r").line_items).toEqual([expect.objectContaining({ vat_rate: "0", vat_category: "pass_through" })]);
+    form.lines = [{ ...blankFreeFormLine("line-0"), description: "Koordination", unitPriceNet: "2000" }];
+    expect(buildCounterpartyInvoicePayload(form, "r").line_items).toHaveLength(2);
+    form.providerCosts = [{ ...form.providerCosts[0], amount: "" }];
+    expect(counterpartyInvoiceFormProblem(form, "ru", "2026-12-26")).toMatch(/провайдера и сумму/);
   });
 });

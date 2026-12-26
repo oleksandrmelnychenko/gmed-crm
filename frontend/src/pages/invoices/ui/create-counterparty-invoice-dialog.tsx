@@ -38,6 +38,7 @@ import {
 } from "../model/document-terms";
 import { catalogServiceLine, type CatalogServicePick } from "../model/catalog-service-line";
 import { INVOICE_PAYMENT_METHODS } from "../model/payment-correction";
+import { blankProviderCost, providerCostIncomplete, providerCostLine, type ProviderCostForm } from "../model/provider-cost";
 import { localizeInvoiceError } from "../model/invoice-errors";
 import { recipientEntityTypeLabel } from "../model/invoice-model";
 import type {
@@ -49,6 +50,7 @@ import type {
 } from "../model/types";
 import { CatalogServicePicker } from "./catalog-service-picker";
 import { GuardedDateInput } from "./guarded-date-input";
+import { ProviderCostsSection } from "./provider-costs-section";
 import { RelatedOrderPicker } from "./related-order-picker";
 import { ReleaseDueDateField } from "./release-due-date-field";
 
@@ -75,6 +77,7 @@ export type CounterpartyInvoiceFormState = {
   internalNote: string;
   relatedOrder: OrderOption | null;
   receivedPayment: ReceivedPaymentForm;
+  providerCosts: ProviderCostForm[];
   lines: DraftFreeFormLineForm[];
 };
 
@@ -107,6 +110,7 @@ export function blankCounterpartyInvoiceForm(prepaid = false): CounterpartyInvoi
     internalNote: "",
     relatedOrder: null,
     receivedPayment: { ...blankReceivedPayment(), enabled: prepaid },
+    providerCosts: [],
     lines: [blankFreeFormLine("line-0")],
   };
 }
@@ -191,9 +195,19 @@ export function counterpartyFormDirty(form: CounterpartyInvoiceFormState): boole
     || form.country !== blank.country
     || form.currency !== blank.currency
     || form.recipientLanguage !== blank.recipientLanguage
+    || form.providerCosts.length > 0
     || form.lines.length !== 1
     || form.lines.some((line) => line.description.trim() !== "" || line.unitPriceNet.trim() !== ""
       || line.quantity.trim() !== "1" || counterpartyLineHasExtras(line));
+}
+
+const lineFilled = (line: DraftFreeFormLineForm) =>
+  Boolean(line.description.trim() || line.unitPriceNet.trim()) || counterpartyLineHasExtras(line);
+
+/** The own services and what clinics were paid; the empty first row counts only while it stands alone. */
+export function counterpartyInvoiceLines(form: CounterpartyInvoiceFormState, profiles: readonly TaxProfileOption[] = []): DraftFreeFormLineForm[] {
+  if (form.providerCosts.length === 0) return form.lines;
+  return [...form.lines.filter(lineFilled), ...form.providerCosts.map((cost) => providerCostLine(cost, profiles, form.recipientLanguage))];
 }
 
 export function counterpartyInvoiceFormProblem(
@@ -217,12 +231,16 @@ export function counterpartyInvoiceFormProblem(
       ? "Das Startdatum des Leistungszeitraums darf nicht nach dem Enddatum liegen."
       : "Дата начала периода услуг не может быть позже даты окончания.";
   }
-  if (form.lines.length === 0) {
+  if (form.providerCosts.some(providerCostIncomplete)) {
+    return lang === "de" ? "Anbieter und Betrag der Kosten angeben." : "Укажите провайдера и сумму расхода.";
+  }
+  const lines = counterpartyInvoiceLines(form);
+  if (lines.length === 0) {
     return lang === "de"
       ? "Bitte mindestens eine Rechnungsposition hinzufügen."
       : "Добавьте хотя бы одну позицию счёта.";
   }
-  for (const line of form.lines) {
+  for (const line of lines) {
     if (!line.description.trim()) {
       return lang === "de"
         ? "Bitte für jede Position eine Beschreibung angeben."
@@ -257,7 +275,7 @@ export function counterpartyInvoiceFormProblem(
       }
     }
   }
-  const totals = draftFreeFormTotals(form.lines);
+  const totals = draftFreeFormTotals(lines);
   if (totals && totals.gross <= 0) {
     return lang === "de"
       ? "Der Rechnungsbetrag muss größer als 0 sein."
@@ -273,6 +291,7 @@ export function counterpartyInvoiceFormProblem(
 export function buildCounterpartyInvoicePayload(
   form: CounterpartyInvoiceFormState,
   requestId: string,
+  profiles: readonly TaxProfileOption[] = [],
 ): Record<string, unknown> {
   const text = (value: string) => value.trim() || null;
   const record = form.selectedRecord;
@@ -310,7 +329,7 @@ export function buildCounterpartyInvoicePayload(
     internal_note: text(form.internalNote),
     related_order_id: form.relatedOrder?.id ?? null,
     payment_received: receivedPaymentPayload(form.receivedPayment),
-    line_items: form.lines.map((line) => ({
+    line_items: counterpartyInvoiceLines(form, profiles).map((line) => ({
       description: line.description.trim(),
       service_date: line.serviceDate || null,
       quantity: normalizeMoneyInput(line.quantity) ?? line.quantity,
@@ -469,7 +488,7 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
     () => taxProfiles.find((p) => Number(p.vat_rate) === 19 && p.vat_category === "standard"),
     [taxProfiles],
   );
-  const totals = useMemo(() => draftFreeFormRunningTotals(form.lines), [form.lines]);
+  const totals = useMemo(() => draftFreeFormRunningTotals(counterpartyInvoiceLines(form, taxProfiles)), [form, taxProfiles]);
   const problem = useMemo(() => counterpartyInvoiceFormProblem(form, uiLang), [form, uiLang]);
   const money = (value: unknown) => formatMoneyAmount(value, form.currency || "EUR");
 
@@ -495,8 +514,13 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
     const key = `line-${nextLineSeqRef.current}`;
     nextLineSeqRef.current += 1;
     // The empty row the window opens with makes room for the first service.
-    const filled = form.lines.filter((line) => line.description.trim() || line.unitPriceNet.trim() || counterpartyLineHasExtras(line));
-    commitForm({ ...form, lines: [...filled, catalogServiceLine(key, pick, taxProfiles, form.recipientLanguage)] });
+    commitForm({ ...form, lines: [...form.lines.filter(lineFilled), catalogServiceLine(key, pick, taxProfiles, form.recipientLanguage)] });
+  };
+
+  const addProviderCost = () => {
+    const key = `cost-${nextLineSeqRef.current}`;
+    nextLineSeqRef.current += 1;
+    commitForm({ ...form, providerCosts: [...form.providerCosts, blankProviderCost(key)] });
   };
 
   const addLine = () => {
@@ -550,7 +574,7 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
     setError(null);
     await runAsyncAction(
       async () => {
-        const payload = buildCounterpartyInvoicePayload(ownPatient ? { ...form, relatedOrder: null } : form, requestIdRef.current);
+        const payload = buildCounterpartyInvoicePayload(ownPatient ? { ...form, relatedOrder: null } : form, requestIdRef.current, taxProfiles);
         const created = await createCounterpartyInvoice(payload);
         lastDirtyRef.current = false;
         onDirtyChange?.(false);
@@ -1020,6 +1044,10 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
               </div>
             </div>
           </section>
+
+          {prepaid ? (
+            <ProviderCostsSection de={de} costs={form.providerCosts} disabled={busy} onAdd={addProviderCost} onChange={(providerCosts) => setField({ providerCosts })} />
+          ) : null}
 
           <section className="space-y-3 rounded-xl border border-border/50 bg-card p-3.5">
             <h3><SectionHeading icon={FileText}>{de ? "Details" : "Детали"}</SectionHeading></h3>
