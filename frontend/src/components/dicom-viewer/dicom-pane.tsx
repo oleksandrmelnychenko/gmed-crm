@@ -288,7 +288,6 @@ async function startSession(stage: HTMLDivElement, text: DicomViewerText): Promi
 export function DicomPane({
   series: activeSeries,
   text,
-  measuring,
   active,
   compared,
   linked,
@@ -304,7 +303,6 @@ export function DicomPane({
   series: DicomViewerSeries;
   text: DicomViewerText;
   /** Offers the ruler and shows the technical notes. */
-  measuring: boolean;
   active: boolean;
   /** A second window is open beside this one. */
   compared: boolean;
@@ -767,7 +765,8 @@ export function DicomPane({
     { tool: "pan", label: text.pan, icon: Move },
     { tool: "zoom", label: text.zoom, icon: ZoomIn },
     { tool: "brightness", label: text.brightness, icon: SunMedium },
-    ...(measuring ? [{ tool: "ruler" as const, label: text.ruler, icon: Ruler }, { tool: "angle" as const, label: text.angle, icon: TriangleRight }] : []),
+    { tool: "ruler", label: text.ruler, icon: Ruler },
+    { tool: "angle", label: text.angle, icon: TriangleRight },
     ...(compared && marks.sides ? [{ tool: "point" as const, label: text.point, icon: Crosshair }] : []),
   ];
   const presets: [WindowPreset, string][] = activeSeries.modality === "CT"
@@ -823,11 +822,9 @@ export function DicomPane({
         <RotateCcw className="size-4" aria-hidden />
         <span className="max-sm:hidden">{text.reset}</span>
       </Button>
-      {measuring ? (
-        <Button type="button" size="icon-sm" variant="outline" className="max-sm:h-10 max-sm:w-full pointer-coarse:size-10" aria-label={text.savePicture} title={text.savePicture} onClick={() => void savePicture()}>
-          <Camera className="size-4" aria-hidden />
-        </Button>
-      ) : null}
+      <Button type="button" size="icon-sm" variant="outline" className="max-sm:h-10 max-sm:w-full pointer-coarse:size-10" aria-label={text.savePicture} title={text.savePicture} onClick={() => void savePicture()}>
+        <Camera className="size-4" aria-hidden />
+      </Button>
       {presets.length > 0 ? (
         <div role="group" aria-label={text.window} className="flex max-w-full gap-0.5 overflow-x-auto rounded-md bg-muted/40 p-0.5 max-sm:col-span-8 sm:ml-auto">
           {presets.map(([value, label]) => (
@@ -923,7 +920,7 @@ export function DicomPane({
               <span className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 font-mono text-sm text-amber-300 max-sm:hidden" data-testid="dicom-side-bottom">{marks.sides.bottom}</span>
             </>
           ) : null}
-          {measuring && info && !imageFailed ? (
+          {info && !imageFailed ? (
             <>
               <p className="pointer-events-none absolute top-2 right-2 max-w-[45%] text-right font-mono text-xs leading-5 text-amber-300 tabular-nums max-sm:hidden" data-testid="dicom-info">
                 <span className="block truncate">{[activeSeries.modality, activeSeries.label].filter(Boolean).join(" ")}</span>
@@ -937,7 +934,7 @@ export function DicomPane({
               </p>
             </>
           ) : null}
-          {measuring && marks.bar ? (
+          {marks.bar ? (
             <div className="pointer-events-none absolute top-1/2 left-2 flex -translate-y-1/2 flex-col gap-1" data-testid="dicom-scale-bar">
               <span className="font-mono text-xs text-amber-300 tabular-nums">{marks.bar.label}</span>
               <span className="relative w-2 border-y-2 border-l-2 border-amber-300" style={{ height: marks.bar.pixels }}>

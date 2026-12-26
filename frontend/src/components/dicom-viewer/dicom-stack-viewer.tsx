@@ -83,7 +83,6 @@ export function DicomStackViewer({
   studies = [],
   loadStudy,
   text,
-  measuring = false,
   className,
 }: {
   series: DicomViewerSeries[];
@@ -91,8 +90,6 @@ export function DicomStackViewer({
   studies?: DicomViewerStudy[];
   loadStudy?: (studyId: string) => Promise<DicomViewerSeries[]>;
   text: DicomViewerText;
-  /** Offers the ruler, the comparison and the technical notes. */
-  measuring?: boolean;
   className?: string;
 }) {
   const [toolbar, setToolbar] = useState<HTMLElement | null>(null);
@@ -206,7 +203,7 @@ export function DicomStackViewer({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
         <div className="flex flex-wrap items-start gap-1">
           <div ref={setToolbar} className="min-w-0 flex-1 max-sm:w-full max-sm:flex-none" />
-          {measuring && series.length > 1 ? (
+          {series.length > 1 ? (
             <div role="group" aria-label={text.compare} title={text.compare} className="flex gap-0.5 rounded-md bg-muted/40 p-0.5 max-md:hidden">
               {Array.from({ length: Math.min(MAX_WINDOWS, series.length) }, (_, index) => index + 1).map((count) => (
                 <button
@@ -250,7 +247,6 @@ export function DicomStackViewer({
               key={index}
               series={seriesOf(id)}
               text={text}
-              measuring={measuring}
               active={index === active}
               compared={comparing}
               linked={comparing && linked}
