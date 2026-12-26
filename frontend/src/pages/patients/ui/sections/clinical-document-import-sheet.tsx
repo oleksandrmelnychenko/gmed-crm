@@ -87,6 +87,7 @@ import {
   type PreviewState,
 } from "./clinical-document-import/constants-and-helpers";
 import { matchLabCandidates, type LabImportMatch } from "../../data/lab-import-match";
+import { useLabAliases } from "../../data/lab-categories-store";
 import { ImportCandidatesView } from "./clinical-document-import/import-candidates-view";
 import { ImportReviewBanners } from "./clinical-document-import/import-review-banners";
 import {
@@ -606,15 +607,17 @@ export function ClinicalDocumentImportSheet(props: {
   const matchingBatchMedicationCountFor = (candidate: ClinicalDocumentImportCandidate) =>
     lookupMatchingBatchMedicationCount(candidate, selectedBatchMedicationCounts);
   const [acceptedLabConflicts, setAcceptedLabConflicts] = useState<ReadonlySet<string>>(new Set());
+  const labNames = useLabAliases();
   const labMatches = useMemo(
     () => documentImport?.status === "review_required"
       ? matchLabCandidates(
           candidates,
           existingItems.lab_result.flatMap((item) => (item.labResult ? [item.labResult] : [])),
           [documentImport.id, documentImport.replaces_import_id],
+          labNames,
         )
       : NO_LAB_MATCHES,
-    [candidates, documentImport, existingItems.lab_result],
+    [candidates, documentImport, existingItems.lab_result, labNames],
   );
   // What the card already holds is not stored a second time; a value that differs
   // from the stored one only when somebody chose it.

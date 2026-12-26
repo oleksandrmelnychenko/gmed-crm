@@ -5,11 +5,12 @@ import { toast } from "@/components/ui/toast";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-import { saveLabCategory, useLabCategories } from "../data/lab-categories-store";
+import { saveLabCategory, useLabAliases, useLabCategories } from "../data/lab-categories-store";
 import { LAB_CATEGORY_IDS, labAnalyteKind, labCategoryName, labCategoryOf, type LabCategoryId } from "../model/lab-categories";
+import { labCanonicalName } from "../model/lab-names";
 
 /** The category of an analyte: chosen from the fixed list, kept for all patients at once. */
-export function LabCategorySelect({ analyteName, unit, panel, disabled, id, className }: {
+export function LabCategorySelect({ analyteName: documentName, unit, panel, disabled, id, className }: {
   analyteName: string;
   unit?: string | null;
   panel?: string | null;
@@ -21,6 +22,7 @@ export function LabCategorySelect({ analyteName, unit, panel, disabled, id, clas
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const decisions = useLabCategories();
   const [busy, setBusy] = useState(false);
+  const analyteName = labCanonicalName(documentName, useLabAliases());
   const item = { analyte_name: analyteName, unit, panel };
   const category = labCategoryOf(item, lang, decisions);
   const known = (LAB_CATEGORY_IDS as string[]).includes(category.key);

@@ -5902,95 +5902,145 @@ async fn ceo_assistant_reads_the_clinical_record_but_never_writes_it() {
 }
 
 #[tokio::test]
-async fn ceo_can_merge_two_names_of_one_lab_test_with_audit() {
+async fn names_of_one_lab_test_are_joined_once_for_all_patients() {
     let Some((app, pool, admin_id)) = test_context().await else {
         return;
     };
-    let tag = unique_tag("ceo-lab-merge");
-    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let tag = unique_tag("lab-names");
+    let (short, long, other) = (
+        format!("GOT {tag}"),
+        format!("GOT (ASAT) {tag}"),
+        format!("AST {tag}"),
+    );
     let bearer = auth_header_for(admin_id, "ceo");
-
-    for (measured_at, analyte_name, result) in [
-        ("2026-01-16T00:00:00Z", "GOT", "31"),
-        ("2026-06-25T00:00:00Z", "GOT (ASAT)", "19"),
-        ("2026-06-25T00:00:00Z", "GPT", "59"),
-    ] {
+    let mut patients = Vec::new();
+    for index in 0..2 {
+        patients.push(seed_patient(&pool, admin_id, &format!("{tag}-{index}")).await);
+    }
+    let add = async |patient: Uuid, name: &str, result: &str| {
         let (status, created) = json_request(
             &app,
             "POST",
-            &format!("/api/v1/patients/{patient_id}/lab-results"),
+            &format!("/api/v1/patients/{patient}/lab-results"),
             &bearer,
             Some(json!({
-                "measured_at": measured_at,
-                "analyte_name": analyte_name,
-                "result_text": result,
-                "unit": "U/l",
-                "abnormal_flag": "normal",
+                "measured_at": "2026-01-16T00:00:00Z", "analyte_name": name,
+                "result_text": result, "unit": "U/l", "abnormal_flag": "normal",
                 "source_country": "DE",
             })),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{created:?}");
+    };
+    let names = async |patient: Uuid| {
+        let (status, listed) = json_request(
+            &app,
+            "GET",
+            &format!("/api/v1/patients/{patient}/lab-results"),
+            &bearer,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{listed:?}");
+        let mut names: Vec<(String, String)> = listed["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| {
+                let text = |key: &str| item[key].as_str().unwrap_or_default().to_string();
+                (text("document_analyte_name"), text("analyte_name"))
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let pair = |document: &str, shown: &str| (document.to_string(), shown.to_string());
+    let join =
+        |names: [&str; 2], target: &str| json!({ "analyte_names": names, "target_name": target });
+    add(patients[0], &short, "31").await;
+    add(patients[0], &long, "19").await;
+    add(patients[1], &short, "22").await;
+
+    for role in ["billing", "sales", "concierge", "interpreter"] {
+        let stranger = auth_header_for(admin_id, role);
+        for (method, body) in [
+            ("POST", join([&short, &long], &long)),
+            ("DELETE", json!({ "alias_name": short })),
+        ] {
+            let (status, _) = json_request(
+                &app,
+                method,
+                "/api/v1/lab-analytes/names",
+                &stranger,
+                Some(body),
+            )
+            .await;
+            assert!(
+                matches!(status, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED),
+                "{role} {method}: {status}"
+            );
+        }
     }
+    let send = async |method: &str, body: Value| {
+        json_request(
+            &app,
+            method,
+            "/api/v1/lab-analytes/names",
+            &bearer,
+            Some(body),
+        )
+        .await
+    };
+    let (status, _) = send("POST", join([&short, &long], &other)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    let (status, refused) = json_request(
-        &app,
-        "POST",
-        &format!("/api/v1/patients/{patient_id}/lab-results/merge"),
-        &bearer,
-        Some(json!({ "analyte_names": ["GOT", "GOT (ASAT)"], "target_name": "GPT" })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
-
-    let (status, merged) = json_request(
-        &app,
-        "POST",
-        &format!("/api/v1/patients/{patient_id}/lab-results/merge"),
-        &bearer,
-        Some(json!({ "analyte_names": ["got", "GOT (ASAT)"], "target_name": "GOT (ASAT)" })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{merged:?}");
-    assert_eq!(merged["renamed"], 1);
-
-    let (status, listed) = json_request(
-        &app,
-        "GET",
-        &format!("/api/v1/patients/{patient_id}/lab-results"),
-        &bearer,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{listed:?}");
-    let items = listed["items"].as_array().expect("items");
-    let names: Vec<&str> = items
-        .iter()
-        .map(|item| item["analyte_name"].as_str().unwrap_or_default())
-        .collect();
+    // Joined in one card, and it holds for the other patient and for later results.
+    let (status, body) = send("POST", join([&short.to_uppercase(), &long], &long)).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    add(patients[1], &format!(" {short}"), "24").await;
     assert_eq!(
-        names.iter().filter(|name| **name == "GOT (ASAT)").count(),
-        2
+        names(patients[0]).await,
+        [pair(&long, &long), pair(&short, &long)]
     );
-    assert_eq!(names.iter().filter(|name| **name == "GPT").count(), 1);
-    let renamed = items
-        .iter()
-        .find(|item| item["result_text"] == "31")
-        .expect("renamed value");
-    assert_eq!(renamed["correction_note"], "GOT → GOT (ASAT)");
-    assert_eq!(renamed["measured_at"], "2026-01-16T00:00:00+00:00");
+    assert_eq!(
+        names(patients[1]).await,
+        [pair(&short, &long), pair(&short, &long)]
+    );
 
-    let audit_rows: i64 = sqlx::query_scalar(
+    // Joined further, the earlier name follows; turned around, nothing points in a circle.
+    let (status, _) = send("POST", join([&long, &other], &other)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        names(patients[0]).await,
+        [pair(&long, &other), pair(&short, &other)]
+    );
+    let (status, _) = send("POST", join([&other, &short], &short)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        names(patients[0]).await,
+        [pair(&long, &short), pair(&short, &short)]
+    );
+
+    let (status, _) = send("DELETE", json!({ "alias_name": long })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        names(patients[0]).await,
+        [pair(&long, &long), pair(&short, &short)]
+    );
+    let (status, _) = send("DELETE", json!({ "alias_name": long })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let audited: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_log
-         WHERE action = 'merge_patient_lab_result'
-           AND entity_type = 'patient_lab_result'
-           AND context->>'patient_id' = $1",
+          WHERE entity_type = 'lab_analyte_name' AND user_id = $1
+            AND (old_value::text || new_value::text) LIKE '%' || $2 || '%'",
     )
-    .bind(patient_id.to_string())
+    .bind(admin_id)
+    .bind(&tag)
     .fetch_one(&pool)
     .await
     .expect("audit count");
-    assert_eq!(audit_rows, 1);
+    assert_eq!(audited, 4);
 }
 
 #[tokio::test]

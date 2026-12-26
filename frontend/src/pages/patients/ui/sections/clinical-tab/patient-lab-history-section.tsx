@@ -17,6 +17,7 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { toast } from "@/components/ui/toast";
 import { CountBadge } from "@/components/ui-shell";
 import { cn } from "@/lib/utils";
+import { formatAppDate } from "@/lib/app-time-zone";
 import { formatCount } from "@/lib/i18n/plural";
 import type { PatientLabResult } from "../../../model/detail-resource-types";
 import {
@@ -44,9 +45,9 @@ import {
   type Bilingual,
 } from "./helpers";
 
-const LazyPatientLabMergeSheet = lazy(async () => {
+const LazyLabMergeSheet = lazy(async () => {
   const mod = await import("../../sheets/patient-lab-merge-sheet");
-  return { default: mod.PatientLabMergeSheet };
+  return { default: mod.LabMergeSheet };
 });
 
 const LazyPatientLabResultEditSheet = lazy(async () => {
@@ -166,6 +167,9 @@ function PatientLabHistoryTable({
             <ClinicalRecordSource item={row} tx={tx} />
             <div className="flex min-w-0 items-center gap-x-2 whitespace-nowrap text-[10px]">
               {row.source_country ? <span className="shrink-0">{row.source_country}</span> : null}
+              {row.document_analyte_name && row.document_analyte_name.trim() !== row.analyte_name.trim() ? (
+                <span className="min-w-0 truncate font-medium text-foreground" title={`${tx("В документе", "Im Dokument")}: ${row.document_analyte_name}`}>{row.document_analyte_name}</span>
+              ) : null}
               {row.recorded_by_name ? (
                 <span className="min-w-0 truncate" title={row.recorded_by_name}>
                   {tx("Внёс", "Erfasst von")}: {row.recorded_by_name}
@@ -289,7 +293,12 @@ export function PatientLabHistorySection({
     () => buildLabMatrix(filteredLabResults, uiLang(tx), decisions).panels,
     [decisions, filteredLabResults, tx],
   );
-  const allLabResultGroups = useMemo(() => groupPatientLabResults(labResults), [labResults]);
+  const mergeGroups = useMemo(() => groupPatientLabResults(labResults).map(({ name, rows }) => ({
+    name,
+    detail: `${rows.length} · ${formatAppDate(rows[0].measured_at)}`,
+    value: [rows[0].result_text, rows[0].unit?.trim()].filter(Boolean).join(" "),
+    units: [...new Set(rows.map((row) => row.unit?.trim() ?? "").filter(Boolean))],
+  })), [labResults]);
 
   const labPeriodIsApplied = Boolean(labPeriodApplied.dateFrom || labPeriodApplied.dateTo);
 
@@ -318,7 +327,7 @@ export function PatientLabHistorySection({
             <CountBadge>{formatCount(uiLang(tx), matrix.rowCount, PARAMETER_WORDS)}</CountBadge>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {canManage && allLabResultGroups.length >= 2 ? (
+            {canManage && mergeGroups.length >= 2 ? (
               <Button
                 type="button"
                 size="sm"
@@ -457,7 +466,7 @@ export function PatientLabHistorySection({
               {canManage ? (
                 <div className="flex flex-wrap items-center gap-2 px-1.5 pt-1 pb-2 text-xs font-semibold text-muted-foreground">
                   {tx("Категория", "Kategorie")}
-                  <LabCategorySelect analyteName={row.latest.analyte_name} unit={row.latest.unit} panel={row.latest.panel} className="w-72 max-w-full" />
+                  <LabCategorySelect analyteName={row.latest.analyte_name} unit={row.latest.unit} panel={row.latest.panel} className="w-56 max-w-full px-2 font-medium md:h-7 md:rounded-md md:py-0 md:text-xs" />
                 </div>
               ) : null}
               <PatientLabHistoryTable
@@ -496,9 +505,8 @@ export function PatientLabHistorySection({
           ) : null}
           {labMergeOpen ? (
             <Suspense fallback={null}>
-              <LazyPatientLabMergeSheet
-                patientId={patientId}
-                groups={allLabResultGroups}
+              <LazyLabMergeSheet
+                groups={mergeGroups}
                 open={labMergeOpen}
                 onOpenChange={setLabMergeOpen}
                 onMerged={onReload}

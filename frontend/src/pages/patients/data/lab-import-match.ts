@@ -1,6 +1,8 @@
 import { appDateKeyOf } from "@/lib/app-time-zone";
 
 import type { PatientLabResult } from "../model/detail-resource-types";
+import { labUnitKey } from "../model/lab-categories";
+import { labCanonicalName, type LabAliases } from "../model/lab-names";
 import type { ClinicalDocumentImportCandidate } from "./clinical-document-import";
 
 /**
@@ -15,7 +17,7 @@ export type LabImportMatch = { status: "new" | "known" } | { status: "different"
 type Value = { text: string; number: number | null; comparator: string; unit: string };
 
 const clean = (value: unknown) => (typeof value === "string" ? value.trim().replace(/\s+/g, " ").toLocaleLowerCase() : "");
-const cleanUnit = (value: unknown) => clean(value).replace(/\s/g, "").replace(/[μµ]/g, "u");
+const cleanUnit = (value: unknown) => labUnitKey(typeof value === "string" ? value : "");
 
 function valueOf(source: Record<string, unknown> | PatientLabResult): Value {
   const number = source.numeric_result;
@@ -41,6 +43,7 @@ export function matchLabCandidates(
   stored: readonly PatientLabResult[],
   /** Results of these imports are being replaced or are this very document's. */
   ignoredImports: readonly (string | null | undefined)[] = [],
+  aliases: LabAliases = new Map(),
 ): Map<string, LabImportMatch> {
   const known = new Map<string, { value: Value; label: string }[]>();
   const keep = (key: string, value: Value, label: string) => {
@@ -51,14 +54,14 @@ export function matchLabCandidates(
   const label = (result: unknown, unit: unknown) => [result, unit].filter((part) => typeof part === "string" && part.trim()).join(" ");
   for (const result of stored) {
     if (result.source_import_id && ignoredImports.includes(result.source_import_id)) continue;
-    keep(`${clean(result.analyte_name)}|${appDateKeyOf(result.measured_at)}`, valueOf(result), label(result.result_text, result.unit));
+    keep(`${clean(labCanonicalName(result.analyte_name, aliases))}|${appDateKeyOf(result.measured_at)}`, valueOf(result), label(result.result_text, result.unit));
   }
   const matches = new Map<string, LabImportMatch>();
   for (const candidate of candidates) {
     if (candidate.target !== "lab_result") continue;
     const { normalized } = candidate;
     const day = typeof normalized.measured_on === "string" ? normalized.measured_on.slice(0, 10) : "";
-    const name = clean(normalized.analyte_name);
+    const name = clean(typeof normalized.analyte_name === "string" ? labCanonicalName(normalized.analyte_name, aliases) : "");
     if (!day || !name) {
       matches.set(candidate.id, { status: "new" });
       continue;

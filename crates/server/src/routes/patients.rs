@@ -157,8 +157,8 @@ pub fn router() -> Router<AppState> {
             get(list_lab_analytes).put(set_lab_category),
         )
         .route(
-            "/patients/{patient_id}/lab-results/merge",
-            post(merge_patient_lab_results),
+            "/lab-analytes/names",
+            post(join_lab_analytes).delete(split_lab_analyte),
         )
         .route(
             "/patients/{patient_id}/lab-results.pdf",

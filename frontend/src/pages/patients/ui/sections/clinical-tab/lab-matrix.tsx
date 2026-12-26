@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { formatAppDate } from "@/lib/app-time-zone";
 
 import type { PatientLabResult } from "../../../model/detail-resource-types";
+import { labUnitKey } from "../../../model/lab-categories";
 import { PARAMETER_WORDS, uiLang, type Bilingual } from "./helpers";
 import { isAbnormal, type LabChange, type LabMatrix as Matrix, type LabMatrixRow } from "./lab-matrix-model";
 
@@ -24,7 +25,7 @@ function Value({ result, unit, tx }: { result: PatientLabResult; unit: string; t
   return (
     <span className={cn("block whitespace-nowrap", word && "font-semibold text-rose-700")} title={[word, result.reference_text].filter(Boolean).join(" · ") || undefined}>
       {result.result_text}
-      {ownUnit && ownUnit !== unit ? <span className="ml-1 text-[11px] text-muted-foreground">{ownUnit}</span> : null}
+      {ownUnit && labUnitKey(ownUnit) !== labUnitKey(unit) ? <span className="ml-1 text-[11px] text-muted-foreground">{ownUnit}</span> : null}
       {word ? (
         <>
           <span aria-hidden="true" className="ml-1">{result.abnormal_flag === "low" ? "↓" : result.abnormal_flag === "high" ? "↑" : "!"}</span>
@@ -66,7 +67,6 @@ export function LabMatrix({ matrix, tx, closedPanels, onClosedPanelsChange, rend
 }) {
   const [openRow, setOpenRow] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement | null>(null);
-  const newest = matrix.dates.at(-1);
   const several = matrix.dates.length > 1;
   const columns = 1 + matrix.dates.length + (several ? 1 : 0);
 
@@ -98,10 +98,7 @@ export function LabMatrix({ matrix, tx, closedPanels, onClosedPanelsChange, rend
           <tr className="text-xs text-muted-foreground">
             <th scope="col" className={cn(NAME_CELL, "z-30 border-b bg-muted py-2 text-left font-semibold")}>{tx("Показатель", "Parameter")}</th>
             {matrix.dates.map((date) => (
-              <th key={date} scope="col" className={cn(
-                "min-w-[112px] border-b border-border/60 px-3 py-2 text-right font-mono font-semibold tabular-nums",
-                date === newest ? "bg-emerald-50 text-emerald-900" : "bg-muted",
-              )}>{formatAppDate(date)}</th>
+              <th key={date} scope="col" className="min-w-[112px] border-b border-border/60 bg-muted px-3 py-2 text-right font-mono font-semibold tabular-nums">{formatAppDate(date)}</th>
             ))}
             {several ? <th scope="col" className="min-w-[160px] border-b border-l border-border/60 bg-muted px-3 py-2 text-right font-semibold">{tx("Изменение", "Veränderung")}</th> : null}
           </tr>
@@ -147,10 +144,7 @@ export function LabMatrix({ matrix, tx, closedPanels, onClosedPanelsChange, rend
                         {matrix.dates.map((date) => {
                           const cell = row.cells.get(date);
                           return (
-                            <td key={date} className={cn(
-                              "border-b border-border/40 px-3 py-1.5 text-right font-mono tabular-nums text-foreground",
-                              date === newest ? "bg-emerald-50/50" : "group-hover:bg-muted/50",
-                            )}>
+                            <td key={date} className="border-b border-border/40 px-3 py-1.5 text-right font-mono tabular-nums text-foreground group-hover:bg-muted/50">
                               {cell
                                 ? cell.results.map((result) => <Value key={result.id} result={result} unit={unit} tx={tx} />)
                                 : <span className="text-muted-foreground/60">—</span>}

@@ -86,7 +86,7 @@ import { MedicationBmpImportAction } from "./clinical-tab/medication-bmp-import-
 import { MedicationHistoryTree } from "./clinical-tab/medication-history-tree";
 import { PatientExaminationsSection } from "./clinical-tab/patient-examinations-section";
 import type { LabCategoryDecision } from "../../model/lab-categories";
-import { receiveLabCategories } from "../../data/lab-categories-store";
+import { receiveLabDirectory, type LabDirectory } from "../../data/lab-categories-store";
 import { PatientLabHistorySection } from "./clinical-tab/patient-lab-history-section";
 import { PatientMedicationTable } from "./clinical-tab/patient-medication-table";
 import {
@@ -269,7 +269,7 @@ export function PatientClinicalTab(props: {
         setPatientEntries(Array.isArray(vitals?.patient_entries) ? vitals.patient_entries : []);
         const nextLabResults = Array.isArray(labs?.items) ? labs.items : [];
         setLabResults(nextLabResults);
-        receiveLabCategories("categories" in labs ? labs.categories : null);
+        receiveLabDirectory((labs ?? {}) as LabDirectory);
         if (labPeriodPatientIdRef.current !== patientId) {
           setLabPeriodDraft(patientLabWholePeriod(nextLabResults));
           setLabPeriodApplied({ dateFrom: "", dateTo: "" });

@@ -4,17 +4,15 @@ import { LoaderCircle, Merge } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { formatAppDate } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { mergePatientLabResults } from "@/pages/patients/data/patient-lab-results";
-import type { PatientLabResult } from "@/pages/patients/model/detail-resource-types";
+import { joinLabAnalytes } from "@/pages/patients/data/lab-categories-store";
 import { runWithFinally } from "../../model/async-task";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
 type Bilingual = (ru: string, de: string) => string;
 
-export type PatientLabMergeGroup = { name: string; rows: PatientLabResult[] };
+export type LabMergeGroup = { name: string; detail: string; value: string; units: readonly string[] };
 
 function groupKey(name: string) {
   return name.trim().toLocaleLowerCase();
@@ -27,30 +25,27 @@ export function defaultLabMergeTarget(names: readonly string[]): string {
   );
 }
 
-export function PatientLabMergeSheet(props: {
-  patientId: string;
-  groups: readonly PatientLabMergeGroup[];
+export function LabMergeSheet(props: {
+  groups: readonly LabMergeGroup[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onMerged: () => void;
 }) {
   return (
-    <PatientLabMergeSheetContent
-      key={`${props.patientId}:${props.open ? "open" : "closed"}`}
+    <LabMergeSheetContent
+      key={props.open ? "open" : "closed"}
       {...props}
     />
   );
 }
 
-function PatientLabMergeSheetContent({
-  patientId,
+function LabMergeSheetContent({
   groups,
   open,
   onOpenChange,
   onMerged,
 }: {
-  patientId: string;
-  groups: readonly PatientLabMergeGroup[];
+  groups: readonly LabMergeGroup[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onMerged: () => void;
@@ -65,7 +60,7 @@ function PatientLabMergeSheetContent({
 
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const groupsByKey = useMemo(() => {
-    const map = new Map<string, PatientLabMergeGroup>();
+    const map = new Map<string, LabMergeGroup>();
     for (const group of groups) {
       const key = groupKey(group.name);
       if (!map.has(key)) map.set(key, group);
@@ -91,11 +86,7 @@ function PatientLabMergeSheetContent({
   const selectedUnits = useMemo(() => {
     const units = new Set<string>();
     for (const key of selected) {
-      const group = groupsByKey.get(key);
-      for (const row of group?.rows ?? []) {
-        const unit = row.unit?.trim();
-        if (unit) units.add(unit);
-      }
+      for (const unit of groupsByKey.get(key)?.units ?? []) units.add(unit);
     }
     return [...units];
   }, [groupsByKey, selected]);
@@ -117,13 +108,13 @@ function PatientLabMergeSheetContent({
     await runWithFinally(
       async () => {
         try {
-          const renamed = await mergePatientLabResults(patientId, selectedNames, effectiveTarget);
+          await joinLabAnalytes(selectedNames, effectiveTarget);
           onMerged();
           onOpenChange(false);
           toast.success(
             tx(
-              `Объединено в «${effectiveTarget}»: ${renamed} знач.`,
-              `Zusammengeführt zu „${effectiveTarget}“: ${renamed} Werte`,
+              `Объединено в «${effectiveTarget}» у всех пациентов.`,
+              `Bei allen Patienten zu „${effectiveTarget}“ zusammengeführt.`,
             ),
           );
         } catch (submitError) {
@@ -191,7 +182,6 @@ function PatientLabMergeSheetContent({
         className="max-h-[320px] divide-y divide-border/50 overflow-y-auto rounded-lg border border-border/60 bg-card"
       >
         {visibleGroups.map((group) => {
-          const latest = group.rows[0];
           const checked = selectedSet.has(groupKey(group.name));
           return (
             <label
@@ -212,11 +202,11 @@ function PatientLabMergeSheetContent({
               <span className="min-w-0">
                 <span className="block truncate font-medium text-foreground">{group.name}</span>
                 <span className="block text-[11px] text-muted-foreground">
-                  {group.rows.length} · {latest ? formatAppDate(latest.measured_at) : ""}
+                  {group.detail}
                 </span>
               </span>
               <span className="font-mono text-xs tabular-nums text-foreground">
-                {latest ? `${latest.result_text}${latest.unit ? ` ${latest.unit}` : ""}` : ""}
+                {group.value}
               </span>
             </label>
           );

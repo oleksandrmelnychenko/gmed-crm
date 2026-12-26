@@ -1,4 +1,4 @@
-//! The category of a laboratory analyte, the same for all patients.
+//! The category and the names of a laboratory analyte, the same for all patients.
 //!
 //! The usual analytes are known to the program (`lab-categories.ts`); the table
 //! holds what the office decided otherwise.
@@ -66,6 +66,20 @@ pub(super) async fn lab_category_decisions(pool: &sqlx::PgPool) -> Result<Vec<Va
     .await
 }
 
+/// The categories and the joined names, as every list of results carries them.
+pub(super) async fn lab_directory(
+    pool: &sqlx::PgPool,
+) -> Result<(Vec<Value>, Vec<Value>), sqlx::Error> {
+    let aliases = sqlx::query_scalar(
+        "SELECT jsonb_build_object('alias_key', alias_key, 'alias_name', alias_name,
+                                   'target_name', target_name)
+           FROM ref_lab_analyte_aliases ORDER BY alias_key",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok((lab_category_decisions(pool).await?, aliases))
+}
+
 /// Every analyte in use with the headings the documents gave it. No patient,
 /// value or date leaves this list.
 pub(super) async fn list_lab_analytes(
@@ -74,21 +88,22 @@ pub(super) async fn list_lab_analytes(
 ) -> Result<Json<Value>, axum::response::Response> {
     auth.require_capability(Capability::PatientsMedicalEdit)?;
     let items = sqlx::query_scalar::<_, Value>(
-        r#"SELECT jsonb_build_object('analyte_name', analyte_name, 'unit', unit,
-                      'panel', panel, 'result_count', count(*))
-             FROM patient_lab_results
-            WHERE deleted_at IS NULL
-            GROUP BY analyte_name, unit, panel
-            ORDER BY lower(analyte_name), unit, panel
-            LIMIT 20000"#,
+        r#"SELECT jsonb_build_object('analyte_name', lab_analyte_name(used.analyte_name),
+                      'unit', used.unit, 'panel', used.panel, 'result_count', used.results)
+             FROM (SELECT analyte_name, unit, panel, count(*) AS results
+                     FROM patient_lab_results
+                    WHERE deleted_at IS NULL
+                    GROUP BY analyte_name, unit, panel
+                    ORDER BY lower(analyte_name), unit, panel
+                    LIMIT 20000) used"#,
     )
     .fetch_all(&state.db)
     .await
     .map_err(directory_failed)?;
-    let decisions = lab_category_decisions(&state.db)
-        .await
-        .map_err(directory_failed)?;
-    Ok(Json(json!({ "items": items, "categories": decisions })))
+    let (categories, aliases) = lab_directory(&state.db).await.map_err(directory_failed)?;
+    Ok(Json(
+        json!({ "items": items, "categories": categories, "aliases": aliases }),
+    ))
 }
 
 pub(super) async fn set_lab_category(
@@ -166,4 +181,166 @@ pub(super) async fn set_lab_category(
         .await
         .map_err(directory_failed)?;
     Ok(Json(json!({ "categories": decisions })))
+}
+
+#[derive(Deserialize)]
+pub(super) struct JoinLabAnalytesRequest {
+    analyte_names: Vec<String>,
+    target_name: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct SplitLabAnalyteRequest {
+    alias_name: String,
+}
+
+async fn alias_state(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<Value, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(jsonb_object_agg(alias_name, target_name), '{}'::jsonb)
+           FROM ref_lab_analyte_aliases",
+    )
+    .fetch_one(&mut **tx)
+    .await
+}
+
+/// Several names are one analyte: in every card, and in every document to come.
+pub(super) async fn join_lab_analytes(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Json(body): Json<JoinLabAnalytesRequest>,
+) -> Result<Json<Value>, axum::response::Response> {
+    auth.require_capability(Capability::PatientsMedicalEdit)?;
+    let refuse = |message: &str| err(StatusCode::UNPROCESSABLE_ENTITY, message);
+    let target = body.target_name.trim().to_string();
+    let target_key = analyte_key(&target);
+    let mut names: Vec<(String, String)> = body
+        .analyte_names
+        .iter()
+        .map(|name| (analyte_key(name), name.trim().to_string()))
+        .collect();
+    names.sort();
+    names.dedup_by(|a, b| a.0 == b.0);
+    if names.len() < 2 || names.len() > 50 {
+        return Err(refuse("Choose between 2 and 50 lab tests to merge"));
+    }
+    if names
+        .iter()
+        .any(|(key, _)| key.is_empty() || key.chars().count() > MAX_NAME_CHARS)
+    {
+        return Err(refuse("Analyte name is required"));
+    }
+    if !names.iter().any(|(key, _)| *key == target_key) {
+        return Err(refuse("target_name must be one of the merged lab tests"));
+    }
+    let aliases: Vec<String> = names
+        .into_iter()
+        .filter(|(key, _)| *key != target_key)
+        .map(|(_, name)| name)
+        .collect();
+
+    let mut tx = state.db.begin().await.map_err(directory_failed)?;
+    // One change at a time: a name that is a target must never be an alias too.
+    sqlx::query("LOCK TABLE ref_lab_analyte_aliases IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await
+        .map_err(directory_failed)?;
+    let before = alias_state(&mut tx).await.map_err(directory_failed)?;
+    sqlx::query("DELETE FROM ref_lab_analyte_aliases WHERE alias_key = lab_analyte_key($1)")
+        .bind(&target)
+        .execute(&mut *tx)
+        .await
+        .map_err(directory_failed)?;
+    // Names joined earlier with one of these follow it.
+    sqlx::query(
+        "UPDATE ref_lab_analyte_aliases
+            SET target_name = $1, updated_by = $3, updated_at = now()
+          WHERE lab_analyte_key(target_name)
+                IN (SELECT lab_analyte_key(name) FROM unnest($2::text[]) AS name)",
+    )
+    .bind(&target)
+    .bind(&aliases)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(directory_failed)?;
+    sqlx::query(
+        "INSERT INTO ref_lab_analyte_aliases (alias_key, alias_name, target_name, updated_by)
+         SELECT DISTINCT ON (lab_analyte_key(name)) lab_analyte_key(name), name, $1, $3
+           FROM unnest($2::text[]) AS name
+         ON CONFLICT (alias_key) DO UPDATE
+            SET target_name = EXCLUDED.target_name, updated_by = EXCLUDED.updated_by,
+                updated_at = now()",
+    )
+    .bind(&target)
+    .bind(&aliases)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(directory_failed)?;
+    finish_alias_change(&state, tx, &auth, "join_lab_analytes", before).await
+}
+
+/// Takes one name out of a joined analyte again.
+pub(super) async fn split_lab_analyte(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Json(body): Json<SplitLabAnalyteRequest>,
+) -> Result<Json<Value>, axum::response::Response> {
+    auth.require_capability(Capability::PatientsMedicalEdit)?;
+    let mut tx = state.db.begin().await.map_err(directory_failed)?;
+    let before = alias_state(&mut tx).await.map_err(directory_failed)?;
+    let removed =
+        sqlx::query("DELETE FROM ref_lab_analyte_aliases WHERE alias_key = lab_analyte_key($1)")
+            .bind(&body.alias_name)
+            .execute(&mut *tx)
+            .await
+            .map_err(directory_failed)?;
+    if removed.rows_affected() == 0 {
+        return Err(err(StatusCode::NOT_FOUND, "Lab test name not found"));
+    }
+    finish_alias_change(&state, tx, &auth, "split_lab_analyte", before).await
+}
+
+async fn finish_alias_change(
+    state: &AppState,
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    auth: &AuthUser,
+    action: &str,
+    before: Value,
+) -> Result<Json<Value>, axum::response::Response> {
+    let after = alias_state(&mut tx).await.map_err(directory_failed)?;
+    let (before, after) = changed_aliases(before, after);
+    let event = audit::domain_diff_event(
+        action,
+        Some(auth.user_id),
+        "lab_analyte_name",
+        None,
+        before,
+        after,
+    );
+    audit::write_in_transaction(&mut tx, &event)
+        .await
+        .map_err(directory_failed)?;
+    tx.commit().await.map_err(directory_failed)?;
+    let (categories, aliases) = lab_directory(&state.db).await.map_err(directory_failed)?;
+    Ok(Json(
+        json!({ "categories": categories, "aliases": aliases }),
+    ))
+}
+
+/// Only what changed goes into the audit trail, not the whole directory.
+fn changed_aliases(before: Value, after: Value) -> (Value, Value) {
+    let (Value::Object(mut before), Value::Object(mut after)) = (before, after) else {
+        return (Value::Null, Value::Null);
+    };
+    let same: Vec<String> = before
+        .iter()
+        .filter(|(name, target)| after.get(*name) == Some(*target))
+        .map(|(name, _)| name.clone())
+        .collect();
+    for name in same {
+        before.remove(&name);
+        after.remove(&name);
+    }
+    (Value::Object(before), Value::Object(after))
 }

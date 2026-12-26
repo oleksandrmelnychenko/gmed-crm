@@ -232,7 +232,7 @@ pub async fn portal_clinical_view_with_deps<D: MeClinicalDeps>(
         let lab_results = sqlx::query_scalar::<_, Value>(
             "SELECT jsonb_build_object('id', lr.id, 'measured_at', lr.measured_at,
                  'panel', lr.panel, 'laboratory_name', lr.laboratory_name,
-                 'analyte_name', lr.analyte_name, 'result_text', lr.result_text,
+                 'analyte_name', lab_analyte_name(lr.analyte_name), 'result_text', lr.result_text,
                  'numeric_result', lr.numeric_result, 'comparator', lr.comparator,
                  'unit', lr.unit, 'reference_text', lr.reference_text,
                  'reference_low', lr.reference_low, 'reference_high', lr.reference_high,

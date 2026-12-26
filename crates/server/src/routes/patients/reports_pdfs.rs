@@ -960,7 +960,7 @@ pub(super) async fn get_patient_lab_results_pdf(
         async {
             sqlx::query(
                 r#"SELECT lr.measured_at, lr.measured_at_precision, lr.panel, lr.laboratory_name,
-                          lr.analyte_name, lr.result_text, lr.numeric_result, lr.comparator, lr.unit,
+                          lab_analyte_name(lr.analyte_name) AS analyte_name, lr.result_text, lr.numeric_result, lr.comparator, lr.unit,
                           lr.reference_text, lr.reference_low, lr.reference_high,
                           lr.interpretation_note, lr.abnormal_flag, lr.source_document_id,
                           COALESCE(d.original_filename, d.auto_name) AS source_document_name

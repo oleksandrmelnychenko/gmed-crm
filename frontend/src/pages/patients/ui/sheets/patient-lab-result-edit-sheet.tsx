@@ -100,7 +100,7 @@ export function patientLabCorrectionFormFromResult(
     measuredAtPrecision,
     panel: result.panel ?? "",
     laboratoryName: result.laboratory_name ?? "",
-    analyteName: result.analyte_name,
+    analyteName: result.document_analyte_name ?? result.analyte_name,
     resultText: result.result_text,
     numericResult: numberToForm(result.numeric_result),
     comparator: result.comparator ?? "",

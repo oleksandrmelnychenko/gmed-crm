@@ -46,18 +46,3 @@ export async function deletePatientLabResult(
     },
   );
 }
-
-export async function mergePatientLabResults(
-  patientId: string,
-  analyteNames: readonly string[],
-  targetName: string,
-): Promise<number> {
-  const response = await apiFetch<{ ok: true; renamed: number; target_name: string }>(
-    `/patients/${patientId}/lab-results/merge`,
-    {
-      method: "POST",
-      body: JSON.stringify({ analyte_names: analyteNames, target_name: targetName }),
-    },
-  );
-  return response.renamed;
-}

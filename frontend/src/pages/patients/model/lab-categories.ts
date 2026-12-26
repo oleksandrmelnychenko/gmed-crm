@@ -186,7 +186,14 @@ export function labCategoryOf(
   return { key: `panel:${text}`, rank: labCategoryRank(panel), label: panel, own: false };
 }
 
-/** One unit whatever way it is written: spaces, capitals and the signs for micro (µ, μ, u) do not count. */
+const CYRILLIC_UNITS: readonly [RegExp, string][] = [
+  [/мкмоль/g, "µmol"], [/ммоль/g, "mmol"], [/мкг/g, "µg"], [/мкл/g, "µl"], [/мм/g, "mm"], [/мг/g, "mg"], [/нг/g, "ng"], [/мл/g, "ml"], [/дл/g, "dl"],
+  [/ед/g, "u"], [/г/g, "g"], [/л/g, "l"], [/ч/g, "h"],
+];
+
+/** One unit whatever way it is written: spaces, dots, capitals, alphabet and the signs for micro do not count. */
 export function labUnitKey(unit: string | null | undefined): string {
-  return (unit ?? "").replace(/\s+/g, "").toLowerCase().replace(/\u03bc/g, "\u00b5").replace(/^u(?=g|mol|l)/, "\u00b5");
+  let key = (unit ?? "").replace(/[\s.,×^]/g, "").toLowerCase().replace(/\u03bc/g, "\u00b5").replace(/²/g, "2").replace(/⁹/g, "9").replace(/¹²/g, "12");
+  for (const [pattern, latin] of CYRILLIC_UNITS) key = key.replace(pattern, latin);
+  return key.replace(/^u(?=g|mol|l|ui|iu)/, "\u00b5").replace(/ui\//, "iu/");
 }

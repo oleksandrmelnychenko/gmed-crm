@@ -7,6 +7,7 @@ import {
   labCategoryOf,
   type LabCategoryDecisions,
 } from "@/pages/patients/model/lab-categories";
+import type { LabAliases } from "@/pages/patients/model/lab-names";
 
 export interface LabAnalyteNode {
   key: string;
@@ -17,6 +18,8 @@ export interface LabAnalyteNode {
   units: string[];
   /** What the documents call the section this analyte stands in. */
   headings: string[];
+  /** Other names joined with this one. */
+  aliases: string[];
   results: number;
 }
 
@@ -32,7 +35,13 @@ export function buildLabAnalyteTree(
   decisions: LabCategoryDecisions,
   lang: "ru" | "de",
   search = "",
+  aliases: LabAliases = new Map(),
 ): LabCategoryNode[] {
+  const joined = new Map<string, string[]>();
+  for (const alias of aliases.values()) {
+    const key = labAnalyteKey(alias.target_name);
+    joined.set(key, [...(joined.get(key) ?? []), alias.alias_name]);
+  }
   const query = search.trim().toLowerCase();
   const nodes = new Map<string, LabCategoryNode>(LAB_CATEGORY_IDS.map((id) => [id, { key: id, label: labCategoryName(id, lang), analytes: [] }]));
   // Headings nobody assigned yet are one list of open decisions.
@@ -44,8 +53,9 @@ export function buildLabAnalyteTree(
     const key = `${target.key}|${labAnalyteKind(use)}|${labAnalyteKey(use.analyte_name)}`;
     let analyte = analytes.get(key);
     if (!analyte) {
-      if (query && !use.analyte_name.toLowerCase().includes(query)) continue;
-      analyte = { key, name: use.analyte_name.trim(), unit: use.unit, panel: use.panel, units: [], headings: [], results: 0 };
+      const others = joined.get(labAnalyteKey(use.analyte_name)) ?? [];
+      if (query && ![use.analyte_name, ...others].some((name) => name.toLowerCase().includes(query))) continue;
+      analyte = { key, name: use.analyte_name.trim(), unit: use.unit, panel: use.panel, units: [], headings: [], aliases: others, results: 0 };
       analytes.set(key, analyte);
       target.analytes.push(analyte);
     }

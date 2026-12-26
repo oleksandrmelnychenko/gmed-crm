@@ -30,6 +30,8 @@ export type PatientLabResult = {
   panel?: string | null;
   laboratory_name?: string | null;
   analyte_name: string;
+  /** What the document calls it, where the office joined that name with another. */
+  document_analyte_name?: string;
   result_text: string;
   numeric_result?: number | null;
   comparator?: "<" | "<=" | "=" | ">=" | ">" | null;
