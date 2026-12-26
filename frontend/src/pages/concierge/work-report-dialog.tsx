@@ -20,6 +20,7 @@ import {
   type ConciergeTask,
   type ConciergeTaskServiceType,
 } from "./model";
+import { taskWorkLogCopy } from "./task-work-log-fields";
 import { formatSpentMinutes } from "./task-work-log-model";
 import {
   reportMonthBounds,
@@ -218,6 +219,7 @@ export function ConciergeWorkReportDialog({
       { id: "order", label: labels.order, accessor: (row) => workReportCsvText(row.orderNumber) },
       { id: "type", label: labels.serviceType, accessor: (row) => (row.serviceType ? conciergeTaskServiceTypeLabel(row.serviceType, lang) : "") },
       { id: "done", label: labels.workDone, accessor: (row) => workReportCsvText(row.workSummary) },
+      { id: "clock", label: taskWorkLogCopy[lang].workDate, accessor: (row) => row.clock ?? "" },
       { id: "minutes", label: labels.minutes, accessor: (row) => row.minutes },
       { id: "km", label: labels.mileage, accessor: (row) => row.km },
     ];
@@ -332,6 +334,7 @@ export function ConciergeWorkReportDialog({
                               {day.rows.map((row) => {
                                 const title = localizeTaskTitle(row.title, lang);
                                 const facts = [
+                                  row.clock,
                                   row.patientName || (row.patientId ? labels.hiddenPatient : null),
                                   row.serviceType ? conciergeTaskServiceTypeLabel(row.serviceType, lang) : null,
                                   row.workSummary && row.workSummary.trim() !== title.trim() ? row.workSummary : null,

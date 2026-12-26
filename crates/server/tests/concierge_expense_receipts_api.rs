@@ -289,6 +289,27 @@ async fn submit_fixture_expense(
     .await
 }
 
+/// A receipt of the time before 2026-12-26, when a concierge could pay with his
+/// own money or spend more than he held. No request creates one any more.
+async fn mark_paid_by_concierge(pool: &PgPool, expense_id: &str, from_advance: bool) {
+    let mut transaction = pool.begin().await.unwrap();
+    // Receipts are append-only.
+    sqlx::query("SET LOCAL session_replication_role = replica")
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"UPDATE concierge_expense_submissions
+           SET paid_by_submitter = true, from_advance = $2 WHERE id = $1::uuid"#,
+    )
+    .bind(expense_id)
+    .bind(from_advance)
+    .execute(&mut *transaction)
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+}
+
 async fn linked_task_id(pool: &PgPool, service_id: Uuid) -> Uuid {
     sqlx::query_scalar(
         r#"SELECT id FROM tasks
@@ -651,8 +672,7 @@ async fn a_receipt_of_another_vendor_is_not_booked_on_the_service_partner() {
     .unwrap();
     assert_eq!(creditor, Some(taxi));
 
-    // The concierge paid out of his own pocket: a GMED-paid expense that
-    // names him as the one to reimburse.
+    // Nobody pays for GMED with his own money.
     let mut fields = submission_fields(Uuid::new_v4(), "submitter", true, expense_date);
     fields.push(("document_missing".to_string(), "true".to_string()));
     let (status, own) = multipart_fields_request(
@@ -662,9 +682,8 @@ async fn a_receipt_of_another_vendor_is_not_booked_on_the_service_partner() {
         &fields,
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED, "{own}");
-    assert_eq!(own["item"]["paid_by"], "agency", "{own}");
-    assert_eq!(own["item"]["paid_by_submitter"], true, "{own}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{own}");
+    assert_eq!(own["error"], "own_money_not_accepted", "{own}");
 }
 
 #[tokio::test]
@@ -3295,7 +3314,7 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
     let expense_date = gmed_server::app_time::today() - Duration::days(1);
 
     let mut expense_ids = Vec::new();
-    for paid_by in ["submitter", "patient"] {
+    for paid_by in ["agency", "patient"] {
         let mut fields = submission_fields(Uuid::new_v4(), paid_by, true, expense_date);
         fields.push(("document_missing".to_string(), "true".to_string()));
         let (status, created) = multipart_fields_request(
@@ -3309,6 +3328,7 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
         expense_ids.push(created["item"]["id"].as_str().unwrap().to_string());
     }
     let own_pocket_id = expense_ids[0].clone();
+    mark_paid_by_concierge(&context.pool, &own_pocket_id, false).await;
     let patient_paid_id = expense_ids[1].clone();
 
     let (status, mine) = json_request(
@@ -3519,6 +3539,10 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
         json_request(&context.app, "GET", &context_path, &concierge, None).await;
     assert_eq!(status, StatusCode::OK, "{drafted}");
     assert_eq!(drafted["eligible_orders"], json!([]), "{drafted}");
+    // The work center filters by patients whose order is under way.
+    let task_path = format!("/api/v1/concierge-operational-items/{task_id}");
+    let (_, task) = json_request(&context.app, "GET", &task_path, &concierge, None).await;
+    assert_eq!(task["item"]["patient_has_active_order"], false, "{task}");
     sqlx::query("UPDATE orders SET intake_state = $2, phase = $3 WHERE id = $1")
         .bind(order_id)
         .bind(intake)
@@ -3526,6 +3550,8 @@ async fn a_concierge_sees_only_his_own_receipts_and_what_is_still_owed_to_him() 
         .execute(&context.pool)
         .await
         .unwrap();
+    let (_, task) = json_request(&context.app, "GET", &task_path, &concierge, None).await;
+    assert_eq!(task["item"]["patient_has_active_order"], true, "{task}");
 
     // The concierge picks the order of his receipt, but sees no order positions.
     let (status, own_context) = json_request(
@@ -3636,10 +3662,11 @@ async fn own_pocket_receipts_are_reimbursed_by_one_payout_not_by_the_approval() 
     let today = gmed_server::app_time::today();
     let expense_date = today - Duration::days(1);
 
-    // Three receipts out of his own pocket, approved with no date and no account.
+    // Three older receipts out of his own pocket, approved with no date and no
+    // account.
     let mut receipts = Vec::new();
     for _ in 0..3 {
-        let mut fields = submission_fields(Uuid::new_v4(), "submitter", true, expense_date);
+        let mut fields = submission_fields(Uuid::new_v4(), "agency", true, expense_date);
         fields.push(("document_missing".to_string(), "true".to_string()));
         let (status, created) = multipart_fields_request(
             &context.app,
@@ -3650,6 +3677,7 @@ async fn own_pocket_receipts_are_reimbursed_by_one_payout_not_by_the_approval() 
         .await;
         assert_eq!(status, StatusCode::CREATED, "{created}");
         let expense_id = created["item"]["id"].as_str().unwrap().to_string();
+        mark_paid_by_concierge(&context.pool, &expense_id, false).await;
         let (status, posted) = json_request(
             &context.app,
             "POST",
@@ -4301,9 +4329,23 @@ async fn an_advance_pays_receipts_and_a_dearer_purchase_is_marked_not_refused() 
     };
     assert_eq!(account_balance().await, "181.00");
 
-    // More receipts than money: GMED owes him the rest.
-    let second = submit("advance").await;
+    // Nothing is left in his hands: such a receipt would be his own money.
+    let mut uncovered = submission_fields(Uuid::new_v4(), "advance", true, expense_date);
+    uncovered.push(("document_missing".to_string(), "true".to_string()));
+    let (status, body) = multipart_fields_request(
+        &context.app,
+        &format!("/api/v1/tasks/{task_id}/expenses"),
+        &concierge,
+        &uncovered,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "advance_exceeded", "{body}");
+
+    // An older receipt above the balance still shows what GMED owes him.
+    let second = submit("agency").await;
     let second_id = second["item"]["id"].as_str().unwrap().to_string();
+    mark_paid_by_concierge(&context.pool, &second_id, true).await;
     let (status, body) = approve(second_id.clone()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, listed) = get(advances.clone(), billing.clone()).await;
@@ -4432,7 +4474,7 @@ async fn an_author_corrects_a_receipt_only_until_it_is_reviewed() {
         &own,
         service_id,
         Uuid::new_v4(),
-        "submitter",
+        "agency",
         true,
         day,
         &tag,
@@ -4441,7 +4483,7 @@ async fn an_author_corrects_a_receipt_only_until_it_is_reviewed() {
     assert_eq!(status, StatusCode::CREATED, "{first}");
     let first_id = first["item"]["id"].as_str().unwrap().to_string();
     let correct = |id: &str| format!("/api/v1/tasks/{task_id}/expenses/{id}/correct");
-    let mut fields = submission_fields(Uuid::new_v4(), "submitter", true, day - Duration::days(1));
+    let mut fields = submission_fields(Uuid::new_v4(), "agency", true, day - Duration::days(1));
     for (name, value) in &mut fields {
         match name.as_str() {
             "amount_net" => *value = "10.00".to_string(),
@@ -4465,7 +4507,7 @@ async fn an_author_corrects_a_receipt_only_until_it_is_reviewed() {
     let second_id = second["item"]["id"].as_str().unwrap().to_string();
     assert_ne!(second_id, first_id);
     assert_eq!(second["item"]["amount_gross"], json!("11.90"));
-    assert_eq!(second["item"]["paid_by_submitter"], json!(true));
+    assert_eq!(second["item"]["paid_by"], json!("agency"));
     assert_eq!(second["item"]["corrected"], json!(true));
     assert_eq!(
         second["item"]["receipt"]["document_id"],
@@ -4482,7 +4524,7 @@ async fn an_author_corrects_a_receipt_only_until_it_is_reviewed() {
         &own,
         service_id,
         Uuid::new_v4(),
-        "submitter",
+        "agency",
         true,
         day,
         &tag,
@@ -4510,7 +4552,7 @@ async fn an_author_corrects_a_receipt_only_until_it_is_reviewed() {
     )
     .await;
     assert_eq!(mine["items"].as_array().unwrap().len(), 1, "{mine}");
-    assert_eq!(mine["totals"][0]["spent_own"], json!("11.90"));
+    assert_eq!(mine["totals"], json!([]), "{mine}");
     assert_eq!(mine["items"][0]["billing_outcome"], json!(null));
     let total: rust_decimal::Decimal =
         sqlx::query_scalar("SELECT concierge_task_receipts_total($1)")
@@ -4520,6 +4562,7 @@ async fn an_author_corrects_a_receipt_only_until_it_is_reviewed() {
             .unwrap();
     assert_eq!(total.to_string(), "11.90");
 
+    mark_paid_by_concierge(&context.pool, &first_id, false).await;
     // The replaced receipt is closed: neither booked nor corrected again.
     let post = |id: &str| format!("/api/v1/tasks/{task_id}/expenses/{id}/post");
     let booking = |request_id: Uuid| json!({ "request_id": request_id });
@@ -4538,6 +4581,7 @@ async fn an_author_corrects_a_receipt_only_until_it_is_reviewed() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
     // Once booked, the receipt is final and names who bears the cost.
+    mark_paid_by_concierge(&context.pool, &second_id, false).await;
     let (status, body) = json_request(
         &context.app,
         "POST",
@@ -4580,7 +4624,7 @@ async fn a_mixed_up_photo_is_free_again_once_the_receipt_was_corrected() {
             &context.app,
             &path,
             &own,
-            &submission_fields(Uuid::new_v4(), "submitter", true, day),
+            &submission_fields(Uuid::new_v4(), "agency", true, day),
             "receipt.pdf",
             "application/pdf",
             &pdf_receipt(&format!("{tag}-{photo}")),
@@ -4632,13 +4676,13 @@ async fn a_billing_suggestion_reaches_finance_and_decides_nothing() {
         multipart_fields_request(&context.app, &path, &own, &fields).await
     };
 
-    let (status, body) = send("submitter", "company").await;
+    let (status, body) = send("agency", "company").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     // The patient paid himself: there is nothing to propose.
     let (status, body) = send("patient", "agency").await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["item"]["billing_suggestion"], json!(null));
-    let (status, body) = send("submitter", "agency").await;
+    let (status, body) = send("agency", "agency").await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let expense_id = body["item"]["id"].as_str().unwrap().to_string();
 
@@ -4659,6 +4703,7 @@ async fn a_billing_suggestion_reaches_finance_and_decides_nothing() {
     assert_eq!(row["billing_suggestion"], json!("agency"));
 
     // Approved like any other: who bears it stays open until Billing says so.
+    mark_paid_by_concierge(&context.pool, &expense_id, false).await;
     let (status, posted) = json_request(
         &context.app,
         "POST",

@@ -227,6 +227,8 @@ pub(super) const OPERATIONAL_ITEM_RESPONSE_QUERY: &str = r#"SELECT t.id, t.title
           t.project_id, project.name AS project_name,
           t.concierge_service_type, t.concierge_details, t.work_summary,
           t.spent_minutes, t.mileage_km, t.work_logged_by,
+          t.work_date, to_char(t.work_from, 'HH24:MI') AS work_from,
+          to_char(t.work_to, 'HH24:MI') AS work_to,
           work_writer.name AS work_logged_by_name,
           (t.work_logged_at AT TIME ZONE 'Europe/Berlin')::date AS work_logged_on,
           t.currency AS task_currency, t.purchase_limit,
@@ -263,6 +265,11 @@ pub(super) const OPERATIONAL_ITEM_RESPONSE_QUERY: &str = r#"SELECT t.id, t.title
           task_provider.name AS provider_name, task_provider.phone AS provider_phone,
           task_provider.email AS provider_email,
           t.patient_id IS NOT NULL AS has_patient,
+          EXISTS (
+              SELECT 1 FROM orders active_order
+              WHERE active_order.patient_id = t.patient_id
+                AND active_order.status = 'active' AND active_order.intake_state <> 'draft'
+          ) AS patient_has_active_order,
           viewer_scope.project_access, viewer_scope.patient_access
    FROM tasks t
    JOIN users assignee ON assignee.id = t.assigned_to
@@ -659,6 +666,8 @@ pub(super) fn build_item_json<R: crate::PatientViewRuleLookup>(
         "task_audience": row.try_get::<String, _>("task_audience").unwrap_or_else(|_| "internal".to_string()),
         "patient_id": patient_id,
         "patient_name": row.try_get::<Option<String>, _>("patient_name").unwrap_or_default().filter(|_| patient_visible),
+        "patient_has_active_order": work_log && patient_visible
+            && row.try_get::<bool, _>("patient_has_active_order").unwrap_or(false),
         "patient_birth_date": row.try_get::<Option<chrono::NaiveDate>, _>("patient_birth_date").unwrap_or_default().filter(|_| patient_visible).map(|value| value.to_string()),
         "provider_id": row.try_get::<Option<Uuid>, _>("provider_id").unwrap_or_default(),
         "provider_name": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default(),
@@ -671,6 +680,9 @@ pub(super) fn build_item_json<R: crate::PatientViewRuleLookup>(
         "work_summary": row.try_get::<Option<String>, _>("work_summary").unwrap_or_default().filter(|_| work_log),
         "spent_minutes": row.try_get::<Option<i32>, _>("spent_minutes").unwrap_or_default().filter(|_| work_log),
         "mileage_km": row.try_get::<Option<i32>, _>("mileage_km").unwrap_or_default().filter(|_| work_log),
+        "work_date": row.try_get::<Option<chrono::NaiveDate>, _>("work_date").unwrap_or_default().filter(|_| work_log),
+        "work_from": row.try_get::<Option<String>, _>("work_from").unwrap_or_default().filter(|_| work_log),
+        "work_to": row.try_get::<Option<String>, _>("work_to").unwrap_or_default().filter(|_| work_log),
         "work_logged_by": row.try_get::<Option<Uuid>, _>("work_logged_by").unwrap_or_default().filter(|_| work_log),
         "work_logged_by_name": row.try_get::<Option<String>, _>("work_logged_by_name").unwrap_or_default().filter(|_| work_log),
         "work_logged_on": row.try_get::<Option<chrono::NaiveDate>, _>("work_logged_on").unwrap_or_default().filter(|_| work_log),

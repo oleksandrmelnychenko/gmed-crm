@@ -74,6 +74,8 @@ pub(super) async fn list_items<D: ConciergeOperationalItemsDeps>(
                   t.project_id, project.name AS project_name,
                   t.concierge_service_type, t.concierge_details, t.work_summary,
                   t.spent_minutes, t.mileage_km, t.work_logged_by,
+                  t.work_date, to_char(t.work_from, 'HH24:MI') AS work_from,
+                  to_char(t.work_to, 'HH24:MI') AS work_to,
                   work_writer.name AS work_logged_by_name,
                   (t.work_logged_at AT TIME ZONE 'Europe/Berlin')::date AS work_logged_on,
                   t.currency AS task_currency, t.purchase_limit,
@@ -110,6 +112,11 @@ pub(super) async fn list_items<D: ConciergeOperationalItemsDeps>(
                   task_provider.name AS provider_name, task_provider.phone AS provider_phone,
                   task_provider.email AS provider_email,
                   t.patient_id IS NOT NULL AS has_patient,
+                  EXISTS (
+                      SELECT 1 FROM orders active_order
+                      WHERE active_order.patient_id = t.patient_id
+                        AND active_order.status = 'active' AND active_order.intake_state <> 'draft'
+                  ) AS patient_has_active_order,
                   viewer_scope.project_access, viewer_scope.patient_access
            FROM tasks t
            JOIN users assignee ON assignee.id = t.assigned_to
@@ -221,6 +228,72 @@ pub(super) async fn list_items<D: ConciergeOperationalItemsDeps>(
     Json(
         rows.iter()
             .filter_map(|row| build_item_json(&auth, &visibility, row))
+            .collect::<Vec<_>>(),
+    )
+    .into_response()
+}
+
+/// Where a ride starts or ends: the active airports, hotels and clinics of the
+/// partner list. Name and address only: the concierge does not read the
+/// clinics themselves.
+pub(super) async fn list_ride_places(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+) -> axum::response::Response {
+    if let Err(response) = require_operational_role(&auth) {
+        return response;
+    }
+    let rows = match sqlx::query(
+        r#"SELECT place.id, place.name, place.kind,
+                  place.address_street, place.address_zip, place.address_city
+           FROM (
+               SELECT provider.id, provider.name,
+                      provider.address_street, provider.address_zip, provider.address_city,
+                      CASE
+                          WHEN provider.provider_type = 'medical' THEN 'clinic'
+                          WHEN EXISTS (
+                              SELECT 1 FROM provider_taxonomy_assignments assignment
+                              JOIN provider_taxonomy_nodes node ON node.id = assignment.taxonomy_node_id
+                              WHERE assignment.provider_id = provider.id
+                                AND node.code = 'nonmedical_airports'
+                          ) THEN 'airport'
+                          WHEN EXISTS (
+                              SELECT 1 FROM provider_taxonomy_assignments assignment
+                              JOIN provider_taxonomy_nodes node ON node.id = assignment.taxonomy_node_id
+                              WHERE assignment.provider_id = provider.id
+                                AND node.code IN ('nonmedical_hotels', 'nonmedical_private_accommodation')
+                          ) THEN 'hotel'
+                      END AS kind
+               FROM providers provider
+               WHERE provider.is_active
+           ) place
+           WHERE place.kind IS NOT NULL
+           ORDER BY place.name, place.id"#,
+    )
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, "list places of a ride");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    let text = |row: &sqlx::postgres::PgRow, column: &str| {
+        row.try_get::<Option<String>, _>(column).unwrap_or_default()
+    };
+    Json(
+        rows.iter()
+            .map(|row| {
+                serde_json::json!({
+                    "id": row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
+                    "kind": text(row, "kind"),
+                    "name": text(row, "name"),
+                    "address_street": text(row, "address_street"),
+                    "address_zip": text(row, "address_zip"),
+                    "address_city": text(row, "address_city"),
+                })
+            })
             .collect::<Vec<_>>(),
     )
     .into_response()

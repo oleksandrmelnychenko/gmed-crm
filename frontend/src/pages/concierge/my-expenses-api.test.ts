@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { filterMyExpenses, myExpenseChips, myExpenseMonths, myExpensePayer, myExpensesOfOrder, type MyExpenseFilter, type MyExpenseItem } from "./my-expenses-api";
+import { availableAdvance, hasOwnMoneyReceipts, filterMyExpenses, myExpenseChips, myExpenseMonths, myExpensePayer, myExpensesOfOrder, type MyExpenseFilter, type MyExpenseItem } from "./my-expenses-api";
 
 function expense(patch: Partial<MyExpenseItem>): MyExpenseItem {
   return {
@@ -81,5 +81,19 @@ describe("filterMyExpenses", () => {
     expect(ids("declined")).toEqual(["no"]);
     expect(ids("all", "2026-12")).toEqual(["pending", "no"]);
     expect(myExpenseMonths(items)).toEqual(["2026-12", "2026-11"]);
+  });
+});
+
+describe("GMED money in his hands", () => {
+  it("counts receipts under review as spent and never goes below zero", () => {
+    expect(availableAdvance({ balance: "200.00", pending: "119.90" })).toBe(80.1);
+    expect(availableAdvance({ balance: "81.00", pending: null })).toBe(81);
+    expect(availableAdvance({ balance: "-19.00", pending: "0.00" })).toBe(0);
+    expect(availableAdvance(null)).toBe(0);
+  });
+
+  it("asks for reimbursement figures only with older own-money receipts", () => {
+    expect(hasOwnMoneyReceipts([expense({})])).toBe(true);
+    expect(hasOwnMoneyReceipts([expense({ from_advance: true }), expense({ paid_by_submitter: false })])).toBe(false);
   });
 });

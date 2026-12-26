@@ -22,7 +22,7 @@ import {
 import { BillingSuggestionChoice, type BillingSuggestion } from "./billing-suggestion";
 import { ChosenFilePreview } from "./file-preview";
 import { getTaskExpenseContext, getTaskExpenses, uploadTaskExpense } from "./expense-receipt-api";
-import { getMyExpenses } from "./my-expenses-api";
+import { availableAdvance, getMyExpenses } from "./my-expenses-api";
 import {
   conciergeExpenseSubmitErrorMessage,
   isExpenseRequestIdReused,
@@ -80,10 +80,9 @@ export const copy = {
     fileTooLarge: "Die Datei ist leer oder größer als 25 MB.",
     fileUnsupported: "Nur PDF-, JPEG-, PNG- oder WEBP-Dateien sind erlaubt.",
     paidBy: "Bezahlt von",
-    paidSelf: "Selbst bezahlt",
     paidAdvance: "Aus GMED-Vorschuss",
     paidPatient: "Patient",
-    paidAgency: "GMED / Agentur",
+    paidAgency: "GMED (Karte / Konto)",
     unpaid: "Noch nicht bezahlt",
     comment: "Kommentar",
     order: "Auftrag",
@@ -125,10 +124,9 @@ export const copy = {
     fileTooLarge: "Файл пустой или превышает 25 МБ.",
     fileUnsupported: "Разрешены только PDF, JPEG, PNG и WEBP.",
     paidBy: "Кто оплатил",
-    paidSelf: "Оплатил сам",
     paidAdvance: "Из выданных GMED",
     paidPatient: "Пациент",
-    paidAgency: "GMED / агентство",
+    paidAgency: "GMED (карта / счёт)",
     unpaid: "Ещё не оплачено",
     comment: "Комментарий",
     order: "Заказ",
@@ -159,9 +157,8 @@ export type QuickExpenseContext = ConciergeExpenseContext & { eligible_orders?: 
 type PatientOption = { id: string; name: string; pid: string };
 
 export const PAID_BY_OPTIONS: Array<{ value: PaidBy; label: keyof Labels }> = [
-  { value: "submitter", label: "paidSelf" },
-  { value: "patient", label: "paidPatient" },
   { value: "agency", label: "paidAgency" },
+  { value: "patient", label: "paidPatient" },
   { value: "unpaid", label: "unpaid" },
 ];
 
@@ -228,12 +225,12 @@ export function QuickExpenseDialog({
   const [file, setFile] = useState<File | null>(null);
   const [documentMissing, setDocumentMissing] = useState(false);
   const [fileError, setFileError] = useState<ReceiptFileValidationError | null>(null);
-  const [paidBy, setPaidBy] = useState<PaidBy>("submitter");
+  const [paidBy, setPaidBy] = useState<PaidBy>("agency");
   const paidByTouchedRef = useRef(false);
-  const [advanceBalance, setAdvanceBalance] = useState<string | null>(null);
+  const [advanceLeft, setAdvanceLeft] = useState(0);
   const [vatRate, setVatRate] = useState<QuickExpenseVatRate>("19");
   const [comment, setComment] = useState("");
-  const [suggestion, setSuggestion] = useState<BillingSuggestion | null>(null);
+  const [suggestion, setSuggestion] = useState<BillingSuggestion | null>("patient");
   const [orderChoices, setOrderChoices] = useState<QuickExpenseOrder[]>([]);
   const [orderId, setOrderId] = useState("");
   const [saving, setSaving] = useState(false);
@@ -263,12 +260,12 @@ export function QuickExpenseDialog({
     setFile(null);
     setDocumentMissing(false);
     setFileError(null);
-    setPaidBy("submitter");
+    setPaidBy("agency");
     paidByTouchedRef.current = false;
-    setAdvanceBalance(null);
+    setAdvanceLeft(0);
     setVatRate("19");
     setComment("");
-    setSuggestion(null);
+    setSuggestion("patient");
     setOrderChoices([]);
     setOrderId("");
     setProgress(0);
@@ -315,10 +312,10 @@ export function QuickExpenseDialog({
     void getMyExpenses()
       .catch(() => null)
       .then((response) => {
-        const advance = response?.advances?.find((row) => row.currency === "EUR");
-        if (cancelled || !advance) return;
-        setAdvanceBalance(advance.balance);
-        if (Number(advance.balance) > 0 && !paidByTouchedRef.current) setPaidBy("advance");
+        const left = availableAdvance(response?.advances?.find((row) => row.currency === "EUR"));
+        if (cancelled || left === 0) return;
+        setAdvanceLeft(left);
+        if (!paidByTouchedRef.current) setPaidBy("advance");
       });
     return () => { cancelled = true; };
   }, [open]);
@@ -443,6 +440,9 @@ export function QuickExpenseDialog({
         work_summary: comment.trim().slice(0, QUICK_EXPENSE_COMMENT_MAX) || null,
         spent_minutes: null,
         mileage_km: null,
+        work_date: expenseDate || null,
+        work_from: null,
+        work_to: null,
       });
 
       failure = labels.contextFailed;
@@ -713,19 +713,19 @@ export function QuickExpenseDialog({
             <div className="grid gap-1 text-xs text-muted-foreground" role="group" aria-label={labels.paidBy}>
               <span className="font-mono font-medium">{labels.paidBy}</span>
               <div className="grid grid-cols-2 gap-2">
-                {advanceBalance !== null ? (
+                {advanceLeft > 0 ? (
                   <button
                     type="button"
                     aria-pressed={paidBy === "advance"}
                     disabled={locked}
-                    className={cn(choiceClass, "col-span-2 flex-wrap gap-x-2", paidBy === "advance" && choiceActiveClass)}
+                    className={cn(choiceClass, "flex-wrap gap-x-2", paidBy === "advance" && choiceActiveClass)}
                     onClick={() => {
                       paidByTouchedRef.current = true;
                       setPaidBy("advance");
                     }}
                   >
                     {labels.paidAdvance}
-                    <span className="money">{formatMoneyAmount(advanceBalance, "EUR")}</span>
+                    <span className="money">{formatMoneyAmount(advanceLeft, "EUR")}</span>
                   </button>
                 ) : null}
                 {PAID_BY_OPTIONS.map((option) => (
@@ -734,7 +734,7 @@ export function QuickExpenseDialog({
                     type="button"
                     aria-pressed={paidBy === option.value}
                     disabled={locked}
-                    className={cn(choiceClass, paidBy === option.value && choiceActiveClass)}
+                    className={cn(choiceClass, option.value === "agency" && advanceLeft === 0 && "col-span-2", paidBy === option.value && choiceActiveClass)}
                     onClick={() => {
                       paidByTouchedRef.current = true;
                       setPaidBy(option.value);

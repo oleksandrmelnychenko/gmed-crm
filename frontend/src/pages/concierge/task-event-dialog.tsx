@@ -18,6 +18,7 @@ import {
   berlinLocalInputToIso,
   formatAppDateTime,
   isoToBerlinLocalInput,
+  appDateKey,
   parseBerlinLocalInput,
 } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
@@ -54,10 +55,10 @@ import {
   uploadConciergeTaskAttachment,
 } from "./task-attachments";
 import { useOwnReceipt } from "./own-receipt";
-import { quickExpenseTaskTitle } from "./quick-expense-model";
+import { quickExpenseTaskTitle, receiptDateOf } from "./quick-expense-model";
 import { OwnTaskFields, ownTaskCopy } from "./own-task-fields";
-import { ConciergeSwitch, TaskWorkLogFields, taskWorkLogCopy } from "./task-work-log-fields";
-import { canRecordTaskWorkLog, rebaseTaskWorkLogDraft, sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput } from "./task-work-log-model";
+import { ConciergeSwitch, TaskWorkLogFields, taskWorkLogCopy, workLogProblemText } from "./task-work-log-fields";
+import { canRecordTaskWorkLog, rebaseTaskWorkLogDraft, sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput, withWorkTime, workLogMoments } from "./task-work-log-model";
 import { closeOpenSubtasks, needsOpenChecklistConfirmation, OpenChecklistCompletionDialog, ParentCloseChoiceDialog, skippedSubtasksNotice, subtaskCloseStatus, type OpenChecklistRequest, type ParentCloseRequest } from "./subtask-flow";
 
 const copy = {
@@ -446,6 +447,7 @@ export function ConciergeTaskEventDialog({
   const boughtItems = ownTask && alreadyDone && workLog.serviceType === "purchase" ? workLog.details.purchased_items.trim() : null;
   const titleToSave = boughtItems === null ? title : boughtItems && quickExpenseTaskTitle("purchase", lang, boughtItems, "");
   const workLogToSave = ownTask && alreadyDone ? { ...workLog, workSummary: (boughtItems ?? title).slice(0, 300) } : workLog;
+  const ownDone = ownTask && alreadyDone ? workLogMoments(workLog) : null;
   const [reminderAt, setReminderAt] = useState("");
   const [audience, setAudience] = useState<"internal" | "external">("internal");
   const [patientId, setPatientId] = useState("");
@@ -621,7 +623,7 @@ export function ConciergeTaskEventDialog({
   const receipt = useOwnReceipt({
     active: open && ownTask && alreadyDone,
     patientId: patientId || null,
-    workDay: startsAt,
+    workDay: workLog.workDate,
     lang,
     disabled: submitting || uploadingPending,
   });
@@ -645,7 +647,7 @@ export function ConciergeTaskEventDialog({
     if (canRecordWorkLog) {
       const record = taskWorkLogInput(workLogToSave);
       if (!record.ok) {
-        setScheduleError(record.field === "time" ? workLogLabels.timeInvalid : workLogLabels.mileageInvalid);
+        setScheduleError(workLogProblemText(record.field, lang));
         return;
       }
     }
@@ -718,8 +720,8 @@ export function ConciergeTaskEventDialog({
           concierge_service_id: showServiceLink
             ? selectedServiceId
             : item?.concierge_service_id ?? null,
-          due_at: kind === "task" && !(ownTask && alreadyDone) ? toIso(dueAt) : null,
-          starts_at: toIso(startsAt),
+          due_at: kind === "task" ? toIso(ownDone ? ownDone.end : dueAt) : null,
+          starts_at: toIso(ownDone ? ownDone.start : startsAt),
           ends_at: kind === "event" ? toIso(endsAt) : null,
           location: location.trim() || null,
           priority,
@@ -815,7 +817,14 @@ export function ConciergeTaskEventDialog({
   const dialogBusy = submitting || uploadingPending;
   const pickDone = (done: boolean) => {
     setAlreadyDone(done);
-    if (done && !initialDate) setStartsAt(localDateTimeValue(new Date()));
+    if (!done) return;
+    // A slot drawn in the calendar is when he did it; otherwise today, without a clock.
+    const slotStart = initialDate ? startsAt : "";
+    const slotEnd = initialEndDate ? (kind === "task" ? dueAt : endsAt) : "";
+    setWorkLog((current) => withWorkTime(
+      { ...current, workDate: receiptDateOf(slotStart, appDateKey()), workTo: slotEnd.slice(11, 16) },
+      { workFrom: initialDateHasTime ? slotStart.slice(11, 16) : "" },
+    ));
   };
 
   const stagedFiles = (

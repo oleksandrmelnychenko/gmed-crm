@@ -64,7 +64,8 @@ export function taskOccursOnDay(task: ConciergeTask, day: Date) {
   const { start, end } = conciergeTaskInterval(task);
   const first = start ?? end;
   const last = end ?? start;
-  if (!first || !last) return false;
+  // Finished work without a clock has only its day.
+  if (!first || !last) return Boolean(task.work_date) && task.work_date === appDateKey(day);
   const dayStart = startOfTaskCalendarDay(day);
   const dayEnd = addTaskCalendarDays(dayStart, 1);
   return first < dayEnd && (first.getTime() === last.getTime() ? last >= dayStart : last > dayStart);
@@ -97,7 +98,7 @@ export type TaskTimelineSpan = {
 };
 
 export function taskTimelineSpan(
-  task: Pick<ConciergeTask, "kind" | "starts_at" | "ends_at" | "due_at" | "status" | "completed_at" | "created_at">,
+  task: Pick<ConciergeTask, "kind" | "starts_at" | "ends_at" | "due_at" | "status" | "completed_at" | "created_at" | "work_date">,
   now: Date,
 ): TaskTimelineSpan | null {
   const { start: plannedStart, end: plannedEnd } = conciergeTaskInterval(task);
@@ -110,7 +111,7 @@ export function taskTimelineSpan(
   let end: Date;
   let running = false;
   if (closed) {
-    end = completed && !Number.isNaN(completed.getTime()) ? completed : (plannedEnd ?? start);
+    end = task.work_date && plannedStart && plannedEnd ? plannedEnd : completed && !Number.isNaN(completed.getTime()) ? completed : (plannedEnd ?? start);
   } else if (plannedEnd && plannedEnd > now) {
     end = plannedEnd;
   } else {

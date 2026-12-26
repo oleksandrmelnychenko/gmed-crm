@@ -36,7 +36,7 @@ describe("quickExpenseTaskTitle", () => {
 describe("quick expense repeats", () => {
   const payload = {
     orderId: null, orderLeistungId: null, vendor: "REWE", amountNet: "10.00", amountVat: "0.00", amountGross: "10.00",
-    currency: "EUR", paidBy: "submitter" as const, serviceDelivered: true, note: null, documentMissing: true, file: null,
+    currency: "EUR", paidBy: "agency" as const, serviceDelivered: true, note: null, documentMissing: true, file: null,
   };
   const changed = { ...payload, amountNet: "12.00", amountGross: "12.00" };
   let count = 0;

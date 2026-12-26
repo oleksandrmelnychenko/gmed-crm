@@ -180,6 +180,7 @@ pub fn router_with_deps<D: ConciergeOperationalItemsDeps>(deps: D) -> Router<App
             get(move |state, auth, query| list_items(state, auth, query, d_list.clone()))
                 .post(move |state, auth, body| create_item(state, auth, body, d_create.clone())),
         )
+        .route("/concierge-operational-items/places", get(list_ride_places))
         .route(
             "/concierge-operational-items/assignees",
             get(list_assignees),

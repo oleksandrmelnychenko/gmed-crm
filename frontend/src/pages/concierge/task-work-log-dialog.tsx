@@ -4,7 +4,6 @@ import { ClipboardList, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { apiFetch } from "@/lib/api";
-import { isoToBerlinLocalInput } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -22,7 +21,7 @@ import {
   type ConciergeTaskDetail,
 } from "./model";
 import { useOwnReceipt } from "./own-receipt";
-import { TaskWorkLogFields, taskWorkLogCopy } from "./task-work-log-fields";
+import { TaskWorkLogFields, taskWorkLogCopy, workLogProblemText } from "./task-work-log-fields";
 import { rebaseTaskWorkLogDraft, sameTaskWorkLog, taskWorkLogDraft, taskWorkLogInput } from "./task-work-log-model";
 
 const copy = {
@@ -66,7 +65,7 @@ export function TaskWorkLogDialog({
     setError("");
   }, [open, task.id]);
 
-  const receipt = useOwnReceipt({ active: open && finishing && Boolean(task.patient_id), patientId: task.patient_id, workDay: isoToBerlinLocalInput(task.starts_at ?? task.due_at), lang, disabled: saving });
+  const receipt = useOwnReceipt({ active: open && finishing && Boolean(task.patient_id), patientId: task.patient_id, workDay: draft.workDate, lang, disabled: saving });
   const record = taskWorkLogInput(draft);
   const recorded = taskWorkLogInput(initial);
   const dirty = !record.ok || !recorded.ok || !sameTaskWorkLog(record.input, recorded.input);
@@ -74,7 +73,7 @@ export function TaskWorkLogDialog({
   async function save() {
     if (saving) return;
     if (!record.ok) {
-      setError(record.field === "time" ? fieldLabels.timeInvalid : fieldLabels.mileageInvalid);
+      setError(workLogProblemText(record.field, lang));
       return;
     }
     const receiptProblem = receipt.problem();

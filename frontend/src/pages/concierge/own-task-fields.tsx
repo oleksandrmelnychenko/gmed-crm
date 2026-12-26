@@ -101,16 +101,16 @@ export function OwnTaskFields({
   const timeSection = (
     <ConciergeDialogSection icon={CalendarClock} title={done ? labels.spent : labels.planning}>
       <div className="space-y-3">
+        {done ? null : (
         <div className="grid gap-3 sm:grid-cols-2">
-          <ConciergeField label={labels.when} className={done ? "sm:col-span-2" : undefined}>
+          <ConciergeField label={labels.when}>
             <Input aria-label={labels.when} className="bg-field" type="datetime-local" value={value.startsAt} onChange={(event) => onChange({ startsAt: event.target.value })} />
           </ConciergeField>
-          {done ? null : (
-            <ConciergeField label={labels.until}>
-              <Input aria-label={labels.until} className="bg-field" type="datetime-local" value={value.until} min={value.startsAt || undefined} onChange={(event) => onChange({ until: event.target.value })} />
-            </ConciergeField>
-          )}
+          <ConciergeField label={labels.until}>
+            <Input aria-label={labels.until} className="bg-field" type="datetime-local" value={value.until} min={value.startsAt || undefined} onChange={(event) => onChange({ until: event.target.value })} />
+          </ConciergeField>
         </div>
+        )}
         {done ? <TaskWorkLogFields draft={workLog} lang={lang} part="time" onChange={onWorkLogChange} /> : null}
         {done || workLog.serviceType === "transfer" ? null : (
           <ConciergeField label={labels.place}>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ConciergeTask, ConciergeTaskFilters } from "./model";
-import { boardStatuses, earlierCompletedTasks, nextTaskStatus, taskPeople, taskTimeLine } from "./task-board-model";
+import { boardStatuses, earlierCompletedTasks, nextTaskStatus, taskPeople, taskTimeLine, taskPatients } from "./task-board-model";
 
 const now = new Date("2026-12-21T10:00:00Z");
 const task = (patch: Partial<ConciergeTask>) => ({
@@ -9,6 +9,7 @@ const task = (patch: Partial<ConciergeTask>) => ({
   completed_at: null, archived_at: null, ...patch,
 }) as ConciergeTask;
 const filters: ConciergeTaskFilters = {
+  patient: "all",
   query: "", assignee: "all", status: "all", priority: "all", kind: "all", audience: "all", timing: "all", archive: "active",
 };
 
@@ -49,5 +50,15 @@ describe("task board", () => {
     const fresh = task({ id: "fresh", status: "completed", completed_at: "2026-12-20T10:00:00Z" });
     expect(earlierCompletedTasks([old, fresh], filters, now).map((row) => row.id)).toEqual(["old"]);
     expect(earlierCompletedTasks([old], { ...filters, query: "buy" }, now)).toEqual([]);
+  });
+});
+
+describe("patients of the listed tasks", () => {
+  it("names each once, those with an order under way first", () => {
+    const row = (patient_id: string | null, patient_name: string | null, patient_has_active_order = false) => ({ patient_id, patient_name, patient_has_active_order });
+    expect(taskPatients([row("a", "Anna"), row("b", "Boris", true), row("a", "Anna"), row(null, null), row("c", null)])).toEqual([
+      { id: "b", name: "Boris", activeOrder: true },
+      { id: "a", name: "Anna", activeOrder: false },
+    ]);
   });
 });

@@ -109,7 +109,6 @@ for (const lang of ["ru", "de"] as const) {
     expect(state.tasks[1].completed_at).toBe("2026-09-09T12:00:00Z");
     expect(state.tasks[1].archived_at).not.toBeNull();
     await page.reload();
-    await page.getByTestId("task-filters-toggle").click();
     await page.getByRole("combobox", { name: lang === "ru" ? "Активные" : "Aktiv", exact: true }).click();
     await page.getByRole("option", { name: lang === "ru" ? "Архив" : "Archiv", exact: true }).click();
     await expect(card).toBeVisible();

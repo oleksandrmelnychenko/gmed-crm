@@ -13,6 +13,7 @@ import {
   type ConciergeTaskFilters,
   type ConciergeTaskStatus,
 } from "./model";
+import { formatWorkMoment } from "./task-work-log-model";
 
 export const TASK_STATUSES: readonly ConciergeTaskStatus[] = [
   "open", "in_progress", "on_hold", "review", "completed", "cancelled",
@@ -62,6 +63,9 @@ const timeWords = {
 /** When the task is due, in one line. */
 export function taskTimeLine(task: ConciergeTask, now: Date, lang: Lang): { text: string; overdue: boolean } {
   const words = timeWords[lang];
+  // Finished work is shown when it was done, not when it was planned.
+  const worked = task.status === "completed" ? formatWorkMoment(task) : null;
+  if (worked) return { text: worked, overdue: false };
   const interval = conciergeTaskInterval(task);
   const start = interval.start ? formatAppDateTime(interval.start) : "";
   const end = interval.end ? formatAppDateTime(interval.end) : "";
@@ -77,6 +81,20 @@ export function taskTimeLine(task: ConciergeTask, now: Date, lang: Lang): { text
   if (end) return { text: `${words.until} ${end}`, overdue: false };
   if (start) return { text: `${words.from} ${start}`, overdue: false };
   return { text: words.none, overdue: false };
+}
+
+/** Every patient of the listed tasks: those with an order under way first, then by name. */
+export function taskPatients(
+  tasks: readonly Pick<ConciergeTask, "patient_id" | "patient_name" | "patient_has_active_order">[],
+): { id: string; name: string; activeOrder: boolean }[] {
+  const patients = new Map<string, { id: string; name: string; activeOrder: boolean }>();
+  for (const task of tasks) {
+    if (task.patient_id && task.patient_name) {
+      patients.set(task.patient_id, { id: task.patient_id, name: task.patient_name, activeOrder: Boolean(task.patient_has_active_order) });
+    }
+  }
+  return [...patients.values()].sort((left, right) =>
+    Number(right.activeOrder) - Number(left.activeOrder) || left.name.localeCompare(right.name));
 }
 
 /** Completed a week ago or longer: folded under "earlier" until asked for. */

@@ -41,10 +41,11 @@ import {
   type ConciergeExpenseContext,
   type ConciergeExpenseItem,
   type ConciergeExpenseMutationResponse,
-  type ConciergeExpensePayer,
+  type ConciergeExpensePayerChoice,
   type ConciergeExpenseSubmitInput,
   type ReceiptFileValidationError,
 } from "./expense-receipt-model";
+import { availableAdvance } from "./my-expenses-api";
 import {
   ConciergeDialogBody,
   ConciergeDialogHeader,
@@ -82,8 +83,7 @@ const copy = {
     currency: "Währung",
     paidBy: "Bezahlt von",
     paidPatient: "Patient",
-    paidAgency: "GMED / Agentur",
-    paidSelf: "Selbst bezahlt — erstatten",
+    paidAgency: "GMED (Karte / Konto)",
     paidAdvance: "Aus GMED-Vorschuss",
     limitExceeded: "Über dem Einkaufslimit: {total} bei einem Limit von {limit}",
     unpaid: "Noch nicht bezahlt",
@@ -95,7 +95,6 @@ const copy = {
     afterDelivery: "wird nach Erbringung der Leistung gebucht",
     providerLiability: "Verbindlichkeit gegenüber Partner",
     companyPaid: "Zahlung / Ausgabe GMED",
-    reimbursement: "Erstattung an Mitarbeiter",
     fromAdvance: "Aus GMED-Vorschuss bezahlt",
     billingDecides: "Billing entscheidet",
     submit: "Zur Prüfung einreichen",
@@ -139,8 +138,7 @@ const copy = {
     currency: "Валюта",
     paidBy: "Кто оплатил",
     paidPatient: "Пациент",
-    paidAgency: "GMED / агентство",
-    paidSelf: "Оплатил сам — возместить",
+    paidAgency: "GMED (карта / счёт)",
     paidAdvance: "Из выданных GMED",
     limitExceeded: "Больше лимита на покупку: {total} при лимите {limit}",
     unpaid: "Ещё не оплачено",
@@ -152,7 +150,6 @@ const copy = {
     afterDelivery: "начисляется после оказания услуги",
     providerLiability: "Обязательство перед партнёром",
     companyPaid: "Оплата / расход GMED",
-    reimbursement: "К возмещению сотруднику",
     fromAdvance: "Оплачено из выданных GMED",
     billingDecides: "решает Billing",
     submit: "Отправить на проверку",
@@ -269,7 +266,7 @@ export function ConciergeExpenseReceiptDialog({
   const [suggestion, setSuggestion] = useState<BillingSuggestion | null>(null);
   const [storedFileRemoved, setStoredFileRemoved] = useState(false);
   const [keptAmounts, setKeptAmounts] = useState<Pick<ConciergeExpenseItem, "amount_net" | "amount_vat" | "amount_gross"> | null>(null);
-  const [paidBy, setPaidBy] = useState<ConciergeExpensePayer>("unpaid");
+  const [paidBy, setPaidBy] = useState<ConciergeExpensePayerChoice>("unpaid");
   const [serviceDelivered, setServiceDelivered] = useState(false);
   const [note, setNote] = useState("");
   const [formError, setFormError] = useState("");
@@ -301,11 +298,12 @@ export function ConciergeExpenseReceiptDialog({
   const amountVat = keptAmounts ? keptAmounts.amount_vat : amountSource === "gross"
     ? calculateConciergeExpenseVatFromGross(grossInput, vatRate)
     : calculateConciergeExpenseVat(netInput, vatRate);
-  const consequence = conciergeExpenseConsequencePreview(paidBy === "submitter" || paidBy === "advance" ? "agency" : paidBy, serviceDelivered, amountGross);
-  // Money of the concierge is owed back to him; it is no payment of GMED yet.
-  const paidLabel = { agency: labels.companyPaid, submitter: labels.reimbursement, advance: labels.fromAdvance, patient: null, unpaid: null }[paidBy];
+  const consequence = conciergeExpenseConsequencePreview(paidBy === "advance" ? "agency" : paidBy, serviceDelivered, amountGross);
+  const paidLabel = { agency: labels.companyPaid, advance: labels.fromAdvance, patient: null, unpaid: null }[paidBy];
   const currency = context?.task?.currency || context?.service?.currency || service?.currency || "EUR";
-  const ownAdvance = context?.own_advance ?? null;
+  // A receipt being corrected frees the money it had taken.
+  const advanceLeft = availableAdvance(context?.own_advance)
+    + (correcting?.from_advance ? Number(correcting.amount_gross) || 0 : 0);
   const overLimitTotal = purchaseLimitExceededTotal(context?.purchase, amountGross);
   const netMinor = moneyStringToMinorUnits(amountNet);
   const vatMinor = moneyStringToMinorUnits(amountVat);
@@ -342,7 +340,7 @@ export function ConciergeExpenseReceiptDialog({
     setFileError(null);
     setKeptAmounts(correcting);
     setStoredFileRemoved(false);
-    setSuggestion(correcting?.billing_suggestion ?? null);
+    setSuggestion(correcting ? correcting.billing_suggestion ?? null : "patient");
     const ownName = correcting && correcting.vendor.trim() === correcting.submitted_by.display_name?.trim();
     const initialVendor = ownName ? "" : correcting?.vendor || service.provider_name || service.vendor_name || "";
     setVendor(initialVendor);
@@ -351,7 +349,8 @@ export function ConciergeExpenseReceiptDialog({
     setGrossInput(correcting ? moneyInputText(correcting.amount_gross) : "");
     setAmountSource("gross");
     setVatRate(correcting ? String(expenseVatRate(correcting) ?? "") : "19");
-    setPaidBy(correcting ? expensePayerOf(correcting) : "unpaid");
+    const payer = correcting ? expensePayerOf(correcting) : "unpaid";
+    setPaidBy(payer === "submitter" ? "agency" : payer);
     setServiceDelivered(correcting ? correcting.service_delivered : service.status === "completed");
     setNote(correcting?.note ?? "");
     setFormError("");
@@ -582,11 +581,10 @@ export function ConciergeExpenseReceiptDialog({
                       <ConciergeField label={labels.net} className="sm:order-1"><Input inputMode="decimal" placeholder="0,00" value={amountSource === "net" ? netInput : moneyInputText(amountNet)} required onChange={(event) => { setKeptAmounts(null); setAmountSource("net"); setNetInput(event.target.value); }} /></ConciergeField>
                       </div>
                       <ConciergeField label={labels.paidBy} className="sm:col-span-2">
-                        <NativeComboboxSelect className={selectClass} value={paidBy} onChange={(event) => setPaidBy(event.target.value as ConciergeExpensePayer)}>
-                          <option value="patient">{labels.paidPatient}</option>
+                        <NativeComboboxSelect className={selectClass} value={paidBy} onChange={(event) => setPaidBy(event.target.value as ConciergeExpensePayerChoice)}>
                           <option value="agency">{labels.paidAgency}</option>
-                          <option value="submitter">{labels.paidSelf}</option>
-                          {ownAdvance || paidBy === "advance" ? <option value="advance">{labels.paidAdvance}{ownAdvance ? ` · ${formatMoney(ownAdvance.balance, currency)}` : ""}</option> : null}
+                          <option value="patient">{labels.paidPatient}</option>
+                          {advanceLeft > 0 || paidBy === "advance" ? <option value="advance">{labels.paidAdvance} · {formatMoneyAmount(advanceLeft, currency)}</option> : null}
                           <option value="unpaid">{labels.unpaid}</option>
                         </NativeComboboxSelect>
                       </ConciergeField>

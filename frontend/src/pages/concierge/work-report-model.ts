@@ -14,6 +14,8 @@ export type WorkReportRow = {
   orderNumber: string | null;
   serviceType: ConciergeTaskServiceType | null;
   workSummary: string | null;
+  /** «12:00–13:00» when the clock was recorded. */
+  clock: string | null;
   minutes: number;
   km: number;
 };
@@ -27,14 +29,15 @@ function whole(value: unknown): number {
 }
 
 /**
- * The day a task's work counts for: the day it was completed, else its planned
+ * The day a task's work counts for: the day the concierge named, else the day it was completed, else its planned
  * day (an event's start, a task's deadline), else the day the work was first
  * recorded, so a later edit never moves it to another month. Only a record
  * older than that field falls back to the last change.
  */
 export function workReportDate(
-  task: Pick<ConciergeTask, "kind" | "completed_at" | "starts_at" | "ends_at" | "due_at" | "work_logged_on" | "updated_at">,
+  task: Pick<ConciergeTask, "kind" | "completed_at" | "starts_at" | "ends_at" | "due_at" | "work_logged_on" | "updated_at" | "work_date">,
 ): string {
+  if (task.work_date) return task.work_date;
   const planned = task.kind === "event"
     ? task.starts_at ?? task.ends_at ?? task.due_at
     : task.due_at ?? task.starts_at;
@@ -99,12 +102,13 @@ export function workReportRows(
       orderNumber: task.order_number ?? null,
       serviceType: task.service_type ?? null,
       workSummary: task.work_summary ?? null,
+      clock: task.work_from && task.work_to ? `${task.work_from}–${task.work_to}` : null,
       minutes,
       km,
     });
   }
   return rows.sort((left, right) =>
-    left.date.localeCompare(right.date) || left.title.localeCompare(right.title));
+    left.date.localeCompare(right.date) || (left.clock ?? "").localeCompare(right.clock ?? "") || left.title.localeCompare(right.title));
 }
 
 export function workReportTotals(rows: readonly WorkReportRow[]): WorkReportTotals {

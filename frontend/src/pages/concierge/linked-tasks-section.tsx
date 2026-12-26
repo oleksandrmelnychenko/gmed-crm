@@ -65,6 +65,8 @@ const copy = {
     task_kind: "Aufgabe",
     event_kind: "Termin",
     overdue: "Überfällig",
+    current: "Aktuell",
+    archive: "Archiv",
   },
   ru: {
     title: "Связанные задачи",
@@ -89,6 +91,8 @@ const copy = {
     task_kind: "Задача",
     event_kind: "Событие",
     overdue: "Просрочено",
+    current: "Текущие",
+    archive: "Архив",
   },
 } as const satisfies Record<Lang, Record<string, string>>;
 
@@ -111,7 +115,7 @@ export function linkedTasksRequestPath({
   leadId?: string;
   orderId?: string;
 }) {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ archive: "all" });
   if (patientId) params.set("patient_id", patientId);
   if (orderId) params.set("order_id", orderId);
   if (providerId) params.set("provider_id", providerId);
@@ -198,6 +202,7 @@ export function LinkedTasksSection({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
+  const [view, setView] = useState<"current" | "archive">("current");
   const [createOpen, setCreateOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [createError, setCreateError] = useState("");
@@ -311,13 +316,17 @@ export function LinkedTasksSection({
     };
   }, [labels.loadFailed, requestPath, version]);
 
-  const rows = useMemo(
-    () => sortedLinkedTasks(ownOnly
-      ? tasks.filter((task) => task.assigned_to === user?.id || task.assigned_by === user?.id)
-      : tasks),
+  const own = useMemo(
+    () => (ownOnly ? tasks.filter((task) => task.assigned_to === user?.id || task.assigned_by === user?.id) : tasks),
     [ownOnly, tasks, user?.id],
   );
-  const openCount = linkedTaskOpenCount(rows);
+  const archivedCount = own.filter((task) => task.archived_at).length;
+  const archiveShown = view === "archive" && archivedCount > 0;
+  const rows = useMemo(
+    () => sortedLinkedTasks(own.filter((task) => Boolean(task.archived_at) === archiveShown)),
+    [archiveShown, own],
+  );
+  const openCount = linkedTaskOpenCount(own.filter((task) => !task.archived_at));
   const title = heading ?? labels.title;
   return (
     <section
@@ -341,6 +350,15 @@ export function LinkedTasksSection({
                 </span>
               )}
             </p>
+            {archivedCount > 0 ? (
+              <div role="group" aria-label={title} className="flex gap-1" data-testid="linked-tasks-view">
+                {(["current", "archive"] as const).map((value) => (
+                  <Button key={value} type="button" size="sm" variant="ghost" data-workspace-tab className="h-7 rounded-md px-2 text-xs pointer-coarse:h-10" aria-pressed={archiveShown === (value === "archive")} onClick={() => setView(value)}>
+                    {value === "archive" ? `${labels.archive} ${archivedCount}` : labels.current}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
           </div>
         </div>
         {readOnly ? null : (

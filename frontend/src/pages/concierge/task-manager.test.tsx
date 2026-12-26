@@ -96,11 +96,12 @@ describe("ConciergeTaskManager", () => {
     expect(html).not.toContain("md:hidden");
   });
 
-  it("keeps the other filters folded and no counters of nothing on a card", () => {
+  it("shows every filter at once and no counters of nothing on a card", () => {
     const html = renderManager("ru");
 
-    expect(html).toContain("task-filters-toggle");
-    expect(html).not.toContain("Все приоритеты");
+    expect(html).toContain("task-filters");
+    expect(html).toContain("Все приоритеты");
+    expect(html).toContain("Все пациенты");
     expect(html).not.toContain("Внутренняя");
     expect(html).not.toMatch(/Чек-лист|Комментарии|TASK-/);
   });

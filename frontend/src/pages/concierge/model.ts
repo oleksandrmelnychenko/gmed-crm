@@ -184,6 +184,8 @@ export type ConciergeTask = {
   task_audience: "internal" | "external";
   patient_id: string | null;
   patient_name: string | null;
+  /** Only for the roles that work with orders. */
+  patient_has_active_order?: boolean;
   patient_birth_date: string | null;
   provider_id: string | null;
   provider_name: string | null;
@@ -197,6 +199,10 @@ export type ConciergeTask = {
   work_summary?: string | null;
   spent_minutes?: number | null;
   mileage_km?: number | null;
+  /** The Berlin day of the work, and its start and end («HH:MM») when he knows them. */
+  work_date?: string | null;
+  work_from?: string | null;
+  work_to?: string | null;
   /** Who recorded the time and kilometres, and the Berlin day they were first recorded. */
   work_logged_by?: string | null;
   work_logged_by_name?: string | null;
@@ -680,6 +686,8 @@ export type ConciergeTaskFilters = {
   kind: string;
   audience: string;
   timing: "all" | "today" | "overdue" | "upcoming";
+  /** A patient's id, or everybody with an order under way. */
+  patient: "all" | "active_order" | (string & {});
   archive: "active" | "archived" | "all";
 };
 
@@ -1066,6 +1074,7 @@ export function filterConciergeTasks(
     if (filters.archive === "active" && filters.status === "all" && !query
       && isConciergeTaskPastCompletedVisibility(task, now)) return false;
     if (filters.assignee !== "all" && task.assigned_to !== filters.assignee) return false;
+    if (filters.patient === "active_order" ? !task.patient_has_active_order : filters.patient !== "all" && task.patient_id !== filters.patient) return false;
     if (filters.status !== "all" && task.status !== filters.status) return false;
     if (filters.priority !== "all" && task.priority !== filters.priority) return false;
     if (filters.kind !== "all" && task.kind !== filters.kind) return false;
@@ -1444,6 +1453,9 @@ export type ConciergeTaskWorkLogInput = {
   work_summary: string | null;
   spent_minutes: number | null;
   mileage_km: number | null;
+  work_date: string | null;
+  work_from: string | null;
+  work_to: string | null;
 };
 
 /** The form was filled from an older version of the task: a stale one is refused. */

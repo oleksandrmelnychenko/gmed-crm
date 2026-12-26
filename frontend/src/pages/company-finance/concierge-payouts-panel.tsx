@@ -347,7 +347,7 @@ export function ConciergePayoutsPanel({ accounts, reloadToken, onChanged }: Prop
   return (
     <section className="mb-3 rounded-lg border border-border/70 bg-card p-3" data-testid="concierge-payouts-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold"><SectionHeading icon={Wallet}>{text.title}</SectionHeading></h3>
+        <h3 className="text-sm font-semibold"><SectionHeading icon={Wallet}>{open.length ? text.title : text.historyTitle}</SectionHeading></h3>
         {payouts.length ? (
           <Button type="button" variant="outline" size="sm" data-testid="concierge-payouts-history-open" onClick={() => setHistoryOpen(true)}>
             <History className="size-4" />

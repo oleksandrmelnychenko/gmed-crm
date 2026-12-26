@@ -50,7 +50,7 @@ export type MyExpenseTotals = {
   outstanding: string;
 };
 
-/** Money GMED gave him: below zero GMED owes him the difference. */
+/** Money GMED gave him: below zero only on receipts from before 2026-12-26. */
 export type MyAdvanceBalance = {
   currency: string;
   issued: string;
@@ -59,6 +59,17 @@ export type MyAdvanceBalance = {
   pending: string;
   balance: string;
 };
+
+/** What he can still pay with: receipts waiting for the review are spent as well. */
+export function availableAdvance(row: { balance: string; pending: string | null } | null | undefined): number {
+  const cents = Math.round(Number(row?.balance ?? 0) * 100) - Math.round(Number(row?.pending ?? 0) * 100);
+  return Number.isFinite(cents) && cents > 0 ? cents / 100 : 0;
+}
+
+/** Receipts from the time when a concierge could pay with his own money. */
+export function hasOwnMoneyReceipts(items: readonly Pick<MyExpenseItem, "paid_by_submitter" | "from_advance">[]): boolean {
+  return items.some((item) => item.paid_by_submitter && !item.from_advance);
+}
 
 export type MyAdvanceMove = {
   id: string;
@@ -95,7 +106,7 @@ export function myExpenseChips(item: MyExpenseItem): MyExpenseChip[] {
   return item.status === "pending_review" ? [item.status, reimbursement] : [reimbursement];
 }
 
-export type MyExpenseFilter = "all" | "pending_review" | "notReimbursed" | "reimbursed" | "declined";
+export type MyExpenseFilter = "all" | "pending_review" | "posted" | "notReimbursed" | "reimbursed" | "declined";
 
 /** His own list by month of the receipt («2026-12», empty: every month) and by state. */
 export function filterMyExpenses(items: readonly MyExpenseItem[], filter: MyExpenseFilter, month: string): MyExpenseItem[] {

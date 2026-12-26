@@ -9,7 +9,6 @@ import {
   List,
   Pause,
   Search,
-  SlidersHorizontal,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -42,7 +41,7 @@ import {
   taskOccursOnDay,
   type TaskCalendarScale,
 } from "./task-calendar";
-import { boardStatuses, earlierCompletedTasks, taskPeople, TASK_STATUSES, taskStatusIcons } from "./task-board-model";
+import { boardStatuses, earlierCompletedTasks, taskPatients, taskPeople, TASK_STATUSES, taskStatusIcons } from "./task-board-model";
 import { TaskCard } from "./task-card";
 import { TaskTimeline } from "./task-timeline";
 import { TaskWorkflowDialog } from "./task-workflow-dialog";
@@ -53,7 +52,7 @@ type CalendarScale = TaskCalendarScale;
 
 const TIMINGS = ["all", "overdue", "today", "upcoming"] as const;
 const NO_FILTERS: ConciergeTaskFilters = {
-  query: "", assignee: "all", status: "all", priority: "all", kind: "all", audience: "all", timing: "all", archive: "active",
+  query: "", assignee: "all", status: "all", priority: "all", kind: "all", audience: "all", timing: "all", patient: "all", archive: "active",
 };
 
 const copy = {
@@ -103,6 +102,10 @@ const copy = {
     allTeam: "Alle",
     teamOverdue: "überfällig {count}",
     filters: "Filter",
+    allPatients: "Alle Patienten",
+    withActiveOrder: "Mit aktivem Auftrag",
+    activeOrder: "aktiver Auftrag",
+    searchPatient: "Patient suchen",
     reset: "Zurücksetzen",
     showEarlier: "Ältere anzeigen ({count})",
     calendarWeekShort: "KW",
@@ -153,6 +156,10 @@ const copy = {
     allTeam: "Все",
     teamOverdue: "просрочено {count}",
     filters: "Фильтры",
+    allPatients: "Все пациенты",
+    withActiveOrder: "С активным заказом",
+    activeOrder: "активный заказ",
+    searchPatient: "Найти пациента",
     reset: "Сбросить",
     showEarlier: "Показать более ранние ({count})",
     calendarWeekShort: "Нед.",
@@ -239,7 +246,6 @@ export function ConciergeTaskManager({
     () => new Set(),
   );
   const [clock, setClock] = useState(() => Date.now());
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [earlierShown, setEarlierShown] = useState(false);
   const [filters, setFilters] = useState<ConciergeTaskFilters>(() => ({ ...NO_FILTERS, timing: initialTiming ?? "all" }));
   useEffect(() => {
@@ -278,6 +284,7 @@ export function ConciergeTaskManager({
     setFocusBoardTaskId(task.id);
   }
   const people = useMemo(() => taskPeople(tasks, assignees), [assignees, tasks]);
+  const patients = useMemo(() => taskPatients(tasks), [tasks]);
   const workload = useMemo(() => conciergeTaskWorkload(tasks, assignees, effectiveNow), [assignees, effectiveNow, tasks]);
   const busyWorkload = useMemo(
     () =>
@@ -294,11 +301,8 @@ export function ConciergeTaskManager({
     return Array.from({ length: 7 }, (_, index) => appDateTimeFormat(calendarLocale, { weekday: "short" }).format(new Date(Date.UTC(2026, 0, 5 + index, 12))));
   }, [calendarLocale]);
   const columns = boardStatuses(filtered, filters, earlierCompleted.length > 0);
-  const panelFilterCount = [
-    filters.archive !== "active", filters.status !== "all", filters.priority !== "all",
-    filters.kind !== "all", filters.audience !== "all",
-  ].filter(Boolean).length;
-  const hasCustomFilters = panelFilterCount > 0
+  const hasCustomFilters = filters.archive !== "active" || filters.status !== "all" || filters.priority !== "all"
+    || filters.kind !== "all" || filters.audience !== "all" || filters.patient !== "all"
     || Boolean(filters.query.trim()) || filters.assignee !== "all" || filters.timing !== "all";
   const nothingToShow = filtered.length === 0 && earlierCompleted.length === 0;
   const tasksByDay = useMemo(() => {
@@ -381,9 +385,6 @@ export function ConciergeTaskManager({
                 {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
               </NativeComboboxSelect>
             ) : null}
-            <Button type="button" size="sm" variant="outline" className="h-9 text-xs pointer-coarse:h-11" aria-expanded={filtersOpen} aria-controls="task-manager-filters" data-testid="task-filters-toggle" onClick={() => setFiltersOpen((current) => !current)}>
-              <SlidersHorizontal />{labels.filters}{panelFilterCount ? `: ${panelFilterCount}` : ""}
-            </Button>
           </div>
         </div>
         {canManageTeam && busyWorkload.length > 1 ? (
@@ -400,8 +401,12 @@ export function ConciergeTaskManager({
             })}
           </div>
         ) : null}
-        {filtersOpen ? (
-          <div id="task-manager-filters" className="grid grid-cols-1 gap-2 border-t border-border/60 pt-2.5 min-[26rem]:grid-cols-2 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto]">
+          <div role="group" aria-label={labels.filters} data-testid="task-filters" className="grid grid-cols-1 gap-2 border-t border-border/60 pt-2.5 min-[26rem]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[repeat(6,minmax(0,1fr))_auto]">
+            <NativeComboboxSelect aria-label={labels.allPatients} className="h-9 min-w-0 text-xs" searchPlaceholder={labels.searchPatient} data-testid="task-patient-filter" value={filters.patient} onChange={(event) => setFilters((current) => ({ ...current, patient: event.target.value }))}>
+              <option value="all">{labels.allPatients}</option>
+              {patients.some((patient) => patient.activeOrder) || filters.patient === "active_order" ? <option value="active_order">{labels.withActiveOrder}</option> : null}
+              {patients.map((patient) => <option key={patient.id} value={patient.id}>{patient.activeOrder ? `${patient.name} · ${labels.activeOrder}` : patient.name}</option>)}
+            </NativeComboboxSelect>
             <SelectField aria-label={labels.activeTasks} className="h-9 min-w-0 text-xs" value={filters.archive} options={[{ value: "active", label: labels.activeTasks }, { value: "archived", label: labels.archivedTasks }, { value: "all", label: labels.allTasks }]} onValueChange={(archive) => setFilters((current) => ({ ...current, archive: archive as ConciergeTaskFilters["archive"] }))} />
             <SelectField aria-label={labels.allStatuses} className="h-9 min-w-0 text-xs" value={filters.status} options={[{ value: "all", label: labels.allStatuses }, ...TASK_STATUSES.map((status) => ({ value: status, label: labels[status] }))]} onValueChange={(status) => setFilters((current) => ({ ...current, status }))} />
             <SelectField aria-label={labels.allPriorities} className="h-9 min-w-0 text-xs" value={filters.priority} options={[{ value: "all", label: labels.allPriorities }, ...(["low", "normal", "high", "urgent"] as const).map((priority) => ({ value: priority, label: labels[priority] }))]} onValueChange={(priority) => setFilters((current) => ({ ...current, priority }))} />
@@ -409,7 +414,6 @@ export function ConciergeTaskManager({
             <SelectField aria-label={labels.allAudiences} className="h-9 min-w-0 text-xs" value={filters.audience} options={[{ value: "all", label: labels.allAudiences }, { value: "internal", label: labels.internal }, { value: "external", label: labels.external }]} onValueChange={(audience) => setFilters((current) => ({ ...current, audience }))} />
             <Button type="button" size="sm" variant="ghost" className="h-9 text-xs" disabled={!hasCustomFilters} onClick={() => setFilters(NO_FILTERS)}>{labels.reset}</Button>
           </div>
-        ) : null}
       </div>
 
       <div className="grid w-full grid-cols-2 gap-1 sm:flex sm:w-fit">

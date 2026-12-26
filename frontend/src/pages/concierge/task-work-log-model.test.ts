@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { appDateKey } from "@/lib/app-time-zone";
+
 import {
   canRecordTaskWorkLog,
   formatSpentMinutes,
@@ -9,6 +11,8 @@ import {
   taskWorkLogDraft,
   taskWorkLogInput,
   wholeNumberInput,
+  withWorkTime,
+  workLogMoments,
 } from "./task-work-log-model";
 
 describe("concierge task work log", () => {
@@ -19,6 +23,9 @@ describe("concierge task work log", () => {
       work_summary: "Встретил",
       spent_minutes: 135,
       mileage_km: 42,
+      work_date: "2026-12-20",
+      work_from: "12:00",
+      work_to: "14:15",
     });
     expect(draft.hours).toBe("2");
     expect(draft.minutes).toBe("15");
@@ -30,6 +37,9 @@ describe("concierge task work log", () => {
         work_summary: "Встретил",
         spent_minutes: 135,
         mileage_km: 42,
+        work_date: "2026-12-20",
+        work_from: "12:00",
+        work_to: "14:15",
       },
     });
   });
@@ -38,7 +48,7 @@ describe("concierge task work log", () => {
     const empty = taskWorkLogInput(taskWorkLogDraft(null));
     expect(empty).toEqual({
       ok: true,
-      input: { service_type: null, details: null, work_summary: null, spent_minutes: null, mileage_km: null },
+      input: { service_type: null, details: null, work_summary: null, spent_minutes: null, mileage_km: null, work_date: null, work_from: null, work_to: null },
     });
     const draft = taskWorkLogDraft(null);
     const purchase = taskWorkLogInput({
@@ -53,6 +63,9 @@ describe("concierge task work log", () => {
       work_summary: null,
       spent_minutes: 45,
       mileage_km: null,
+      work_date: appDateKey(),
+      work_from: null,
+      work_to: null,
     });
     expect(empty.ok && purchase.ok && sameTaskWorkLog(empty.input, purchase.input)).toBe(false);
     expect(empty.ok && sameTaskWorkLog(empty.input, { ...empty.input, details: {} })).toBe(true);
@@ -64,6 +77,27 @@ describe("concierge task work log", () => {
     expect(taskWorkLogInput({ ...draft, mileageKm: "100001" })).toEqual({ ok: false, field: "mileage" });
     expect(taskWorkLogInput({ ...draft, mileageKm: "100000" }).ok).toBe(true);
     expect(wholeNumberInput("1,5e3-", 4)).toBe("153");
+  });
+
+  it("works out the third of start, end and duration", () => {
+    const draft = taskWorkLogDraft(null);
+    expect(withWorkTime({ ...draft, workFrom: "12:00" }, { workTo: "13:00" })).toMatchObject({ hours: "1", minutes: "0" });
+    expect(withWorkTime({ ...draft, workFrom: "23:30" }, { workTo: "01:00" })).toMatchObject({ hours: "1", minutes: "30" });
+    expect(withWorkTime({ ...draft, workFrom: "12:00" }, { hours: "2" })).toMatchObject({ workTo: "14:00" });
+    expect(withWorkTime({ ...draft, hours: "2" }, { workFrom: "12:00" })).toMatchObject({ workTo: "14:00" });
+    expect(withWorkTime(draft, { hours: "2" })).toMatchObject({ workFrom: "", workTo: "", hours: "2" });
+    const full = { ...draft, workFrom: "12:00", workTo: "13:00", hours: "1", minutes: "0" };
+    expect(withWorkTime(full, { workTo: "" })).toMatchObject({ workFrom: "12:00", workTo: "", hours: "1" });
+    expect(withWorkTime(full, { hours: "30" })).toMatchObject({ workFrom: "", workTo: "" });
+  });
+
+  it("needs a day for the work and a whole clock", () => {
+    const draft = { ...taskWorkLogDraft(null), hours: "1" };
+    expect(taskWorkLogInput({ ...draft, workDate: "" })).toEqual({ ok: false, field: "date" });
+    expect(taskWorkLogInput({ ...draft, workDate: "2999-01-01" })).toEqual({ ok: false, field: "date" });
+    expect(taskWorkLogInput({ ...draft, workFrom: "12:00" })).toEqual({ ok: false, field: "clock" });
+    expect(workLogMoments({ workDate: "2026-12-31", workFrom: "23:30", workTo: "01:00" })).toEqual({ start: "2026-12-31T23:30", end: "2027-01-01T01:00" });
+    expect(workLogMoments({ workDate: "2026-12-31", workFrom: "", workTo: "" })).toEqual({ start: "", end: "" });
   });
 
   it("keeps what was typed and takes the rest from the newer record", () => {

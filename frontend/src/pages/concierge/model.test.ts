@@ -511,7 +511,7 @@ describe("concierge workspace model", () => {
       priority: "all",
       kind: "all",
       audience: "all",
-      timing: "overdue",
+      timing: "overdue", patient: "all",
       archive: "active",
     }, now).map((item) => item.id)).toEqual(["overdue"]);
 
@@ -522,7 +522,7 @@ describe("concierge workspace model", () => {
       priority: "all",
       kind: "all",
       audience: "all",
-      timing: "all",
+      timing: "all", patient: "all",
       archive: "active",
     }, now).map((item) => item.id)).toEqual(["overdue"]);
   });
@@ -545,7 +545,7 @@ describe("concierge workspace model", () => {
       priority: "all",
       kind: "all",
       audience: "all",
-      timing: "all" as const,
+      timing: "all" as const, patient: "all",
     };
 
     expect(filterConciergeTasks(rows, { ...filters, archive: "active" }, now).map((item) => item.id)).toEqual(["active"]);
@@ -555,7 +555,7 @@ describe("concierge workspace model", () => {
 
   it("hides completed tasks at seven days using completion time rather than last edit", () => {
     const now = new Date("2026-09-10T12:00:00Z");
-    const filters = { query: "", assignee: "all", status: "all", priority: "all", kind: "all", audience: "all", timing: "all" as const, archive: "active" as const };
+    const filters = { query: "", assignee: "all", status: "all", priority: "all", kind: "all", audience: "all", timing: "all" as const, patient: "all", archive: "active" as const };
     const rows = [
       task({ id: "recent", status: "completed", completed_at: "2026-09-03T12:00:00.001Z" }),
       task({ id: "boundary", status: "completed", completed_at: "2026-09-03T12:00:00Z" }),
@@ -577,7 +577,7 @@ describe("concierge workspace model", () => {
     const now = new Date("2026-09-10T12:00:00Z");
     const old = task({ id: "old", title: "Finished handover", status: "completed", completed_at: "2026-08-20T12:00:00Z" });
     const archived = task({ ...old, id: "archived", archived_at: "2026-08-25T12:00:00Z", archived_by: "manager-1" });
-    const filters = { query: "", assignee: "all", status: "all", priority: "all", kind: "all", audience: "all", timing: "all" as const, archive: "active" as const };
+    const filters = { query: "", assignee: "all", status: "all", priority: "all", kind: "all", audience: "all", timing: "all" as const, patient: "all", archive: "active" as const };
     const rows = [old, archived];
     expect(filterConciergeTasks(rows, filters, now)).toEqual([]);
     expect(filterConciergeTasks(rows, { ...filters, query: "handover" }, now)).toEqual([old]);
@@ -721,7 +721,7 @@ describe("concierge workspace model", () => {
       priority: "all",
       kind: "all",
       audience: "all",
-      timing: "today",
+      timing: "today", patient: "all",
       archive: "active",
     }, now).map((item) => item.id)).toEqual(["today"]);
 

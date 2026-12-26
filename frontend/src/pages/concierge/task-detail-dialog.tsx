@@ -101,7 +101,7 @@ import { billingSuggestionCopy } from "./billing-suggestion";
 import { TaskChildrenList } from "./task-children-list";
 import { TaskWorkLogDialog } from "./task-work-log-dialog";
 import { taskWorkLogCopy } from "./task-work-log-fields";
-import { TASK_WORK_LOG_DETAIL_KEYS, canRecordTaskWorkLog, formatSpentMinutes, needsWorkReport, taskExpenseTotals } from "./task-work-log-model";
+import { TASK_WORK_LOG_DETAIL_KEYS, canRecordTaskWorkLog, formatSpentMinutes, formatWorkMoment, needsWorkReport, taskExpenseTotals } from "./task-work-log-model";
 
 const copy = {
   de: {
@@ -1244,6 +1244,7 @@ export function ConciergeTaskDetailDialog({
                     ? <TaskDetailRow key={key} label={workLogLabels[key]} value={detail.item.service_details[key]} />
                     : null) : null}
                   {showWorkLog && detail.item.work_summary && detail.item.work_summary.trim() !== detail.item.service_details?.purchased_items?.trim() ? <TaskDetailRow label={workLogLabels.workDone} value={detail.item.work_summary} /> : null}
+                  {showWorkLog && formatWorkMoment(detail.item) ? <TaskDetailRow label={workLogLabels.workDate} value={formatWorkMoment(detail.item)} /> : null}
                   {workLogSpent ? <TaskDetailRow label={workLogLabels.spentTime} value={workLogSpent} /> : null}
                   {showWorkLog && typeof detail.item.mileage_km === "number" ? <TaskDetailRow label={workLogLabels.mileage} value={`${detail.item.mileage_km} ${workLogLabels.km}`} /> : null}
                   {detail.item.purchase_limit ? (

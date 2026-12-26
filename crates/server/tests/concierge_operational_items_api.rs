@@ -4179,6 +4179,39 @@ async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it
     assert_eq!(saved["assigned_to_role"], "concierge", "{saved}");
     assert_eq!(saved["mileage_km"], 42);
 
+    // A ride goes to a clinic, a hotel or an airport of the partner list; of a
+    // clinic he gets the name and the address, nothing else.
+    let clinic = format!("Ride Clinic {tag}");
+    sqlx::query(
+        r#"INSERT INTO providers (name, provider_type, address_street, address_city, phone, is_active)
+           VALUES ($1, 'medical', 'Charitéplatz 1', 'Berlin', '+49 30 1', true),
+                  ($1 || ' off', 'medical', NULL, NULL, NULL, false),
+                  ($1 || ' driver', 'non_medical', NULL, NULL, NULL, true)"#,
+    )
+    .bind(&clinic)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    let (status, places) = json_request(
+        &ctx.app,
+        "GET",
+        "/api/v1/concierge-operational-items/places",
+        &concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{places}");
+    let offered: Vec<&Value> = places
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|place| place["name"].as_str().unwrap().starts_with(&clinic))
+        .collect();
+    assert_eq!(offered.len(), 1, "{offered:?}");
+    assert_eq!(offered[0]["kind"], "clinic");
+    assert_eq!(offered[0]["address_street"], "Charitéplatz 1");
+    assert!(offered[0].get("phone").is_none(), "{offered:?}");
+
     // Another role, even the CEO, does not write it; another concierge does
     // not reach a task that is not his.
     let (status, refused) = json_request(
@@ -4249,6 +4282,70 @@ async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it
     assert!(cleared["work_summary"].is_null(), "{cleared}");
     assert!(cleared["spent_minutes"].is_null(), "{cleared}");
     assert!(cleared["work_logged_by"].is_null(), "{cleared}");
+
+    // The day and the clock of the work: the duration follows from them, also
+    // over midnight; half a clock, no day or a day ahead is refused.
+    let today = gmed_server::app_time::today();
+    let timed = |date: Value, from: Value, to: Value| {
+        json!({
+            "service_type": "other", "work_summary": null, "spent_minutes": 5, "mileage_km": null,
+            "work_date": date, "work_from": from, "work_to": to,
+        })
+    };
+    for bad in [
+        timed(json!(today), json!("12:00"), Value::Null),
+        timed(Value::Null, json!("12:00"), json!("13:00")),
+        timed(json!(today), json!("12:00"), json!("12:00")),
+        timed(json!(today), json!("25:00"), json!("26:00")),
+        timed(json!(today.succ_opt().unwrap()), Value::Null, Value::Null),
+    ] {
+        let (status, rejected) = json_request(
+            &ctx.app,
+            "POST",
+            &path,
+            &concierge,
+            Some(versioned(&bad, &cleared)),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{bad}: {rejected}"
+        );
+    }
+    let mut current = cleared;
+    for (from, to, minutes) in [("12:00", "13:00", 60), ("23:30", "01:00", 90)] {
+        let (status, timed) = json_request(
+            &ctx.app,
+            "POST",
+            &path,
+            &concierge,
+            Some(versioned(
+                &timed(json!(today), json!(from), json!(to)),
+                &current,
+            )),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{timed}");
+        assert_eq!(timed["work_date"], json!(today), "{timed}");
+        assert_eq!(timed["work_from"], from, "{timed}");
+        assert_eq!(timed["work_to"], to, "{timed}");
+        assert_eq!(timed["spent_minutes"], minutes, "{timed}");
+        current = timed;
+    }
+    let (status, cleared) = json_request(
+        &ctx.app,
+        "POST",
+        &path,
+        &concierge,
+        Some(versioned(
+            &json!({"service_type": "other", "work_summary": null, "spent_minutes": null, "mileage_km": null}),
+            &current,
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert!(cleared["work_date"].is_null(), "{cleared}");
 
     // Recorded again and handed to an interpreter: he reads the task, but
     // neither the record nor that it was written.
@@ -4349,7 +4446,7 @@ async fn only_the_concierge_records_the_work_on_his_task_and_other_forms_keep_it
     .fetch_all(&ctx.pool)
     .await
     .unwrap();
-    assert_eq!(audited.len(), 3, "{audited:?}");
+    assert_eq!(audited.len(), 6, "{audited:?}");
     assert_eq!(audited[1]["previous_spent_minutes"], 135, "{audited:?}");
     assert!(audited[1]["spent_minutes"].is_null(), "{audited:?}");
     assert_eq!(audited[1]["work_summary_changed"], true, "{audited:?}");

@@ -18,7 +18,7 @@ import {
   validateConciergeExpenseReceiptFile,
 } from "./expense-receipt-model";
 import type { ConciergeTask } from "./model";
-import { getMyExpenses } from "./my-expenses-api";
+import { availableAdvance, getMyExpenses } from "./my-expenses-api";
 import {
   PAID_BY_OPTIONS,
   choiceActiveClass,
@@ -89,11 +89,11 @@ export function useOwnReceipt({ active, patientId, workDay, lang, disabled }: {
   const [gross, setGross] = useState("");
   const [vendor, setVendor] = useState("");
   const [vatRate, setVatRate] = useState<QuickExpenseVatRate>("19");
-  const [paidBy, setPaidBy] = useState<PaidBy>("submitter");
-  const [balance, setBalance] = useState<string | null>(null);
+  const [paidBy, setPaidBy] = useState<PaidBy>("agency");
+  const [advanceLeft, setAdvanceLeft] = useState(0);
   const [orders, setOrders] = useState<Order[]>([]);
   const [orderId, setOrderId] = useState("");
-  const [suggestion, setSuggestion] = useState<BillingSuggestion | null>(null);
+  const [suggestion, setSuggestion] = useState<BillingSuggestion | null>("patient");
   const [pickedDate, setPickedDate] = useState<string | null>(null);
   const receiptDate = pickedDate ?? receiptDateOf(workDay, appDateKey());
   const started = Boolean(file) || documentMissing || Boolean(gross.trim());
@@ -109,19 +109,19 @@ export function useOwnReceipt({ active, patientId, workDay, lang, disabled }: {
     setGross("");
     setVendor("");
     setVatRate("19");
-    setPaidBy("submitter");
-    setBalance(null);
+    setPaidBy("agency");
+    setAdvanceLeft(0);
     setOrders([]);
     setOrderId("");
     setPickedDate(null);
-    setSuggestion(null);
+    setSuggestion("patient");
     let cancelled = false;
     // Whoever has GMED's money in his hands usually pays with it.
     void getMyExpenses().catch(() => null).then((response) => {
-      const advance = response?.advances?.find((row) => row.currency === "EUR");
-      if (cancelled || !advance) return;
-      setBalance(advance.balance);
-      if (Number(advance.balance) > 0 && !paidTouchedRef.current) setPaidBy("advance");
+      const left = availableAdvance(response?.advances?.find((row) => row.currency === "EUR"));
+      if (cancelled || left === 0) return;
+      setAdvanceLeft(left);
+      if (!paidTouchedRef.current) setPaidBy("advance");
     });
     return () => { cancelled = true; };
   }, [active]);
@@ -240,13 +240,13 @@ export function useOwnReceipt({ active, patientId, workDay, lang, disabled }: {
               </ConciergeField>
             </div>
             <Choices label={labels.paidBy} className="grid-cols-2">
-              {balance !== null ? (
-                <Choice active={paidBy === "advance"} disabled={disabled} className="col-span-2 flex-wrap gap-x-2" onClick={() => { paidTouchedRef.current = true; setPaidBy("advance"); }}>
-                  {labels.paidAdvance} <span className="money">{formatMoneyAmount(balance, "EUR")}</span>
+              {advanceLeft > 0 ? (
+                <Choice active={paidBy === "advance"} disabled={disabled} className="flex-wrap gap-x-2" onClick={() => { paidTouchedRef.current = true; setPaidBy("advance"); }}>
+                  {labels.paidAdvance} <span className="money">{formatMoneyAmount(advanceLeft, "EUR")}</span>
                 </Choice>
               ) : null}
               {PAID_BY_OPTIONS.map((option) => (
-                <Choice key={option.value} active={paidBy === option.value} disabled={disabled} onClick={() => { paidTouchedRef.current = true; setPaidBy(option.value); }}>{labels[option.label]}</Choice>
+                <Choice key={option.value} active={paidBy === option.value} disabled={disabled} className={option.value === "agency" && advanceLeft === 0 ? "col-span-2" : undefined} onClick={() => { paidTouchedRef.current = true; setPaidBy(option.value); }}>{labels[option.label]}</Choice>
               ))}
             </Choices>
             {paidBy === "patient" ? null : <BillingSuggestionChoice value={suggestion} lang={lang} disabled={disabled} onChange={setSuggestion} />}

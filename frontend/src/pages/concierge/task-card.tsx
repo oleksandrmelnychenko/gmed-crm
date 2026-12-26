@@ -192,9 +192,8 @@ export function TaskCard({
   }
   if (canModify && archived) {
     items.push({ key: "restore", label: labels.restore, icon: <ArchiveRestore />, disabled: busy, onSelect: () => onRestore(task) });
-  } else if (canModify && terminal) {
-    items.push({ key: "archive", label: labels.archive, icon: <Archive />, disabled: busy, onSelect: () => onArchive(task) });
   }
+  const archivable = canModify && terminal && !archived;
   if (!archived && canDelete) {
     items.push({ key: "delete", label: labels.delete, icon: <Trash2 />, disabled: busy, className: "text-destructive [&_svg]:text-destructive", onSelect: () => onDelete(task) });
   }
@@ -272,11 +271,16 @@ export function TaskCard({
           </button>
         ) : null}
       </div>
-      {next || (showReceipt && receiptButton) || row ? (
+      {next || archivable || (showReceipt && receiptButton) || row ? (
         <div className={cn("mt-3 flex items-center gap-2", row && "sm:mt-0 sm:shrink-0")}>
           {next && NextIcon ? (
             <Button type="button" size="sm" variant="outline" className={cn("h-8 text-xs pointer-coarse:h-11", !row && "flex-1")} disabled={busy} onClick={() => onStatusChange(task, next)}>
               <NextIcon />{nextLabel}
+            </Button>
+          ) : null}
+          {archivable ? (
+            <Button type="button" size="sm" variant="outline" className={cn("h-8 text-xs pointer-coarse:h-11", !row && "flex-1")} disabled={busy} data-testid="task-archive" onClick={() => onArchive(task)}>
+              <Archive />{labels.archive}
             </Button>
           ) : null}
           {showReceipt && receiptButton ? (

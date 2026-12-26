@@ -281,6 +281,46 @@ async fn lock_replaced_receipt(
     })
 }
 
+/// With the new receipt counted, the concierge has not spent more of GMED's
+/// money than he holds: the difference would be his own.
+async fn ensure_advance_covers_receipts<D: ConciergeExpensesDeps>(
+    transaction: &mut Transaction<'_, Postgres>,
+    concierge: Uuid,
+    currency: &str,
+    deps: &D,
+) -> Result<(), Response> {
+    let failed = |error: sqlx::Error| {
+        tracing::error!(error = %error, concierge = %concierge, "check advance of a receipt");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to submit expense",
+        )
+    };
+    // The lock a handover, a return and another receipt take as well.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(concierge)
+        .execute(&mut **transaction)
+        .await
+        .map_err(failed)?;
+    let covered: Option<bool> = sqlx::query_scalar(
+        r#"SELECT balance - pending >= 0 FROM concierge_advance_balances
+           WHERE concierge_user_id = $1 AND currency = $2"#,
+    )
+    .bind(concierge)
+    .bind(currency)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(failed)?;
+    if covered == Some(true) {
+        return Ok(());
+    }
+    Err(deps.coded_err(
+        StatusCode::CONFLICT,
+        "advance_exceeded",
+        "The receipt is higher than the GMED money in hand",
+    ))
+}
+
 pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
     state: AppState,
     auth: AuthUser,
@@ -372,11 +412,16 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
         Some(value) => value,
         None => return err(StatusCode::UNPROCESSABLE_ENTITY, "currency is required"),
     };
-    // "submitter": the concierge paid out of his own pocket. For the books
-    // it is a GMED-paid expense, the reimbursement being the payment.
-    // "advance" is the same with money GMED gave him beforehand.
+    // Nobody pays for GMED with his own money (owner 2026-12-26): there is no
+    // reimbursement. "advance" is GMED's money handed to the concierge.
     let (paid_by, paid_by_submitter, from_advance) = match input.paid_by.take() {
-        Some(value) if value == "submitter" => ("agency".to_string(), true, false),
+        Some(value) if value == "submitter" => {
+            return deps.coded_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "own_money_not_accepted",
+                "Expenses are paid with GMED money only",
+            );
+        }
         Some(value) if value == "advance" && auth.role == Role::Concierge => {
             ("agency".to_string(), true, true)
         }
@@ -386,7 +431,7 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
         _ => {
             return err(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "paid_by must be patient, agency, submitter, unpaid, or (for a concierge) advance",
+                "paid_by must be patient, agency, unpaid, or (for a concierge) advance",
             );
         }
     };
@@ -898,6 +943,15 @@ pub(super) async fn submit_expense_for_scope<D: ConciergeExpensesDeps>(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to submit expense",
         );
+    }
+    if from_advance
+        && let Err(response) =
+            ensure_advance_covers_receipts(&mut transaction, auth.user_id, &currency, &deps).await
+    {
+        if let Some(storage_key) = stored_blob_key.as_deref() {
+            deps.remove_document_blob(storage_key).await;
+        }
+        return response;
     }
     let notification_deliveries = match insert_finance_review_notifications(
         &mut transaction,

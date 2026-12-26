@@ -106,6 +106,14 @@ const EXPENSE_SUBMIT_ERRORS: Record<string, Record<Lang, string>> = {
     de: "Der Beleg wurde bereits geprüft und kann nicht mehr geändert werden.",
     ru: "Чек уже проверен, изменить его нельзя.",
   },
+  own_money_not_accepted: {
+    de: "Ausgaben werden nur mit Geld von GMED bezahlt. Bitte eine andere Zahlungsart wählen.",
+    ru: "Расходы оплачиваются только деньгами GMED. Выберите другой способ оплаты.",
+  },
+  advance_exceeded: {
+    de: "Der Betrag ist höher als das GMED-Geld in Ihrer Hand.",
+    ru: "Сумма больше, чем у вас на руках от GMED.",
+  },
   concierge_expense_duplicate_receipt: {
     de: "Dieser Beleg wurde für diese Aufgabe oder Concierge-Leistung bereits eingereicht.",
     ru: "Этот чек уже отправлен по этой задаче или услуге Concierge.",
@@ -159,7 +167,7 @@ export function expenseHeading(
   return { title: title || item.vendor, detail: null };
 }
 
-/** Who paid, as the form offers it: the books keep an own-pocket receipt as paid by GMED. */
+/** Who paid: the books keep an own-pocket receipt as paid by GMED. */
 export function expensePayerOf(item: Pick<ConciergeExpenseItem, "paid_by" | "paid_by_submitter" | "from_advance">): ConciergeExpensePayer {
   if (item.from_advance) return "advance";
   return item.paid_by_submitter ? "submitter" : item.paid_by;
@@ -196,8 +204,10 @@ export type ConciergeExpenseMappedOrder = {
   mapped_leistung: ConciergeExpenseMappedService | null;
 };
 
-/** Who paid as the form asks it: "submitter" from his own pocket, "advance" from GMED's money in his hands. */
-export type ConciergeExpensePayer = ConciergeExpensePaidBy | "submitter" | "advance";
+/** Who paid, as the form offers it: "advance" is GMED's money in his hands. */
+export type ConciergeExpensePayerChoice = ConciergeExpensePaidBy | "advance";
+/** Older receipts also name the person who paid with his own money. */
+export type ConciergeExpensePayer = ConciergeExpensePayerChoice | "submitter";
 
 export type ConciergeExpenseContext = {
   patient: {
@@ -249,7 +259,7 @@ export type ConciergeExpenseSubmitInput = {
   amountVat: string;
   amountGross: string;
   currency: string;
-  paidBy: ConciergeExpensePayer;
+  paidBy: ConciergeExpensePayerChoice;
   /** Who should bear the cost in the author's view; Billing decides. */
   billingSuggestion?: BillingSuggestion | null;
   serviceDelivered: boolean;

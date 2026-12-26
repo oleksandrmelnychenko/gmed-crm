@@ -1,4 +1,4 @@
-import { formatAppDateTime } from "@/lib/app-time-zone";
+import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
 
@@ -46,6 +46,9 @@ const copy = {
     fromOrder: "aus der Auftrags-Checkliste",
     serviceType: "Art der Leistung",
     workDone: "Was erledigt wurde",
+    workDate: "Wann erledigt",
+    workFrom: "Von (Uhrzeit)",
+    workTo: "Bis (Uhrzeit)",
     spentTime: "Aufgewendete Zeit",
     mileage: "Kilometer",
     km: "km",
@@ -66,6 +69,9 @@ const copy = {
     fromOrder: "из чек-листа заказа",
     serviceType: "Тип услуги",
     workDone: "Что сделано",
+    workDate: "Когда сделано",
+    workFrom: "С",
+    workTo: "До",
     spentTime: "Затрачено времени",
     mileage: "Километраж",
     km: "км",
@@ -136,6 +142,9 @@ function workLogMoves(payload: Record<string, unknown>, lang: Lang): string | nu
     return type ? conciergeTaskServiceTypeLabel(type, lang) : text(value);
   });
   move("work_summary", labels.workDone, (value) => (text(value) ? `«${text(value)}»` : null));
+  move("work_date", labels.workDate, (value) => (text(value) ? formatAppDate(String(value)) || String(value) : null));
+  move("work_from", labels.workFrom, text);
+  move("work_to", labels.workTo, text);
   move("spent_minutes", labels.spentTime, (value) => (typeof value === "number" ? formatSpentMinutes(value, lang) : null));
   move("mileage_km", labels.mileage, (value) => (typeof value === "number" ? `${value} ${labels.km}` : null));
   return parts.length > 0 ? parts.join(" · ") : null;

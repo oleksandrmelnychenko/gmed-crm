@@ -25,6 +25,7 @@ import {
   type MyExpenseItem,
   type MyExpenseTotals,
   type MyExpensesResponse,
+  hasOwnMoneyReceipts,
 } from "./my-expenses-api";
 
 const copy = {
@@ -322,6 +323,7 @@ export function MyExpensesPanel({
   const [filter, setFilter] = useState<MyExpenseFilter>("all");
   const [month, setMonth] = useState("");
   const allItems = data?.items ?? [];
+  const ownMoney = hasOwnMoneyReceipts(allItems);
   const filtered = !orderId && (filter !== "all" || month !== "");
   const items = orderId ? myExpensesOfOrder(allItems, orderId, patientId) : filterMyExpenses(allItems, filter, month);
   const foundSums = new Map<string, number>();
@@ -335,34 +337,16 @@ export function MyExpensesPanel({
       {!orderId && data?.advances?.length ? (
         <AdvanceStrip advances={data.advances} moves={data.advance_moves ?? []} labels={labels} />
       ) : null}
-      <div className={cn("flex items-stretch", orderId && "hidden")}>
-        <div className="min-w-0 flex-1">
-          <TotalsStrip totals={data?.totals ?? []} labels={labels} />
-        </div>
-        <div className="flex shrink-0 items-center border-b border-l border-border/60 px-1.5">
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            className="size-8"
-            aria-label={labels.refresh}
-            title={labels.refresh}
-            disabled={loading}
-            onClick={() => void load()}
-          >
-            {loading ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
-          </Button>
-        </div>
-      </div>
+      {!orderId && ownMoney ? <TotalsStrip totals={data?.totals ?? []} labels={labels} /> : null}
       {failed ? (
         <p role="alert" className="border-b border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
           {labels.loadFailed}
         </p>
       ) : null}
-      {!orderId && allItems.length > 0 ? (
+      {!orderId ? (
         <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-2 py-1.5" data-testid="my-expenses-filters">
           <div role="group" aria-label={labels.state} className="flex flex-wrap gap-1">
-            {(["all", "pending_review", "notReimbursed", "reimbursed", "declined"] as const).map((value) => (
+            {(["all", "pending_review", ...(ownMoney ? ["notReimbursed", "reimbursed"] as const : ["posted"] as const), "declined"] as const).map((value) => (
               <Button key={value} type="button" size="sm" variant="ghost" className="h-8 rounded-md text-xs pointer-coarse:h-10" data-workspace-tab aria-pressed={filter === value} onClick={() => setFilter(value)}>{labels[value]}</Button>
             ))}
           </div>
@@ -373,6 +357,18 @@ export function MyExpensesPanel({
             onValueChange={(value) => setMonth(value === "all" ? "" : value)}
             options={[{ value: "all", label: labels.allMonths }, ...myExpenseMonths(allItems).map((value) => ({ value, label: `${value.slice(5)}.${value.slice(0, 4)}` }))]}
           />
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="size-8 pointer-coarse:size-10"
+            aria-label={labels.refresh}
+            title={labels.refresh}
+            disabled={loading}
+            onClick={() => void load()}
+          >
+            {loading ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
+          </Button>
           {filtered ? (
             <p className="w-full px-1 text-xs text-muted-foreground" data-testid="my-expenses-found">
               {labels.found}: {items.length}
