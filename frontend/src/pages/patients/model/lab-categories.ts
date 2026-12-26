@@ -186,7 +186,7 @@ export function labCategoryOf(
   return { key: `panel:${text}`, rank: labCategoryRank(panel), label: panel, own: false };
 }
 
-/** One unit whatever way it is written: spaces, capitals and the two signs for micro do not count. */
+/** One unit whatever way it is written: spaces, capitals and the signs for micro (µ, μ, u) do not count. */
 export function labUnitKey(unit: string | null | undefined): string {
-  return (unit ?? "").replace(/\s+/g, "").replace(/\u03bc/g, "\u00b5").toLowerCase();
+  return (unit ?? "").replace(/\s+/g, "").toLowerCase().replace(/\u03bc/g, "\u00b5").replace(/^u(?=g|mol|l)/, "\u00b5");
 }

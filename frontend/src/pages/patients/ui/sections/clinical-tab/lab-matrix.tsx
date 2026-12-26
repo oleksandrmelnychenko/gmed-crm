@@ -9,7 +9,7 @@ import type { PatientLabResult } from "../../../model/detail-resource-types";
 import { PARAMETER_WORDS, uiLang, type Bilingual } from "./helpers";
 import { isAbnormal, type LabChange, type LabMatrix as Matrix, type LabMatrixRow } from "./lab-matrix-model";
 
-const NAME_CELL = "sticky left-0 z-10 w-[190px] min-w-[190px] border-r border-border/60 bg-card px-3 sm:w-[320px] sm:min-w-[320px]";
+const NAME_CELL = "sticky left-0 z-10 w-[190px] min-w-[190px] max-w-[190px] border-r border-border/60 bg-card px-3 sm:w-[320px] sm:min-w-[320px] sm:max-w-[320px]";
 
 function flagWord(result: PatientLabResult, tx: Bilingual) {
   if (result.abnormal_flag === "low") return tx("Ниже нормы", "Unter der Norm");
@@ -138,7 +138,7 @@ export function LabMatrix({ matrix, tx, closedPanels, onClosedPanelsChange, rend
                             <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
                             <span className="min-w-0">
                               <span className="block truncate font-medium text-foreground" title={row.name}>{row.name}</span>
-                              <span className="block truncate text-[11px] text-muted-foreground">
+                              <span className="block truncate text-[11px] text-muted-foreground" title={row.latest.reference_text?.trim() || undefined}>
                                 {[unit, row.latest.reference_text?.trim()].filter(Boolean).join(" · ") || "—"}
                               </span>
                             </span>

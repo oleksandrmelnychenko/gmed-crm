@@ -68,6 +68,7 @@ describe("lab matrix", () => {
     const count = (...units: (string | null)[]) => buildLabMatrix(units.map((unit, index) => result("DHEA", `2026-06-1${index + 1}`, 5, { unit }))).rowCount;
     expect(count("\u00b5g/dl", "\u00b5mol/l")).toBe(2);
     expect(count("\u00b5g/dl", "\u03bcg / dL")).toBe(1);
+    expect(count("\u00b5g/L", "ug/l")).toBe(1);
     expect(count("mg/dl", null)).toBe(1);
     expect(count("mg/dl", null, "mmol/l")).toBe(3);
   });
