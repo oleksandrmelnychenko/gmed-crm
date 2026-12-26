@@ -7,7 +7,16 @@
     "Betal-Globulin": "Beta1-Globulin",
     "Betal-Globulin %": "Beta1-Globulin %",
     "Kreatinin Jaffe": "Kreatinin Jaffé",
-    "glomerulßre Filtration": "glomeruläre Filtration"
+    "glomerulßre Filtration": "glomeruläre Filtration",
+    "Easinophils (EOS #)": "Eosinophils (EOS #)",
+    "Eosinophil (EOS %)": "Eosinophils (EOS %)",
+    "Transferin": "Transferrin",
+    "Low Density Lipoproteids": "Low Density Lipoproteins",
+    "Serum Iron Fe": "Serum Iron",
+    "Hemoglobin A1c %HbA1c": "HbA1c %",
+    "Total Creatine Kinese CK": "Total Creatine Kinase CK",
+    "Alkaline Photosphatase ALP": "Alkaline Phosphatase ALP",
+    "Gamma-GlutamilTransferase GGT": "Gamma-Glutamyltransferase GGT"
   },
   "section_aliases": {
     "diagnosis": [

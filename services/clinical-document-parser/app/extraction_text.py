@@ -171,6 +171,7 @@ def _layout_text_with_stream_numbers(layout_text: str, stream_text: str) -> str 
         if (
             stream_line is not None
             and _numeric_token_counts(line) != _numeric_token_counts(stream_line)
+            and not _glues_columns(line, stream_line)
         ):
             indent = line[: len(line) - len(line.lstrip())]
             line = indent + stream_line
@@ -190,7 +191,10 @@ def _layout_text_with_stream_numbers(layout_text: str, stream_text: str) -> str 
     for line in repaired_lines:
         matches = list(_NUMERIC_TOKEN_RE.finditer(line))
         for left, right in zip(matches, matches[1:]):
-            if line[left.end() : right.start()].strip():
+            gap = line[left.end() : right.start()]
+            # Kerning leaves a space or two; more lie between two columns, even
+            # when both hold the same number ('4.8     4.8').
+            if gap.strip() or len(gap) > 2:
                 continue
             joined = left.group() + right.group()
             if any(joined in token for token in stream_only):
@@ -200,6 +204,22 @@ def _layout_text_with_stream_numbers(layout_text: str, stream_text: str) -> str 
         if not _is_concatenation_of(token, layout_counts - stream_counts):
             return None
     return repaired
+
+
+def _glues_columns(line: str, stream_line: str) -> bool:
+    """Whether the stream runs the numbers of two separate columns together."""
+
+    words = line.split()
+    if sum(len(word) == 1 for word in words) * 2 > len(words):
+        # 'T e l . :  0  3  0' is spaced letter by letter, not in columns.
+        return False
+    matches = list(_NUMERIC_TOKEN_RE.finditer(line))
+    return any(
+        len(gap := line[left.end() : right.start()]) > 2
+        and not gap.strip()
+        and left.group() + right.group() in stream_line
+        for left, right in zip(matches, matches[1:])
+    )
 
 
 def _is_concatenation_of(token: str, parts: Counter[str]) -> bool:

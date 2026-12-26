@@ -19,6 +19,8 @@ from .english_sections import (
     prose_paragraphs,
     therapy_recommendation_rows,
 )
+from .biomarker_sheet import biomarker_sheet_candidates
+from .normwert_sheet import normwert_sheet_candidates
 from .parser_common import (
     CONFIDENCE_BASE,
     CONFIDENCE_SIGNALS,
@@ -240,14 +242,21 @@ def parse_clinical_text(text: str) -> ParseDraft:
     document_type = _detect_document_type(clean)
     sections = _split_sections(layout, preserve_paragraphs=language == "en")
     admission_date, discharge_date = _document_stay_dates(clean)
-    history_candidates, remaining_layout, history_warnings = _history_laboratory_candidates(layout)
-    if remaining_layout != layout:
+    biomarker_candidates, layout_without_sheets = biomarker_sheet_candidates(layout)
+    normwert_candidates, layout_without_sheets = normwert_sheet_candidates(layout_without_sheets)
+    if biomarker_candidates or normwert_candidates:
+        document_type = "laboratory_report"
+        sections = _split_sections(layout_without_sheets, preserve_paragraphs=language == "en")
+    history_candidates, remaining_layout, history_warnings = _history_laboratory_candidates(layout_without_sheets)
+    if remaining_layout != layout_without_sheets:
         document_type = "laboratory_report"
     candidates: list[ClinicalCandidate] = _vital_candidates(
         sections,
         document_text=clean,
         admission_date=admission_date,
     )
+    candidates.extend(biomarker_candidates)
+    candidates.extend(normwert_candidates)
     candidates.extend(history_candidates)
     candidates.extend(
         _laboratory_candidates(
