@@ -893,6 +893,7 @@ export interface InvoicesCreateCounterpartyInvoiceRequest {
   notes?: string | null;
   internal_note?: string | null;
   related_order_id?: string | null;
+  payment_received?: InvoicesReceivedPaymentInput | null;
   line_items: InvoicesCounterpartyLineItemInput[];
 }
 
