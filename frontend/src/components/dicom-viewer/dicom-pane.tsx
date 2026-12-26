@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { Camera, Contrast, Crosshair, LoaderCircle, Maximize, Move, Pause, Play, RotateCcw, RotateCw, Ruler, TriangleRight, SunMedium, Trash2, TrianglesCenterlineDashedVertical, ZoomIn, ZoomOut } from "lucide-react";
+import { Camera, CircleOff, Contrast, Crosshair, LoaderCircle, Maximize, Move, Pause, Play, RotateCcw, RotateCw, Ruler, TriangleRight, SunMedium, Trash2, TrianglesCenterlineDashedVertical, ZoomIn, ZoomOut } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { downloadBlob } from "@/lib/api";
@@ -314,7 +314,7 @@ export function DicomPane({
   /** What the chosen window shows, for the ones beside it. */
   other: ShownImage | null;
   place: Place | null;
-  onPlace: (place: Place) => void;
+  onPlace: (place: Place | null) => void;
   onPrimaryTool: (tool: PrimaryTool) => void;
   onActivate: () => void;
   onShown: (shown: ShownImage) => void;
@@ -792,6 +792,11 @@ export function DicomPane({
           <span className="max-sm:hidden">{label}</span>
         </Button>
       ))}
+      {compared && place ? (
+        <Button type="button" size="icon-sm" variant="outline" className="max-sm:h-10 max-sm:w-full pointer-coarse:size-10" aria-label={text.removePoint} title={text.removePoint} data-testid="dicom-remove-point" onClick={() => onPlace(null)}>
+          <CircleOff className="size-4" aria-hidden />
+        </Button>
+      ) : null}
       {lineCount > 0 ? (
         <Button type="button" size="icon-sm" variant="outline" className="max-sm:h-10 max-sm:w-full pointer-coarse:size-10" aria-label={text.removeLine} title={text.removeLine} onClick={removeLine}>
           <Trash2 className="size-4" aria-hidden />
@@ -895,6 +900,9 @@ export function DicomPane({
               } else if ((event.key === "Delete" || event.key === "Backspace") && lineCount > 0) {
                 event.preventDefault();
                 removeLine();
+              } else if ((event.key === "Delete" || event.key === "Backspace") && compared && place) {
+                event.preventDefault();
+                onPlace(null);
               } else if (event.key === "0") {
                 event.preventDefault();
                 fit();

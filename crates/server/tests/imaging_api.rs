@@ -340,7 +340,14 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{role} upload");
-        for action in ["patient-visibility", "delete"] {
+        for action in [
+            "patient-visibility",
+            "delete",
+            "trash",
+            "restore",
+            "compress",
+            "decompress",
+        ] {
             let (status, _) = send(
                 &app,
                 "POST",
@@ -411,6 +418,246 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Packing the files saves space and changes nothing the viewer gets.
+    let disk_path = format!("uploads/documents/imaging/{storage_key}");
+    let size_before = std::fs::metadata(&disk_path).unwrap().len();
+    sqlx::query("UPDATE imaging_studies SET compression_state = 'running' WHERE id = $1")
+        .bind(Uuid::parse_str(&study_id).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, _) = send(
+        &app,
+        "POST",
+        &format!("{detail_path}/delete"),
+        &ceo,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "no delete under a packing run"
+    );
+    sqlx::query("UPDATE imaging_studies SET compression_state = NULL WHERE id = $1")
+        .bind(Uuid::parse_str(&study_id).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    // A file that cannot be read keeps its place: packing leaves it alone and the
+    // study stays open for another run.
+    let (broken_id, broken_key): (Uuid, String) = sqlx::query_as(
+        "SELECT id, storage_key FROM imaging_instances WHERE study_id = $1 AND storage_key <> $2 LIMIT 1",
+    )
+    .bind(Uuid::parse_str(&study_id).unwrap())
+    .bind(&storage_key)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let broken_path = format!("uploads/documents/imaging/{broken_key}");
+    let intact = std::fs::read(&broken_path).unwrap();
+    std::fs::write(&broken_path, &intact[..intact.len() / 2]).unwrap();
+    let (status, _) = send(
+        &app,
+        "POST",
+        &format!("{detail_path}/compress"),
+        &ceo,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    support::wait_until("the first packing run ends", || {
+        let pool = pool.clone();
+        let study_id = Uuid::parse_str(&study_id).unwrap();
+        async move {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT compression_state IS NULL AND compressed_at IS NOT NULL FROM imaging_studies WHERE id = $1",
+            )
+            .bind(study_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap_or(false)
+        }
+    })
+    .await;
+    assert_eq!(
+        std::fs::read(&broken_path).unwrap().len(),
+        intact.len() / 2,
+        "a file that failed to pack is left as it was"
+    );
+    let untouched: Option<i64> =
+        sqlx::query_scalar("SELECT stored_size FROM imaging_instances WHERE id = $1")
+            .bind(broken_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(untouched, None);
+    std::fs::write(&broken_path, &intact).unwrap();
+
+    let (status, started) = send_json(
+        &app,
+        "POST",
+        &format!("{detail_path}/compress"),
+        &ceo,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    support::wait_until("the study is packed", || {
+        let pool = pool.clone();
+        let study_id = Uuid::parse_str(&study_id).unwrap();
+        async move {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT compression_state = 'done' FROM imaging_studies WHERE id = $1",
+            )
+            .bind(study_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap_or(false)
+        }
+    })
+    .await;
+    let size_after = std::fs::metadata(&disk_path).unwrap().len();
+    assert!(
+        size_after < size_before,
+        "packed file is smaller: {size_after} < {size_before}"
+    );
+    assert!(
+        std::fs::read(&disk_path).unwrap().starts_with(b"GMEDENC"),
+        "packed file stays sealed"
+    );
+    let (total, stored): (i64, i64) =
+        sqlx::query_as("SELECT total_bytes, stored_bytes FROM imaging_studies WHERE id = $1")
+            .bind(Uuid::parse_str(&study_id).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(stored < total, "{stored} < {total}");
+    let (status, bytes) = send(&app, "GET", &file_path, &ceo, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, first, "a packed image comes back unchanged");
+    // In the archive the study shows its weight and is not opened until unpacked.
+    let (status, refused) = send_json(&app, "GET", &detail_path, &ceo, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"], "imaging_study_archived");
+    let (status, refused) = send_json(
+        &app,
+        "GET",
+        &format!("/api/v1/me/imaging/studies/{study_id}"),
+        &patient,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let (_, own) = send_json(&app, "GET", "/api/v1/me/imaging/studies", &patient, None).await;
+    assert_eq!(own["items"][0]["archived"], true);
+    let (status, _) = send(
+        &app,
+        "POST",
+        &format!("{detail_path}/decompress"),
+        &ceo,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    support::wait_until("the study is unpacked", || {
+        let pool = pool.clone();
+        let study_id = Uuid::parse_str(&study_id).unwrap();
+        async move {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT compression_state IS NULL AND stored_bytes IS NULL FROM imaging_studies WHERE id = $1",
+            )
+            .bind(study_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap_or(false)
+        }
+    })
+    .await;
+    assert_eq!(
+        std::fs::metadata(&disk_path).unwrap().len(),
+        size_before,
+        "unpacked file is as large as before"
+    );
+    let (status, bytes) = send(&app, "GET", &file_path, &ceo, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, first, "an unpacked image is the original");
+    let (status, _) = send(&app, "GET", &detail_path, &ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "an unpacked study opens again");
+
+    // In the trash the study is hidden from everybody, its files stay; it can be put back.
+    let (status, trashed) = send_json(
+        &app,
+        "POST",
+        &format!("{detail_path}/trash"),
+        &ceo,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{trashed}");
+    assert!(std::path::Path::new(&disk_path).exists());
+    let (_, kept) = send_json(&app, "GET", &format!("{base}/studies"), &ceo, None).await;
+    assert_eq!(kept["count"], 0);
+    let (_, in_trash) = send_json(
+        &app,
+        "GET",
+        &format!("{base}/studies?trash=true"),
+        &ceo,
+        None,
+    )
+    .await;
+    assert_eq!(in_trash["count"], 1);
+    assert!(in_trash["items"][0]["deleted_at"].is_string());
+    let (_, own) = send_json(&app, "GET", "/api/v1/me/imaging/studies", &patient, None).await;
+    assert_eq!(
+        own["count"], 0,
+        "the patient no longer sees a trashed study"
+    );
+    for (who, token) in [("ceo", &ceo), ("patient", &patient)] {
+        let (status, _) = send(&app, "GET", &file_path, token, None).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "{who} image of a trashed study"
+        );
+    }
+    let (status, _) = send(&app, "GET", &detail_path, &ceo, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/me/imaging/studies/{study_id}"),
+        &patient,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, restored) = send_json(
+        &app,
+        "POST",
+        &format!("{detail_path}/restore"),
+        &ceo,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    let (_, own) = send_json(&app, "GET", "/api/v1/me/imaging/studies", &patient, None).await;
+    assert_eq!(own["count"], 1);
+    let (status, bytes) = send(&app, "GET", &file_path, &patient, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, first);
+    let trash_events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE entity_id = $1 AND action IN ('imaging_study_trashed', 'imaging_study_restored', 'imaging_study_compressed', 'imaging_study_decompressed')",
+    )
+    .bind(Uuid::parse_str(&study_id).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        trash_events, 5,
+        "two packing runs, unpacking, trash, restore"
+    );
 
     // Deleting the study removes its files from disk.
     let (status, deleted) = send_json(
@@ -519,7 +766,14 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // The patient's cabinet has no release or delete action on the staff routes.
-    for action in ["patient-visibility", "delete"] {
+    for action in [
+        "patient-visibility",
+        "delete",
+        "trash",
+        "restore",
+        "compress",
+        "decompress",
+    ] {
         let (status, _) = send(
             &app,
             "POST",

@@ -27,6 +27,13 @@ export interface ImagingStudy {
   created_at: string;
   patient_visible?: boolean;
   uploaded_by_name?: string | null;
+  /** What the files take on disk once packed; null while stored as uploaded. */
+  stored_bytes?: number | null;
+  compression_state?: "running" | "done" | "unpacking" | null;
+  /** In the archive (or on the way in or out): not opened until unpacked. */
+  archived?: boolean;
+  /** Set while the study lies in the trash. */
+  deleted_at?: string | null;
 }
 
 export interface ImagingSeries {
@@ -65,8 +72,8 @@ function base(scope: ImagingScope) {
     : "/me/imaging";
 }
 
-export async function fetchImagingStudies(scope: ImagingScope, signal?: AbortSignal) {
-  const result = await apiFetch<{ items: ImagingStudy[] }>(`${base(scope)}/studies`, {
+export async function fetchImagingStudies(scope: ImagingScope, signal?: AbortSignal, trash = false) {
+  const result = await apiFetch<{ items: ImagingStudy[] }>(`${base(scope)}/studies${trash ? "?trash=true" : ""}`, {
     signal,
     forceFresh: true,
   });
@@ -87,11 +94,34 @@ export function setImagingStudyPatientVisible(patientId: string, studyId: string
   );
 }
 
-export function deleteImagingStudy(patientId: string, studyId: string) {
-  return apiFetch<{ deleted: boolean }>(
-    `/patients/${encodeURIComponent(patientId)}/imaging/studies/${encodeURIComponent(studyId)}/delete`,
+function studyAction<T>(patientId: string, studyId: string, action: string) {
+  return apiFetch<T>(
+    `/patients/${encodeURIComponent(patientId)}/imaging/studies/${encodeURIComponent(studyId)}/${action}`,
     { method: "POST", body: JSON.stringify({}) },
   );
+}
+
+/** For good: the files are removed. */
+export function deleteImagingStudy(patientId: string, studyId: string) {
+  return studyAction<{ deleted: boolean }>(patientId, studyId, "delete");
+}
+
+export function trashImagingStudy(patientId: string, studyId: string) {
+  return studyAction<{ in_trash: boolean }>(patientId, studyId, "trash");
+}
+
+export function restoreImagingStudy(patientId: string, studyId: string) {
+  return studyAction<{ in_trash: boolean }>(patientId, studyId, "restore");
+}
+
+/** Takes the study out of the archive again; runs on the server after the answer. */
+export function decompressImagingStudy(patientId: string, studyId: string) {
+  return studyAction<{ compression_state: "unpacking" }>(patientId, studyId, "decompress");
+}
+
+/** Packs the stored files without loss; runs on the server after the answer. */
+export function compressImagingStudy(patientId: string, studyId: string) {
+  return studyAction<{ compression_state: "running" }>(patientId, studyId, "compress");
 }
 
 export function imagingInstanceUrl(instanceId: string) {

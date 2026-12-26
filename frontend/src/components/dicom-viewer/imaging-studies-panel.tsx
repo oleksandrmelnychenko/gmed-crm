@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Download, FolderOpen, LoaderCircle, ScanLine, Trash2, Upload } from "lucide-react";
+import { ArchiveRestore, Download, FileArchive, PackageOpen, FolderOpen, LoaderCircle, ScanLine, Trash2, Upload } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,12 +18,16 @@ import type { DicomViewerSeries, DicomViewerText } from "./dicom-stack-viewer";
 import { buildStudyArchive } from "./study-archive";
 import { seriesOfStudy } from "./viewer-series";
 import {
+  compressImagingStudy,
+  decompressImagingStudy,
   deleteImagingStudy,
   fetchImagingStudies,
   fetchImagingStudy,
   imagingInstanceUrl,
   imagingRequestHeaders,
+  restoreImagingStudy,
   setImagingStudyPatientVisible,
+  trashImagingStudy,
   uploadImagingFiles,
   type ImagingScope,
   type ImagingStudy,
@@ -66,6 +70,20 @@ export interface ImagingPanelText {
   removeConfirm: string;
   removing: string;
   removeFailed: string;
+  trash: string;
+  trashEmpty: string;
+  toTrash: string;
+  trashFailed: string;
+  restore: string;
+  restoreFailed: string;
+  compress: string;
+  compressing: string;
+  compressFailed: string;
+  compressedFrom: string;
+  archived: string;
+  decompress: string;
+  decompressing: string;
+  decompressFailed: string;
   birthDateTitle: string;
   birthDateOnDisc: string;
   birthDateContinue: string;
@@ -121,6 +139,10 @@ export function ImagingStudiesPanel({
     [patientId],
   );
   const [studies, setStudies] = useState<ImagingStudy[]>([]);
+  const [trashed, setTrashed] = useState<ImagingStudy[]>([]);
+  const [trashView, setTrashView] = useState(false);
+  const [busyStudyId, setBusyStudyId] = useState<string | null>(null);
+  const withTrash = Boolean(patientId) && canManage;
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -143,9 +165,13 @@ export function ImagingStudiesPanel({
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchImagingStudies(scope, controller.signal)
-      .then((items) => {
+    Promise.all([
+      fetchImagingStudies(scope, controller.signal),
+      withTrash ? fetchImagingStudies(scope, controller.signal, true) : Promise.resolve([]),
+    ])
+      .then(([items, inTrash]) => {
         setStudies(items);
+        setTrashed(inTrash);
         setLoadFailed(false);
         setLoaded(true);
       })
@@ -155,7 +181,15 @@ export function ImagingStudiesPanel({
         setLoaded(true);
       });
     return () => controller.abort();
-  }, [scope, reloadKey]);
+  }, [scope, reloadKey, withTrash]);
+
+  // Packing runs on the server: look again until it is done.
+  const packing = studies.some((study) => study.compression_state === "running" || study.compression_state === "unpacking");
+  useEffect(() => {
+    if (!packing) return undefined;
+    const timer = window.setTimeout(() => setReloadKey((value) => value + 1), 3000);
+    return () => window.clearTimeout(timer);
+  }, [packing, studies]);
 
   useEffect(() => () => {
     uploadAbortRef.current?.abort();
@@ -231,7 +265,7 @@ export function ImagingStudiesPanel({
   };
 
   const otherStudies = studies
-    .filter((study) => study.id !== viewer?.id && study.instance_count > 0)
+    .filter((study) => study.id !== viewer?.id && study.instance_count > 0 && !study.archived)
     .map((study) => ({ id: study.id, label: `${formatAppDate(study.study_date ?? study.created_at)} · ${studyTitle(study)}` }));
 
   const downloadStudy = async (study: ImagingStudy) => {
@@ -265,12 +299,39 @@ export function ImagingStudiesPanel({
     }
   };
 
+  const moveToTrash = async (study: ImagingStudy, toTrash: boolean) => {
+    if (!patientId || busyStudyId) return;
+    setBusyStudyId(study.id);
+    try {
+      await (toTrash ? trashImagingStudy : restoreImagingStudy)(patientId, study.id);
+      setReloadKey((value) => value + 1);
+    } catch (error) {
+      toast.error(errorText(error, text, toTrash ? text.trashFailed : text.restoreFailed));
+    } finally {
+      setBusyStudyId(null);
+    }
+  };
+
+  const repack = async (study: ImagingStudy, pack: boolean) => {
+    if (!patientId) return;
+    try {
+      await (pack ? compressImagingStudy : decompressImagingStudy)(patientId, study.id);
+      setStudies((items) =>
+        items.map((item) =>
+          item.id === study.id ? { ...item, archived: true, compression_state: pack ? "running" : "unpacking" } : item,
+        ),
+      );
+    } catch (error) {
+      toast.error(errorText(error, text, pack ? text.compressFailed : text.decompressFailed));
+    }
+  };
+
   const confirmDelete = async () => {
     if (!patientId || !deleteTarget) return;
     setDeleting(true);
     try {
       await deleteImagingStudy(patientId, deleteTarget.id);
-      setStudies((items) => items.filter((item) => item.id !== deleteTarget.id));
+      setTrashed((items) => items.filter((item) => item.id !== deleteTarget.id));
       setDeleteTarget(null);
     } catch (error) {
       toast.error(errorText(error, text, text.removeFailed));
@@ -279,6 +340,7 @@ export function ImagingStudiesPanel({
     }
   };
 
+  const shown = trashView ? trashed : studies;
   const uploadState = uploadPhase && "state" in uploadPhase ? uploadPhase.state : null;
   // Read is not yet sent: the last batch is still on its way at the end of the files.
   const uploadPercent = Math.min(uploadPhase?.step === "done" ? 100 : 99, Math.round((uploadState?.read ?? 0) * 100));
@@ -296,7 +358,23 @@ export function ImagingStudiesPanel({
             {studies.length}
           </Badge>
         </div>
-        {canUpload ? (
+        <div className="flex flex-wrap items-center gap-2">
+        {withTrash ? (
+          <Button
+            type="button"
+            size="sm"
+            variant={trashView ? "default" : "outline"}
+            aria-pressed={trashView}
+            className="h-8 rounded-lg"
+            data-testid="imaging-trash-toggle"
+            onClick={() => setTrashView((value) => !value)}
+          >
+            <Trash2 aria-hidden="true" className="size-3.5" />
+            {text.trash}
+            <span className="tabular-nums">{trashed.length}</span>
+          </Button>
+        ) : null}
+        {canUpload && !trashView ? (
           <Button
             type="button"
             size="sm"
@@ -308,14 +386,15 @@ export function ImagingStudiesPanel({
             {text.upload}
           </Button>
         ) : null}
+        </div>
       </header>
 
       <div className="space-y-2 p-3">
         {loadFailed ? <p role="alert" className="text-xs text-destructive">{text.loadFailed}</p> : null}
-        {loaded && !loadFailed && studies.length === 0 ? (
-          <p className="px-1 py-4 text-center text-xs text-muted-foreground">{text.empty}</p>
+        {loaded && !loadFailed && shown.length === 0 ? (
+          <p className="px-1 py-4 text-center text-xs text-muted-foreground">{trashView ? text.trashEmpty : text.empty}</p>
         ) : null}
-        {studies.map((study) => (
+        {shown.map((study) => (
           <div
             key={study.id}
             data-testid="imaging-study"
@@ -335,18 +414,48 @@ export function ImagingStudiesPanel({
                 {study.uploaded_by_patient ? (
                   <StatusChip tone="info">{text.uploadedByPatient}</StatusChip>
                 ) : null}
+                {study.archived ? <StatusChip tone="neutral">{text.archived}</StatusChip> : null}
               </div>
               <p className="min-w-0 break-words text-xs text-muted-foreground">
                 {[
                   study.institution,
                   `${text.images}: ${study.instance_count}`,
-                  megabytes(study.total_bytes, text.megabytes),
+                  study.stored_bytes != null && study.stored_bytes < study.total_bytes
+                    ? `${megabytes(study.stored_bytes, text.megabytes)} (${text.compressedFrom} ${megabytes(study.total_bytes, text.megabytes)})`
+                    : megabytes(study.total_bytes, text.megabytes),
                   study.uploaded_by_patient ? null : study.uploaded_by_name,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
               </p>
             </div>
+            {trashView ? (
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 rounded-lg"
+                  data-testid="imaging-restore"
+                  disabled={busyStudyId !== null}
+                  onClick={() => void moveToTrash(study, false)}
+                >
+                  <ArchiveRestore aria-hidden="true" className="size-3.5" />
+                  {text.restore}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  className="h-8 rounded-lg"
+                  data-testid="imaging-delete"
+                  disabled={busyStudyId !== null}
+                  onClick={() => setDeleteTarget(study)}
+                >
+                  {text.remove}
+                </Button>
+              </div>
+            ) : (
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               {patientId && !study.uploaded_by_patient ? (
                 <label className="flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
@@ -367,7 +476,7 @@ export function ImagingStudiesPanel({
                 variant="outline"
                 className="h-8 rounded-lg"
                 data-testid="imaging-open"
-                disabled={openingId !== null || study.instance_count === 0}
+                disabled={openingId !== null || study.instance_count === 0 || Boolean(study.archived)}
                 onClick={() => void openStudy(study)}
               >
                 {openingId === study.id ? (
@@ -383,26 +492,64 @@ export function ImagingStudiesPanel({
                 aria-label={text.download}
                 title={text.download}
                 data-testid="imaging-download"
-                disabled={download !== null || study.instance_count === 0}
+                disabled={download !== null || study.instance_count === 0 || Boolean(study.archived)}
                 onClick={() => void downloadStudy(study)}
               >
                 {download?.id === study.id ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Download aria-hidden="true" className="size-4" />}
                 {download?.id === study.id ? <span className="font-mono text-xs tabular-nums">{Math.round(download.share * 100)} %</span> : null}
               </Button>
-              {patientId && canManage ? (
+              {withTrash && study.instance_count > 0 && (study.compression_state ?? "running") === "running" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 rounded-lg"
+                  data-testid="imaging-compress"
+                  disabled={study.compression_state === "running"}
+                  onClick={() => void repack(study, true)}
+                >
+                  {study.compression_state === "running" ? (
+                    <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                  ) : (
+                    <FileArchive aria-hidden="true" className="size-4" />
+                  )}
+                  {study.compression_state === "running" ? text.compressing : text.compress}
+                </Button>
+              ) : null}
+              {withTrash && (study.compression_state === "done" || study.compression_state === "unpacking") ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 rounded-lg"
+                  data-testid="imaging-decompress"
+                  disabled={study.compression_state === "unpacking"}
+                  onClick={() => void repack(study, false)}
+                >
+                  {study.compression_state === "unpacking" ? (
+                    <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                  ) : (
+                    <PackageOpen aria-hidden="true" className="size-4" />
+                  )}
+                  {study.compression_state === "unpacking" ? text.decompressing : text.decompress}
+                </Button>
+              ) : null}
+              {withTrash ? (
                 <Button
                   type="button"
                   size="icon-sm"
                   variant="ghost"
-                  aria-label={text.remove}
-                  title={text.remove}
-                  data-testid="imaging-delete"
-                  onClick={() => setDeleteTarget(study)}
+                  aria-label={text.toTrash}
+                  title={text.toTrash}
+                  data-testid="imaging-trash"
+                  disabled={busyStudyId !== null || study.compression_state === "running" || study.compression_state === "unpacking"}
+                  onClick={() => void moveToTrash(study, true)}
                 >
                   <Trash2 aria-hidden="true" className="size-4" />
                 </Button>
               ) : null}
             </div>
+            )}
           </div>
         ))}
       </div>

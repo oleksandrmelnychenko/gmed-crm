@@ -51,6 +51,7 @@ export interface DicomViewerText {
   position: string;
   rulerNoScale: string;
   removeLine: string;
+  removePoint: string;
   millimetres: string;
   locale: string;
 }
