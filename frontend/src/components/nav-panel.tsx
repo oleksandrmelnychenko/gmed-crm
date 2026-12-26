@@ -7,6 +7,8 @@ import { useAuth } from "@/lib/auth";
 import { formatUnknownValue, useLang, type Translations } from "@/lib/i18n";
 import { useNavCounters } from "@/lib/use-nav-counters";
 import { useNavState } from "@/lib/nav-state";
+import { usePortalLang } from "@/lib/portal-i18n";
+import { portalNavText } from "@/lib/portal-nav-text";
 import { usePortalAccountLabel } from "@/lib/portal-account-label";
 import { useLeadPortalClosed } from "@/pages/patient-lead/lead-portal-closed";
 import { useLeadCabinetLangState } from "@/pages/patient-lead/lead-cabinet-language";
@@ -103,16 +105,18 @@ export function NavPanel() {
   const { user, logout, refreshUser } = useAuth();
   const { staffGo } = useStaffNavigate();
   const { lang, t } = useLang();
-  const tr = t as unknown as Record<string, string>;
+  const { portalLang } = usePortalLang();
   const { collapsed, compactViewport, close } = useNavState();
   const isPatientPortal = user?.role === "patient";
   const isLeadPortal = isLeadPortalUser(user);
+  const staffTexts = t as unknown as Record<string, string>;
+  const tr = isPatientPortal && !isLeadPortal ? portalNavText(staffTexts, portalLang) : staffTexts;
   // The lead cabinet speaks DE, EN, UA and RU; its shell follows (QA 2026-10-24, A-7).
   const { lang: cabinetLang, settled: cabinetLangSettled } = useLeadCabinetLangState(user, lang);
   const shellText = isLeadPortal ? leadShellText(cabinetLang) : null;
-  const portalName = shellText?.portalName ?? t.portal_dashboard_patient_portal;
-  const navAriaLabel = shellText?.menu ?? (lang === "de" ? "Navigation" : "Навигация");
-  const closeDrawerLabel = shellText?.planDialog.close ?? t.common_close;
+  const portalName = shellText?.portalName ?? tr.portal_dashboard_patient_portal;
+  const navAriaLabel = shellText?.menu ?? tr.nav_portal_menu ?? (lang === "de" ? "Navigation" : "Навигация");
+  const closeDrawerLabel = shellText?.planDialog.close ?? tr.common_close;
   // On the request page the cabinet may still take the language of the request over once it is
   // loaded: until then the side bar shows a neutral skeleton, not the portal language for a
   // moment first (QA 2026-10-25, E-13). Every other page keeps the fallback language.
@@ -319,7 +323,7 @@ export function NavPanel() {
             collapsed={collapsed}
             counters={patientChatOpen ? { chat: counters.chatUnread } : undefined}
             onNavigate={closeOnCompactViewport}
-            lockedLabel={shellText?.locked ?? (lang === "de" ? "Gesperrt" : "Закрыто")}
+            lockedLabel={shellText?.locked ?? tr.nav_portal_locked ?? (lang === "de" ? "Gesperrt" : "Закрыто")}
             onLocked={(id, label) => {
               setLockedModule({ id, label });
               closeOnCompactViewport();

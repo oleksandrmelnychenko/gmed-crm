@@ -102,6 +102,7 @@ const APPEARANCE_MENU_TITLE = {
   de: "Themes",
   en: "Themes",
   uk: "Теми",
+  es: "Temas",
 } as const;
 
 const requestedReleaseChannel = import.meta.env.VITE_RELEASE_CHANNEL?.trim().toLowerCase();
@@ -464,7 +465,7 @@ export function Topbar() {
     t,
   );
   const realtimeTone = realtimeStatusTone(realtimeConnection.status);
-  const interfaceLang = leadCabinet ? cabinetLang : lang;
+  const interfaceLang = leadCabinet ? cabinetLang : isPatientPortal ? portalLang : lang;
   const appearanceTitle = APPEARANCE_MENU_TITLE[interfaceLang];
   const releaseTitle = buildReleaseDialogTitle(lang);
   const releaseButtonLabel = lang === "de" ? "Neu" : "Новое";
