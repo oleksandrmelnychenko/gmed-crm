@@ -20,6 +20,8 @@ export type ScreenTranslation = {
 };
 
 const SOURCE_LANGUAGE = "de";
+/** The server takes no more at once. */
+const TEXTS_PER_REQUEST = 60;
 
 export function useScreenTranslation(texts: (string | null | undefined)[], lang: string): ScreenTranslation {
   const [active, setActive] = useState(false);
@@ -33,16 +35,20 @@ export function useScreenTranslation(texts: (string | null | undefined)[], lang:
   const load = useCallback(async () => {
     const missing = wanted.filter((text) => !(cacheKey(text) in known));
     if (!missing.length) return true;
-    const answer = await apiFetch<TranslationsResponse>("/translations/texts", {
-      method: "POST",
-      body: JSON.stringify({ target_language: lang, texts: missing.slice(0, 60) }),
-    });
-    setKnown((current) => {
-      const next = { ...current };
-      for (const item of answer.translations) next[cacheKey(item.source)] = item.text;
-      return next;
-    });
-    return answer.failed === 0;
+    let complete = true;
+    for (let from = 0; from < missing.length; from += TEXTS_PER_REQUEST) {
+      const answer = await apiFetch<TranslationsResponse>("/translations/texts", {
+        method: "POST",
+        body: JSON.stringify({ target_language: lang, texts: missing.slice(from, from + TEXTS_PER_REQUEST) }),
+      });
+      setKnown((current) => {
+        const next = { ...current };
+        for (const item of answer.translations) next[cacheKey(item.source)] = item.text;
+        return next;
+      });
+      complete = complete && answer.failed === 0;
+    }
+    return complete;
   }, [cacheKey, known, lang, wanted]);
 
   const toggle = useCallback(() => {
