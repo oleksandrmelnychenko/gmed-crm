@@ -127,7 +127,10 @@ const ANALYTES: readonly [CategoryId, RegExp][] = [
 
 const DIFFERENTIAL_RE = /granulozyt|neutro|lympho[cz]yt|monozyt|monocyt|eosino|baso|нейтрофил|лимфоцит|моноцит|эозинофил|базофил/i;
 const GENERIC_PANEL_RE = /^(?:labor|sonstiges|sonstige|other|others|otros|другое|прочее|общее)$/i;
-const URINE_RE = /\burin|моч[аеи]\b|\bi\.?\s?u\.$/i;
+const URINE_RE = /\burin|моч[аеи](?![а-яё])|\bi\.?\s?u\.$/i;
+// Word borders in a pattern know Latin letters only, so these are read in their Latin form.
+const RUSSIAN_SHORT: Record<string, string> = { алт: "alt", аст: "ast", ггт: "ggt", лдг: "ldh", ттг: "tsh", ачтв: "aptt", мно: "inr", срб: "crp", соэ: "bsg", скф: "gfr", пса: "psa", лпнп: "ldl", лпвп: "hdl" };
+const RUSSIAN_SHORT_RE = /(?<![а-яё])(?:алт|аст|ггт|лдг|ттг|ачтв|мно|срб|соэ|скф|пса|лпнп|лпвп)(?![а-яё])/gi;
 /** Rank of a broad chemistry panel, after the electrolytes. */
 const CHEMISTRY_RANK = 4.5;
 const FOREIGN_RANK = 100;
@@ -141,7 +144,8 @@ function panelCategory(panel: string): CategoryId | "chemistry" | null {
   return PANELS.find(([, pattern]) => pattern.test(panel))?.[0] ?? null;
 }
 
-function analyteCategory(analyte: string, unit: string): CategoryId | null {
+function analyteCategory(name: string, unit: string): CategoryId | null {
+  const analyte = name.replace(RUSSIAN_SHORT_RE, (short) => RUSSIAN_SHORT[short.toLowerCase()]);
   const share = unit.trim() === "%";
   // "Procalcitonin (PCT)" in % is the plateletcrit of a blood count.
   if (/procalcitonin|прокальцитонин/i.test(analyte)) return share ? "blood" : "inflammation";

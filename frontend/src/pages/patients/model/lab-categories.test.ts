@@ -28,6 +28,14 @@ describe("laboratory categories", () => {
     expect(analytes.filter((analyte) => of(analyte) !== key).map((analyte) => `${analyte} → ${of(analyte)}`)).toEqual([]);
   });
 
+  it("knows Russian names and abbreviations under any heading", () => {
+    const of = (analyte_name: string, unit = "U/l", panel = "Биохимия") => labCategoryOf({ analyte_name, unit, panel }, "de").key;
+    for (const name of ["ГГТ", "АЛТ", "АСТ (GOT)", "ЛДГ"]) expect(of(name), name).toBe("liver");
+    expect([of("ТТГ", "mU/l"), of("СОЭ", "мм/ч"), of("СРБ", "mg/l"), of("АЧТВ", "sec"), of("МНО (INR)", ""), of("СКФ", "ml/min"), of("ПСА общий", "ng/ml"), of("ЛПНП", "mg/dl")])
+      .toEqual(["thyroid", "inflammation", "inflammation", "clotting", "clotting", "kidney", "tumour", "lipids"]);
+    expect([of("Моча: глюкоза", ""), of("Моча: белок", ""), of("Мочевина", "mmol/l"), of("Мочевая кислота", "mg/dl")]).toEqual(["urine", "urine", "kidney", "kidney"]);
+  });
+
   it("tells shares from amounts and blood from urine", () => {
     expect(of("Lymphozyten", "%")).toBe("diffRelative");
     expect(of("Lymphocyte (LYM #)", "10^9/L")).toBe("diffAbsolute");
