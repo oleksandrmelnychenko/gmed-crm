@@ -5,6 +5,8 @@ export interface LabAlias {
   alias_key: string;
   alias_name: string;
   target_name: string;
+  /** Known to the program, not joined by the office. */
+  built_in?: boolean;
 }
 
 export type LabAliases = ReadonlyMap<string, LabAlias>;

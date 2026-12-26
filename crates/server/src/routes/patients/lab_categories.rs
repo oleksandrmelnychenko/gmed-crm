@@ -72,7 +72,7 @@ pub(super) async fn lab_directory(
 ) -> Result<(Vec<Value>, Vec<Value>), sqlx::Error> {
     let aliases = sqlx::query_scalar(
         "SELECT jsonb_build_object('alias_key', alias_key, 'alias_name', alias_name,
-                                   'target_name', target_name)
+                                   'target_name', target_name, 'built_in', built_in)
            FROM ref_lab_analyte_aliases ORDER BY alias_key",
     )
     .fetch_all(pool)
@@ -89,6 +89,7 @@ pub(super) async fn list_lab_analytes(
     auth.require_capability(Capability::PatientsMedicalEdit)?;
     let items = sqlx::query_scalar::<_, Value>(
         r#"SELECT jsonb_build_object('analyte_name', lab_analyte_name(used.analyte_name),
+                      'document_analyte_name', used.analyte_name,
                       'unit', used.unit, 'panel', used.panel, 'result_count', used.results)
              FROM (SELECT analyte_name, unit, panel, count(*) AS results
                      FROM patient_lab_results
@@ -253,7 +254,7 @@ pub(super) async fn join_lab_analytes(
     // Names joined earlier with one of these follow it.
     sqlx::query(
         "UPDATE ref_lab_analyte_aliases
-            SET target_name = $1, updated_by = $3, updated_at = now()
+            SET target_name = $1, updated_by = $3, updated_at = now(), built_in = false
           WHERE lab_analyte_key(target_name)
                 IN (SELECT lab_analyte_key(name) FROM unnest($2::text[]) AS name)",
     )
@@ -269,7 +270,7 @@ pub(super) async fn join_lab_analytes(
            FROM unnest($2::text[]) AS name
          ON CONFLICT (alias_key) DO UPDATE
             SET target_name = EXCLUDED.target_name, updated_by = EXCLUDED.updated_by,
-                updated_at = now()",
+                updated_at = now(), built_in = false",
     )
     .bind(&target)
     .bind(&aliases)

@@ -66,6 +66,8 @@ export async function saveLabCategory(analyteName: string, kind: LabAnalyteKind,
 
 export interface LabAnalyteUse {
   analyte_name: string;
+  /** What the documents call it. */
+  document_analyte_name?: string;
   unit: string | null;
   panel: string | null;
   result_count: number;

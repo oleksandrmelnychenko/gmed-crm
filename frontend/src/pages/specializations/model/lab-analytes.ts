@@ -38,9 +38,13 @@ export function buildLabAnalyteTree(
   aliases: LabAliases = new Map(),
 ): LabCategoryNode[] {
   const joined = new Map<string, string[]>();
+  // Of the names the program knows only those some document uses are worth showing.
+  const used = new Set(uses.map((use) => labAnalyteKey(use.document_analyte_name ?? "")));
+  const written = new Map(uses.map((use) => [labAnalyteKey(use.document_analyte_name ?? ""), use.document_analyte_name?.trim()]));
   for (const alias of aliases.values()) {
+    if (alias.built_in && !used.has(alias.alias_key)) continue;
     const key = labAnalyteKey(alias.target_name);
-    joined.set(key, [...(joined.get(key) ?? []), alias.alias_name]);
+    joined.set(key, [...(joined.get(key) ?? []), written.get(alias.alias_key) || alias.alias_name]);
   }
   const query = search.trim().toLowerCase();
   const nodes = new Map<string, LabCategoryNode>(LAB_CATEGORY_IDS.map((id) => [id, { key: id, label: labCategoryName(id, lang), analytes: [] }]));

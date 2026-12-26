@@ -2076,7 +2076,8 @@ async fn ceo_can_persist_and_read_lab_results_during_clinical_import_review() {
     .await;
     assert_eq!(status, StatusCode::OK, "{listed:?}");
     assert_eq!(listed["count"], 1);
-    assert_eq!(listed["items"][0]["analyte_name"], "Leukocytes");
+    assert_eq!(listed["items"][0]["document_analyte_name"], "Leukocytes");
+    assert_eq!(listed["items"][0]["analyte_name"], "Leukozyten");
     assert_eq!(listed["items"][0]["measured_at_precision"], "datetime");
     assert_eq!(
         listed["items"][0]["interpretation_note"],
@@ -6154,4 +6155,72 @@ async fn a_lab_category_is_set_once_for_all_patients() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(decision(&body), None);
+}
+
+#[tokio::test]
+async fn known_lab_names_in_other_languages_are_one_analyte() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("known-lab-names");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let bearer = auth_header_for(admin_id, "ceo");
+    for (name, unit) in [
+        ("Hämoglobin", "g/dl"),
+        ("Haemoglobin (HGB)", "g/dl"),
+        ("Гемоглобин", "g/dl"),
+        ("Zink (Zn, AAS)", "µg/dl"),
+        ("Zink i.B. (Zn, AAS)", "µg/dl"),
+    ] {
+        let (status, created) = json_request(
+            &app,
+            "POST",
+            &format!("/api/v1/patients/{patient_id}/lab-results"),
+            &bearer,
+            Some(json!({
+                "measured_at": "2026-01-16T00:00:00Z", "analyte_name": name,
+                "result_text": "14", "unit": unit, "abnormal_flag": "normal",
+                "source_country": "DE",
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{created:?}");
+    }
+    let (status, listed) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient_id}/lab-results"),
+        &bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed:?}");
+    let mut names: Vec<&str> = listed["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["analyte_name"].as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "Hämoglobin",
+            "Hämoglobin",
+            "Hämoglobin",
+            "Zink (Zn, AAS)",
+            "Zink i.B. (Zn, AAS)"
+        ],
+        "whole blood is another measurement than serum"
+    );
+    let circles: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ref_lab_analyte_aliases alias
+           JOIN ref_lab_analyte_aliases next
+             ON next.alias_key = lab_analyte_key(alias.target_name)
+          WHERE alias.built_in AND next.built_in",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("rules");
+    assert_eq!(circles, 0);
 }
