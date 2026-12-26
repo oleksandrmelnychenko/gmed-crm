@@ -119,7 +119,7 @@ describe("Patient tabs lazy rendering and indexing optimizations", () => {
     perfCounters.bmpSheetModuleLoaded = 0;
   });
 
-  it("mounts only the first expanded lab analyte table and defers edit/delete sheets", () => {
+  it("mounts no analyte details before a row is opened and defers edit/delete sheets", () => {
     const html = renderToStaticMarkup(
       <PatientLabHistorySection
         patientId="pat-1"
@@ -142,7 +142,7 @@ describe("Patient tabs lazy rendering and indexing optimizations", () => {
     expect(html).toContain("CRP");
     expect(html).toContain("Glucose");
     expect(html).toContain("Hemoglobin");
-    expect(perfCounters.dataTableMounted).toBe(1);
+    expect(perfCounters.dataTableMounted).toBe(0);
     expect(perfCounters.labEditSheetModuleLoaded).toBe(0);
   });
 

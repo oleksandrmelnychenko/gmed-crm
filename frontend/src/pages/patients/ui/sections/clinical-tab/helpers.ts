@@ -118,6 +118,12 @@ export function patientLabLatestDate(rows: PatientLabResult[]): string {
   }, "");
 }
 
+/** From the first to the last examination: the period that shows everything. */
+export function patientLabWholePeriod(rows: PatientLabResult[]): { dateFrom: string; dateTo: string } {
+  const dates = rows.map(patientLabMeasuredDate).filter((date) => date !== null).sort();
+  return { dateFrom: dates[0] ?? "", dateTo: dates.at(-1) ?? "" };
+}
+
 export function filterPatientLabResultsByPeriod(
   rows: PatientLabResult[],
   dateFrom: string,
@@ -807,6 +813,7 @@ export function buildClinicalDocumentExistingItems({
     })),
     lab_result: labResults.map((item) => ({
       id: item.id,
+      labResult: item,
       primary: `${item.analyte_name}: ${item.result_text}${item.unit ? ` ${item.unit}` : ""}`,
       secondary: patientVitalDateTime(
         item.measured_at,

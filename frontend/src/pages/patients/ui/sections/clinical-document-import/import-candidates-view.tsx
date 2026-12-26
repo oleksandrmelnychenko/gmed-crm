@@ -1,3 +1,4 @@
+import type { LabImportMatch } from "../../../data/lab-import-match";
 import { useMemo, useState, type ReactNode } from "react";
 import { ChevronRight, Plus, RotateCcw } from "lucide-react";
 
@@ -24,6 +25,37 @@ import {
 
 const EMPTY_TARGET_CANDIDATES: ClinicalDocumentImportCandidate[] = [];
 
+function LabMatchSummary({ candidates, matches, tx, onSelectNew }: {
+  candidates: ClinicalDocumentImportCandidate[];
+  matches: ReadonlyMap<string, LabImportMatch>;
+  tx: Bilingual;
+  onSelectNew: () => void;
+}) {
+  const count = { new: 0, known: 0, different: 0 };
+  let selected = 0;
+  for (const candidate of candidates) {
+    const status = matches.get(candidate.id)?.status;
+    if (!status) continue;
+    count[status] += 1;
+    if (status === "new" && candidate.selected) selected += 1;
+  }
+  const parts = [
+    `${tx("Новых", "Neu")}: ${count.new}`,
+    count.known > 0 ? `${tx("Уже в карте", "Bereits in der Akte")}: ${count.known}` : null,
+    count.different > 0 ? `${tx("Другое значение", "Anderer Wert")}: ${count.different}` : null,
+  ].filter(Boolean);
+  return (
+    <div data-testid="lab-match-summary" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 px-3 py-2.5">
+      <span className="text-sm font-medium text-foreground">{parts.join(" · ")}</span>
+      {count.new > 0 ? (
+        <Button type="button" size="sm" className="h-8" disabled={selected === count.new} onClick={onSelectNew}>
+          {tx("Выбрать новые", "Neue auswählen")} ({count.new})
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 export function ImportCandidatesView({
   lang,
   tx,
@@ -33,6 +65,8 @@ export function ImportCandidatesView({
   removedCandidatesCount,
   visibleCandidates,
   existingItems,
+  labMatches,
+  onSelectNewLabResults,
   constructorDraft,
   onSetCandidateGrouping,
   onOpenConstructor,
@@ -48,6 +82,8 @@ export function ImportCandidatesView({
   removedCandidatesCount: number;
   visibleCandidates: ClinicalDocumentImportCandidate[];
   existingItems: ExistingClinicalImportItems;
+  labMatches: ReadonlyMap<string, LabImportMatch>;
+  onSelectNewLabResults: () => void;
   constructorDraft: ConstructorDraftState | null;
   onSetCandidateGrouping: (grouping: "type" | "page") => void;
   onOpenConstructor: (
@@ -205,6 +241,9 @@ export function ImportCandidatesView({
                     </Badge>
                   </div>
                 </div>
+                {target === "lab_result" && reviewReady && labMatches.size > 0 ? (
+                  <LabMatchSummary candidates={proposedItems} matches={labMatches} tx={tx} onSelectNew={onSelectNewLabResults} />
+                ) : null}
                 {renderConstructorForm(target)}
 
                 {currentItems.length > 0 ? (

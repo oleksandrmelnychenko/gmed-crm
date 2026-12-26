@@ -76,7 +76,7 @@ import {
   emptyMedicationImportHistoryPage,
   medicationDateRangeValid,
   mergeVerlaufDoctorAttribution,
-  patientLabLatestDate,
+  patientLabWholePeriod,
   trimDraftStrings,
   type Bilingual,
   type MedicationHoldDraft,
@@ -268,8 +268,7 @@ export function PatientClinicalTab(props: {
         const nextLabResults = Array.isArray(labs?.items) ? labs.items : [];
         setLabResults(nextLabResults);
         if (labPeriodPatientIdRef.current !== patientId) {
-          const latestLabDate = patientLabLatestDate(nextLabResults);
-          setLabPeriodDraft({ dateFrom: latestLabDate, dateTo: latestLabDate });
+          setLabPeriodDraft(patientLabWholePeriod(nextLabResults));
           setLabPeriodApplied({ dateFrom: "", dateTo: "" });
           labPeriodPatientIdRef.current = patientId;
         }

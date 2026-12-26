@@ -86,6 +86,7 @@ import {
   type ExistingClinicalImportItems,
   type PreviewState,
 } from "./clinical-document-import/constants-and-helpers";
+import { matchLabCandidates, type LabImportMatch } from "../../data/lab-import-match";
 import { ImportCandidatesView } from "./clinical-document-import/import-candidates-view";
 import { ImportReviewBanners } from "./clinical-document-import/import-review-banners";
 import {
@@ -108,6 +109,8 @@ function formatImportHistoryError(error: unknown, lang: string): string {
   const prefix = isDe ? "Verlauf nicht verfügbar: " : "История недоступна: ";
   return `${prefix}${clinicalImportErrorReason(error, isDe ? "de" : "ru")}`;
 }
+
+const NO_LAB_MATCHES: ReadonlyMap<string, LabImportMatch> = new Map();
 
 export function ClinicalDocumentImportSheet(props: {
   open: boolean;
@@ -602,14 +605,36 @@ export function ClinicalDocumentImportSheet(props: {
     lookupMedicationSeriesOptions(candidate, medicationSeriesIndex);
   const matchingBatchMedicationCountFor = (candidate: ClinicalDocumentImportCandidate) =>
     lookupMatchingBatchMedicationCount(candidate, selectedBatchMedicationCounts);
+  const [acceptedLabConflicts, setAcceptedLabConflicts] = useState<ReadonlySet<string>>(new Set());
+  const labMatches = useMemo(
+    () => documentImport?.status === "review_required"
+      ? matchLabCandidates(
+          candidates,
+          existingItems.lab_result.flatMap((item) => (item.labResult ? [item.labResult] : [])),
+          [documentImport.id, documentImport.replaces_import_id],
+        )
+      : NO_LAB_MATCHES,
+    [candidates, documentImport, existingItems.lab_result],
+  );
+  // What the card already holds is not stored a second time; a value that differs
+  // from the stored one only when somebody chose it.
+  const reviewCandidates = useMemo(
+    () => candidates.map((candidate) => {
+      const status = candidate.selected ? labMatches.get(candidate.id)?.status : undefined;
+      return status === "known" || (status === "different" && !acceptedLabConflicts.has(`${documentImport?.id}:${candidate.id}`))
+        ? { ...candidate, selected: false }
+        : candidate;
+    }),
+    [acceptedLabConflicts, candidates, documentImport, labMatches],
+  );
   const { selected, blockedSelected } = useMemo(
     () =>
       partitionMedicationReviewSelection(
-        candidates,
+        reviewCandidates,
         (candidate) => lookupMedicationSeriesOptions(candidate, medicationSeriesIndex).length,
         (candidate) => lookupMatchingBatchMedicationCount(candidate, selectedBatchMedicationCounts),
       ),
-    [candidates, medicationSeriesIndex, selectedBatchMedicationCounts],
+    [reviewCandidates, medicationSeriesIndex, selectedBatchMedicationCounts],
   );
   const medicationReview = useMemo(
     () => medicationReviewDecisionSummary(candidates),
@@ -636,8 +661,8 @@ export function ClinicalDocumentImportSheet(props: {
     ? medicationReview.included
     : frozenMedicationSelectionCount;
   const visibleCandidates = useMemo(
-    () => candidates.filter((item) => activeTab === "all" || item.target === activeTab),
-    [activeTab, candidates],
+    () => reviewCandidates.filter((item) => activeTab === "all" || item.target === activeTab),
+    [activeTab, reviewCandidates],
   );
   const activeCandidate = activeCandidateId ? candidatesById.get(activeCandidateId) ?? null : null;
   const sourcePages = useMemo(
@@ -842,7 +867,7 @@ export function ClinicalDocumentImportSheet(props: {
       documentImport,
       patientId,
       patientIdentity,
-      candidates,
+      candidates: reviewCandidates,
       existingItems,
       selected,
       blockedSelected,
@@ -972,6 +997,12 @@ export function ClinicalDocumentImportSheet(props: {
     setRemovedBlocks({ importId, items: [...removedCandidates, { candidate, index }] });
   }
 
+  function selectNewLabResults() {
+    if (snapshotReadOnly) return;
+    setCandidates((current) => current.map((candidate) =>
+      labMatches.get(candidate.id)?.status === "new" && !candidate.selected ? { ...candidate, selected: true } : candidate));
+  }
+
   function restoreRemovedCandidate() {
     const last = removedCandidates.at(-1);
     if (!last || !documentImport) return;
@@ -1021,14 +1052,20 @@ export function ClinicalDocumentImportSheet(props: {
         tx={tx}
         sourceCountry={sourceCountry}
         medicationDisposition={medicationDispositionFor(candidate)}
-        selectionBlocked={selectionBlocked}
+        selectionBlocked={selectionBlocked || labMatches.get(candidate.id)?.status === "known"}
+        labMatch={labMatches.get(candidate.id) ?? null}
         seriesOptions={seriesOptions}
         requiresExplicitSeries={seriesOptions.length > 1 || matchingBatchCount > 1}
         onActivate={() => {
           setActiveCandidateId(candidate.id);
           syncSourcePageForCandidate(candidate);
         }}
-        onPatch={(patch) => patchCandidate(candidate.id, patch)}
+        onPatch={(patch) => {
+          if (patch.selected && labMatches.get(candidate.id)?.status === "different") {
+            setAcceptedLabConflicts((current) => new Set(current).add(`${documentImport.id}:${candidate.id}`));
+          }
+          patchCandidate(candidate.id, patch);
+        }}
         onSetMedicationDecision={(decision) => setMedicationDecision(candidate.id, decision)}
         onSourceCountryChange={updateSourceCountry}
         onRescan={() => void rescan()}
@@ -1239,6 +1276,8 @@ export function ClinicalDocumentImportSheet(props: {
                     removedCandidatesCount={removedCandidates.length}
                     visibleCandidates={visibleCandidates}
                     existingItems={existingItems}
+                    labMatches={labMatches}
+                    onSelectNewLabResults={selectNewLabResults}
                     constructorDraft={constructorDraft}
                     onSetCandidateGrouping={setCandidateGrouping}
                     onOpenConstructor={openConstructor}

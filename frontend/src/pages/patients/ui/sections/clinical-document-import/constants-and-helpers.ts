@@ -1,3 +1,4 @@
+import type { PatientLabResult } from "../../../model/detail-resource-types";
 import {
   Activity,
   ClipboardList,
@@ -73,6 +74,7 @@ export type ExistingClinicalImportItem = {
   secondary?: string | null;
   medicationSeriesId?: string | null;
   medicationIdentity?: string | null;
+  labResult?: PatientLabResult;
 };
 
 export type ExistingClinicalImportItems = Record<

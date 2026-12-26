@@ -16,6 +16,7 @@ import type {
   ClinicalDocumentImportCandidate,
 } from "@/pages/patients/data/clinical-document-import";
 import { medicationCandidateReviewDecision } from "@/pages/patients/data/medication-document-import";
+import type { LabImportMatch } from "../../../data/lab-import-match";
 import { applyGermanCandidateDraft, germanCandidateDraft } from "../../../data/clinical-document-translation";
 import { ClinicalImportCandidateDetails } from "../clinical-import-constructor-form";
 import {
@@ -49,6 +50,7 @@ export function ClinicalImportCandidateCard({
   sourceCountry,
   medicationDisposition,
   selectionBlocked,
+  labMatch,
   seriesOptions,
   requiresExplicitSeries,
   onActivate,
@@ -71,6 +73,7 @@ export function ClinicalImportCandidateCard({
   sourceCountry: string;
   medicationDisposition: MedicationReviewDisposition | null;
   selectionBlocked: boolean;
+  labMatch: LabImportMatch | null;
   seriesOptions: ExistingClinicalImportItem[];
   requiresExplicitSeries: boolean;
   onActivate: () => void;
@@ -289,6 +292,16 @@ export function ClinicalImportCandidateCard({
             >
               {tx("Качество проверки", "Prüfqualität")} {Math.round(candidate.confidence * 100)}%
             </Badge>
+            {labMatch?.status === "known" ? (
+              <Badge variant="outline" className="rounded-full border-emerald-200 bg-emerald-50 text-[10px] font-medium text-emerald-800">
+                {tx("Уже в карте", "Bereits in der Akte")}
+              </Badge>
+            ) : null}
+            {labMatch?.status === "different" ? (
+              <Badge variant="outline" className="rounded-full border-rose-200 bg-rose-50 text-[10px] font-medium text-rose-700">
+                {tx("На эту дату уже есть другое значение", "Zu diesem Datum gibt es einen anderen Wert")}: {labMatch.stored}
+              </Badge>
+            ) : null}
             {semanticLabel ? (
               <Badge
                 variant="outline"

@@ -28,13 +28,14 @@ import { ClinicalRecordSource } from "../clinical-record-source";
 import { LabResultsPdfAction } from "../lab-results-pdf-action";
 
 import { Field } from "./clinical-primitives";
+import { LabMatrix } from "./lab-matrix";
+import { buildLabMatrix, isAbnormal } from "./lab-matrix-model";
 import {
-  MEASUREMENT_WORDS,
   PARAMETER_WORDS,
   datePillClass,
   filterPatientLabResultsByPeriod,
   groupPatientLabResults,
-  patientLabLatestDate,
+  patientLabWholePeriod,
   patientVitalDateTime,
   uiLang,
   type Bilingual,
@@ -252,7 +253,8 @@ export function PatientLabHistorySection({
   const [labResultEditor, setLabResultEditor] = useState<PatientLabResult | null>(null);
   const [labResultDeleteTarget, setLabResultDeleteTarget] = useState<PatientLabResult | null>(null);
   const [labMergeOpen, setLabMergeOpen] = useState(false);
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [search, setSearch] = useState("");
+  const [abnormalOnly, setAbnormalOnly] = useState(false);
 
   const filteredLabResults = useMemo(
     () => filterPatientLabResultsByPeriod(
@@ -263,9 +265,19 @@ export function PatientLabHistorySection({
     [labPeriodApplied.dateFrom, labPeriodApplied.dateTo, labResults],
   );
 
-  const labResultGroups = useMemo(() => {
-    return groupPatientLabResults(filteredLabResults);
-  }, [filteredLabResults]);
+  const matrix = useMemo(() => {
+    const whole = buildLabMatrix(filteredLabResults);
+    const query = search.trim().toLocaleLowerCase();
+    if (!query && !abnormalOnly) return whole;
+    const panels = whole.panels
+      .map((panel) => ({
+        ...panel,
+        rows: panel.rows.filter((row) =>
+          (!query || row.name.toLocaleLowerCase().includes(query)) && (!abnormalOnly || row.results.some(isAbnormal))),
+      }))
+      .filter((panel) => panel.rows.length > 0);
+    return { ...whole, panels, rowCount: panels.reduce((sum, panel) => sum + panel.rows.length, 0) };
+  }, [abnormalOnly, filteredLabResults, search]);
   const allLabResultGroups = useMemo(() => groupPatientLabResults(labResults), [labResults]);
 
   const labPeriodIsApplied = Boolean(labPeriodApplied.dateFrom || labPeriodApplied.dateTo);
@@ -280,8 +292,7 @@ export function PatientLabHistorySection({
   }
 
   function resetLabPeriod() {
-    const latestLabDate = patientLabLatestDate(labResults);
-    onLabPeriodDraftChange({ dateFrom: latestLabDate, dateTo: latestLabDate });
+    onLabPeriodDraftChange(patientLabWholePeriod(labResults));
     onLabPeriodAppliedChange({ dateFrom: "", dateTo: "" });
   }
 
@@ -293,7 +304,7 @@ export function PatientLabHistorySection({
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-semibold text-foreground"><SectionHeading icon={Droplet}>{tx("История анализов", "Laborverlauf")}</SectionHeading></h3>
-            <CountBadge>{formatCount(uiLang(tx), labResultGroups.length, PARAMETER_WORDS)}</CountBadge>
+            <CountBadge>{formatCount(uiLang(tx), matrix.rowCount, PARAMETER_WORDS)}</CountBadge>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             {canManage && allLabResultGroups.length >= 2 ? (
@@ -316,7 +327,7 @@ export function PatientLabHistorySection({
           </div>
         </header>
 
-        <div className="grid items-end gap-2.5 border-b border-border/50 bg-card px-3 py-3 sm:grid-cols-[minmax(150px,220px)_minmax(150px,220px)_auto]">
+        <div className="grid items-end gap-2.5 border-b border-border/50 bg-card px-3 py-3 sm:grid-cols-[minmax(140px,170px)_minmax(140px,170px)_auto_minmax(160px,1fr)_auto]">
           <Field label={tx("С", "Von")}>
             <Input
               data-readonly="exempt"
@@ -364,85 +375,50 @@ export function PatientLabHistorySection({
               {tx("Сбросить", "Zurücksetzen")}
             </Button>
           </div>
+          <Field label={tx("Показатель", "Parameter")}>
+            <Input
+              data-readonly="exempt"
+              type="search"
+              value={search}
+              placeholder={tx("Поиск", "Suche")}
+              onChange={(event) => setSearch(event.target.value)}
+              className="h-9 rounded-lg border-border/60 bg-field"
+            />
+          </Field>
+          <Button
+            type="button"
+            size="sm"
+            variant={abnormalOnly ? "default" : "outline"}
+            className="h-9 rounded-lg px-4"
+            aria-pressed={abnormalOnly}
+            onClick={() => setAbnormalOnly((current) => !current)}
+          >
+            {tx("Только отклонения", "Nur auffällige")}
+          </Button>
         </div>
 
-        <div className="max-h-[680px] space-y-2 overflow-y-auto p-3">
-          {labResultGroups.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border/60 bg-muted/25 px-4 py-6 text-sm text-muted-foreground">
-              {labResults.length === 0
-                ? tx(
-                    "Анализов пока нет. Загрузите лабораторный документ через OCR-билдер, чтобы создать историю.",
-                    "Noch keine Laborwerte. Laden Sie einen Laborbefund über den OCR-Builder hoch, um den Verlauf anzulegen.",
-                  )
-                : tx(
-                    "За выбранный период результатов нет.",
-                    "Für den gewählten Zeitraum liegen keine Ergebnisse vor.",
-                  )}
-            </div>
-          ) : null}
-          {labResultGroups.map((group, groupIndex) => {
-            const latest = group.rows[0];
-            const groupKey = group.name.toLocaleLowerCase();
-            const isOpen = openGroups[groupKey] ?? groupIndex === 0;
-            return (
-              <details
-                key={groupKey}
-                open={isOpen}
-                onToggle={(event) => {
-                  const nextOpen = event.currentTarget.open;
-                  setOpenGroups((current) =>
-                    current[groupKey] === nextOpen ? current : { ...current, [groupKey]: nextOpen },
-                  );
-                }}
-                className="group overflow-hidden rounded-lg border border-border/60 bg-card [content-visibility:auto] [contain-intrinsic-size:auto_76px]"
-              >
-                <summary className="grid cursor-pointer list-none gap-2 px-3 py-2.5 sm:grid-cols-[minmax(220px,300px)_140px_minmax(0,1fr)_auto] sm:items-center [&::-webkit-details-marker]:hidden">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-foreground">{group.name}</p>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-muted-foreground">
-                        {formatCount(uiLang(tx), group.rows.length, MEASUREMENT_WORDS)}
-                      </span>
-                      <span className={datePillClass}>
-                        {patientVitalDateTime(
-                          latest.measured_at,
-                          latest.measured_at,
-                          latest.measured_at_precision,
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex items-center">
-                    <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
-                      {latest.result_text}{latest.unit ? ` ${latest.unit}` : ""}
-                    </span>
-                  </div>
-                  <div className="flex items-center">
-                    {latest.abnormal_flag !== "normal" && latest.abnormal_flag !== "unknown" ? (
-                      <Badge variant="outline" className="border-rose-200 bg-rose-50 text-rose-700">
-                        {tx("Отклонение", "Auffällig")}
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <span aria-hidden className="text-xs text-muted-foreground transition-transform group-open:rotate-90">›</span>
-                </summary>
-
-                {isOpen ? (
-                  <div className="border-t border-border/50 bg-muted/40 p-1.5">
-                    <PatientLabHistoryTable
-                      rows={group.rows}
-                      storageKey={`patient-clinical:lab-history:${groupKey}`}
-                      canManage={canManage}
-                      tx={tx}
-                      onEdit={setLabResultEditor}
-                      onDelete={setLabResultDeleteTarget}
-                    />
-                  </div>
-                ) : null}
-              </details>
-            );
-          })}
-        </div>
+        {matrix.rowCount === 0 ? (
+          <div className="m-3 rounded-xl border border-dashed border-border/60 bg-muted/25 px-4 py-6 text-sm text-muted-foreground">
+            {labResults.length === 0
+              ? tx("Анализов пока нет.", "Noch keine Laborwerte.")
+              : tx("Ничего не найдено.", "Keine Ergebnisse gefunden.")}
+          </div>
+        ) : (
+          <LabMatrix
+            matrix={matrix}
+            tx={tx}
+            renderDetails={(row) => (
+              <PatientLabHistoryTable
+                rows={row.results}
+                storageKey={`patient-clinical:lab-history:${row.key}`}
+                canManage={canManage}
+                tx={tx}
+                onEdit={setLabResultEditor}
+                onDelete={setLabResultDeleteTarget}
+              />
+            )}
+          />
+        )}
       </section>
 
       {canManage ? (
