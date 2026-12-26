@@ -1498,11 +1498,12 @@ async fn documents_sort_by_document_date_and_mark_the_applied_import() {
     let (newer, older) = (ids[0], ids[1]);
     sqlx::query(
         r#"INSERT INTO clinical_document_imports (patient_id, document_id, requested_by, status)
-           VALUES ($1, $2, $3, 'applied')"#,
+           VALUES ($1, $2, $3, 'applied'), ($1, $2, $3, 'failed'), ($1, $4, $3, 'review_required')"#,
     )
     .bind(patient)
     .bind(older)
     .bind(admin)
+    .bind(newer)
     .execute(&pool)
     .await
     .unwrap();
@@ -1531,6 +1532,16 @@ async fn documents_sort_by_document_date_and_mark_the_applied_import() {
     };
     assert_eq!(flag(older), Some(json!(true)), "{body}");
     assert_eq!(flag(newer), Some(json!(false)), "{body}");
+    let state = |id: Uuid| {
+        value["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id.to_string())
+            .map(|item| item["clinical_import_state"].clone())
+    };
+    assert_eq!(state(older), Some(json!("applied")), "{body}");
+    assert_eq!(state(newer), Some(json!("review_required")), "{body}");
 
     let (status, body) = call(
         &app,

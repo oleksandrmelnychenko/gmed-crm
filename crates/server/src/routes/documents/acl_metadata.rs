@@ -606,6 +606,7 @@ pub(super) fn document_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
         "updated_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at").unwrap_or_else(|_| chrono::Utc::now()),
         "share_count": row.try_get::<i64, _>("share_count").unwrap_or(0),
         "clinical_import_applied": row.try_get::<bool, _>("clinical_import_applied").unwrap_or(false),
+        "clinical_import_state": row.try_get::<Option<String>, _>("clinical_import_state").ok().flatten(),
         "shared_to_current": row.try_get::<bool, _>("shared_to_current").unwrap_or(false),
         "deletion_protected": row.try_get::<bool, _>("deletion_protected").unwrap_or(false)
             || row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("signed_at").unwrap_or_default().is_some(),

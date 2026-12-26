@@ -30,6 +30,7 @@ import type {
   SortStack,
 } from "@/components/data-table/types";
 import { Badge } from "@/components/ui/badge";
+import { ClinicalImportChip } from "@/pages/documents/ui/clinical-import-chip";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { uiText, useLang, type Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -95,7 +96,7 @@ export type DocumentsGridItem = {
   uploaded_by_name: string | null;
   updated_at: string;
   document_date?: string | null;
-  clinical_import_applied?: boolean;
+  clinical_import_state?: string | null;
   invoice_paid_by?: DocumentInvoicePayer | null;
   needs_categorization: boolean;
   signed_at?: string | null;
@@ -239,15 +240,7 @@ function DocumentFilenameCell({
           {needsCategorization}
         </Badge>
       ) : null}
-      {item.clinical_import_applied ? (
-        <Badge
-          variant="outline"
-          data-testid="document-clinical-import-applied"
-          className="shrink-0 rounded-full border-emerald-200 bg-emerald-50 text-[10px] text-emerald-700"
-        >
-          {lang === "de" ? "In Akte übernommen" : "Импорт в карту"}
-        </Badge>
-      ) : null}
+      <ClinicalImportChip state={item.clinical_import_state} lang={lang} />
     </div>
   );
 }

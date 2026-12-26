@@ -117,6 +117,7 @@ export type DocumentItem = {
   updated_at: string;
   share_count: number;
   clinical_import_applied?: boolean;
+  clinical_import_state?: string | null;
   shared_to_current: boolean;
   deletion_protected: boolean;
   data_sensitivity: string;

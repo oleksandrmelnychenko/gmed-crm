@@ -406,6 +406,15 @@ pub(super) const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.
                          WHERE clinical_import.document_id = d.id
                            AND clinical_import.status = 'applied'
                            AND clinical_import.deleted_at IS NULL) AS clinical_import_applied,
+                  -- The furthest any recognition of it came (owner 2026-12-27).
+                  (SELECT CASE
+                              WHEN bool_or(run.status = 'applied') THEN 'applied'
+                              WHEN bool_or(run.status IN ('review_required', 'applying')) THEN 'review_required'
+                              WHEN bool_or(run.status IN ('queued', 'processing')) THEN 'processing'
+                              WHEN bool_or(run.status = 'failed') THEN 'failed'
+                          END
+                     FROM clinical_document_imports run
+                    WHERE run.document_id = d.id AND run.deleted_at IS NULL) AS clinical_import_state,
                   (d.signed_at IS NOT NULL
                    OR EXISTS(SELECT 1 FROM document_shares protected_share WHERE protected_share.document_id = d.id)
                    OR EXISTS(SELECT 1 FROM document_review_events review_event WHERE review_event.document_id = d.id)

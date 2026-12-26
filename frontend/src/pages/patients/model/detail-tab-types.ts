@@ -86,6 +86,8 @@ export type PatientLookupItem = {
 
 export type DocumentItem = {
   id: string;
+  /** Recognition of the document: running, read, saved to the record or failed. */
+  clinical_import_state?: string | null;
   document_number?: string | null;
   translation_source_document_id?: string | null;
   generated_template_id?: string | null;

@@ -17,6 +17,7 @@ import type { ColumnDef } from "@/components/data-table/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/components/ui/status-chip";
+import { ClinicalImportChip, ClinicalImportIcon } from "@/pages/documents/ui/clinical-import-chip";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
   Dialog,
@@ -749,6 +750,7 @@ export function PatientDocumentsTab({
             <span className="truncate text-[13px] text-foreground">
               {documentDisplayName(doc, l)}
             </span>
+            <ClinicalImportIcon state={doc.clinical_import_state} lang={lang} />
             <DocumentVersionToggle
               document={doc}
               expanded={expandedVersions.has(doc.id)}
@@ -932,6 +934,7 @@ export function PatientDocumentsTab({
               {isOutdatedCurrentVersion(doc) ? (
                 <OutdatedDocumentChip className="shrink-0 whitespace-nowrap" />
               ) : null}
+              <ClinicalImportChip state={doc.clinical_import_state} lang={lang} />
               <DocumentStateChip chip={signatureStateChip(doc, lang)} documentId={doc.id} />
               <DocumentValidityChip document={doc} compact className="shrink-0 whitespace-nowrap" />
             </span>
