@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { labUnitKey } from "./lab-categories";
-import { labAliases, labCanonicalName, proposeLabJoins } from "./lab-names";
+import { labAliases, labCanonicalName, labNameIn, proposeLabJoins } from "./lab-names";
 
 describe("names of one laboratory analyte", () => {
   it("calls an analyte by its joined name", () => {
@@ -34,5 +34,13 @@ describe("names of one laboratory analyte", () => {
       expect(labUnitKey(a), a).toBe(labUnitKey(b));
     }
     for (const [a, b] of [["mg/dl", "mmol/l"], ["g/dl", "g/l"], ["pg/ml", "pmol/l"], ["%", "Tsd./µl"]]) expect(labUnitKey(a)).not.toBe(labUnitKey(b));
+  });
+
+  it("names a known analyte in the language of the cabinet", () => {
+    const all = (name: string) => (["de", "en", "es", "ru"] as const).map((lang) => labNameIn(name, lang));
+    expect(all("Haemoglobin (HGB)")).toEqual(["Hämoglobin", "Hemoglobin", "Hemoglobina", "Гемоглобин"]);
+    expect(all("ГГТ")).toEqual(["Gamma-GT", "Gamma-GT", "Gamma-GT", "ГГТ"]);
+    expect(all("FT3")).toEqual(["Freies T3", "Free T3", "T3 libre", "Свободный T3"]);
+    for (const other of ["Zink i.B. (Zn, AAS)", "CRP hs", "Active Vitamin B12", "Diamino-Oxidase (DAO)", "Моча: глюкоза"]) expect(labNameIn(other, "en"), other).toBeNull();
   });
 });

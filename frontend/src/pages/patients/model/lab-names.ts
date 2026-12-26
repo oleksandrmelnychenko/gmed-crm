@@ -1,4 +1,4 @@
-import { labAnalyteKey } from "./lab-categories";
+import { labAnalyteKey, type LabCategoryLang } from "./lab-categories";
 
 /** A name the office joined with another one, for all patients. */
 export interface LabAlias {
@@ -19,72 +19,98 @@ export function labCanonicalName(name: string, aliases: LabAliases): string {
 }
 
 /**
- * Names of the same analyte in German, English, Russian and as an abbreviation.
+ * Names of the same analyte in German, English, Russian and as an abbreviation, and
+ * what the cabinet calls it in its four languages.
  * Only whole names: "Zink i.B." (whole blood), "Active B12" or "CRP hs" are other
  * measurements and must not be proposed.
  */
-const SAME: readonly RegExp[] = [
-  /^(?:erythro[cz]yten?|erythrocytes|red blood cells|эритроциты)(?: \(rbc\))?$/,
-  /^(?:h(?:ä|ae)moglobin|hemoglobin|гемоглобин|hb)(?: \((?:hgb|hb)\))?$/,
-  /^(?:h(?:ä|ae)mato[kc]rit|hematocrit|гематокрит)(?: \(hct\))?$/,
-  /^(?:leu[ck]ozyten|leukocytes|white blood cells|лейкоциты)(?: \(wbc\))?$/,
-  /^(?:thrombozyten|platelets|тромбоциты)(?: \(plt\))?$/,
-  /^(?:mcv|mean corpuscular volume(?: \(mcv\))?)$/,
-  /^(?:mch(?: \(hbe\))?|mean corpuscular ha?emoglobin(?: \(mch\))?)$/,
-  /^(?:mchc|mean corpuscular ha?emoglobin concentration(?: \(mchc\))?)$/,
-  /^(?:erythrozytenverteilungsbreite|rdw(?:-cv)?|red cell distribution width(?: \(rdw-cv\))?)$/,
-  /^(?:neutrophile(?: granulozyten)?|neutrophils?(?: \(neu [#%]\))?|нейтрофилы)$/,
-  /^(?:eosinophile(?: granulozyten)?|eosinophils?(?: \(eos [#%]\))?|эозинофилы)$/,
-  /^(?:basophile(?: granulozyten)?|basophils?(?: \(bas [#%]\))?|базофилы)$/,
-  /^(?:lymphozyten|lymphocytes?(?: \(lym [#%]\))?|лимфоциты)$/,
-  /^(?:monozyten|monocytes?(?: \(mon [#%]\))?|моноциты)$/,
-  /^(?:prothrombinzeit \(quick\)|quick|протромбин по квику)$/,
-  /^(?:inr(?: \(internat\. normal\. ratio\))?|мно(?: \(inr\))?)$/,
-  /^(?:a?ptt(?: \(part\. thromboplastinzeit\))?|ачтв)$/,
-  /^(?:d-dimere?|d-димер|д-димер)$/,
-  /^(?:natrium|sodium|натрий)$/,
-  /^(?:kalium|potassium|калий)$/,
-  /^(?:calcium|kalzium|кальций)$/,
-  /^(?:magnesium|магний)$/,
-  /^(?:chlorid|chloride|хлориды)$/,
-  /^(?:kreatinin|creatinine|креатинин)$/,
-  /^(?:harnstoff|urea|мочевина)$/,
-  /^(?:harns(?:ä|ae)ure|uric acid|мочевая кислота)$/,
-  /^(?:e?gfr(?: \(ckd[ -]epi(?:-formel| 2009)?\))?|скорость клубочковой фильтрации \(ckd-epi, расчётная\))$/,
-  /^hba1c(?: %| \((?:ifcc|ngsp)\))?$/,
-  /^(?:glu[ck]ose|глюкоза)$/,
-  /^(?:cholesterin,? gesamt|gesamtcholesterin|cholesterin|(?:total )?cholesterol|общий холестерин)$/,
-  /^(?:ldl(?:-cholesterin)?|low density lipoproteins?|лпнп)$/,
-  /^(?:hdl(?:-cholesterin)?|high density lipoproteins?|лпвп)$/,
-  /^non[- ]hdl[- ]cholester(?:in|ol)(?: calculation)?$/,
-  /^(?:triglyceride|triglycerides|триглицериды)$/,
-  /^(?:lp ?\(a\)|lipoprotein ?\(a\))$/,
-  /^(?:got(?: \(asat\))?|asat|ast|aspartate aminotransferase ast|аст)$/,
-  /^(?:gpt(?: \(alat\))?|alat|alt|alanine aminotransferase alt|алт)$/,
-  /^(?:gamma-gt|ggt|gamma-glutamyltransferase ggt|ггт)$/,
-  /^(?:ap(?: \(alkalische phosphatase\))?|alkalische phosphatase|alkaline phosphatase(?: alp)?|щелочная фосфатаза)$/,
-  /^(?:bilirubin(?: total|,? gesamt)?|билирубин общий)$/,
-  /^(?:eiwei(?:ß|ss),? gesamt|gesamteiwei(?:ß|ss)|total protein|общий белок)$/,
-  /^(?:ck(?: \(creatinkinase\))?|(?:total )?creatine kinase ck)$/,
-  /^(?:homocystein|homocysteine|гомоцистеин)$/,
-  /^(?:tsh|ттг)$/,
-  /^(?:ft3|free t3|freies t3|свободный т3|свободный t3)$/,
-  /^(?:ft4|free t4|freies t4|свободный т4|свободный t4)$/,
-  /^(?:eisen|(?:serum )?iron|железо)$/,
-  /^(?:ferritin|ферритин)$/,
-  /^(?:transferrin|трансферрин)$/,
-  /^(?:crp|c-rea[ck]tive[sr]? protein(?: crp)?|с-реактивный белок)$/,
-  /^(?:vitamin b12|витамин b12|витамин в12)$/,
-  /^(?:25-oh-vitamin d|vitamin d(?: \(25-oh\))?|витамин d(?: \(25-oh\))?)$/,
-  /^(?:fols(?:ä|ae)ure|folic acid|фолиевая кислота)$/,
-  /^(?:testosteron(?:,? gesamt)?|testosterone)$/,
-  /^(?:shbg|sex hormone binding globulin(?: \(shbg\))?)$/,
-  /^(?:fai|free androgen index(?: - fai)?)$/,
-  /^(?:lh|luteinizing hormone)$/,
-  /^(?:cortisol|кортизол)$/,
-  /^(?:tpsa|psa gesamt|пса общий)$/,
-  /^(?:zink|zinc|цинк)$/,
+const SAME: readonly (readonly [RegExp, de: string, en: string, es: string, ru: string])[] = [
+  [/^(?:erythro[cz]yten?|erythrocytes|red blood cells|эритроциты)(?: \(rbc\))?$/, "Erythrozyten", "Red blood cells", "Eritrocitos", "Эритроциты"],
+  [/^(?:h(?:ä|ae)moglobin|hemoglobin|гемоглобин|hb)(?: \((?:hgb|hb)\))?$/, "Hämoglobin", "Hemoglobin", "Hemoglobina", "Гемоглобин"],
+  [/^(?:h(?:ä|ae)mato[kc]rit|hematocrit|гематокрит)(?: \(hct\))?$/, "Hämatokrit", "Hematocrit", "Hematocrito", "Гематокрит"],
+  [/^(?:leu[ck]ozyten|leukocytes|white blood cells|лейкоциты)(?: \(wbc\))?$/, "Leukozyten", "White blood cells", "Leucocitos", "Лейкоциты"],
+  [/^(?:thrombozyten|platelets|тромбоциты)(?: \(plt\))?$/, "Thrombozyten", "Platelets", "Plaquetas", "Тромбоциты"],
+  [/^(?:mcv|mean corpuscular volume(?: \(mcv\))?)$/, "MCV", "MCV", "VCM", "MCV"],
+  [/^(?:mch(?: \(hbe\))?|mean corpuscular ha?emoglobin(?: \(mch\))?)$/, "MCH", "MCH", "HCM", "MCH"],
+  [/^(?:mchc|mean corpuscular ha?emoglobin concentration(?: \(mchc\))?)$/, "MCHC", "MCHC", "CHCM", "MCHC"],
+  [/^(?:erythrozytenverteilungsbreite|rdw(?:-cv)?|red cell distribution width(?: \(rdw-cv\))?)$/, "Erythrozytenverteilungsbreite (RDW)", "Red cell distribution width (RDW)", "Ancho de distribución eritrocitaria (RDW)", "Ширина распределения эритроцитов (RDW)"],
+  [/^(?:neutrophile(?: granulozyten)?|neutrophils?(?: \(neu [#%]\))?|нейтрофилы)$/, "Neutrophile", "Neutrophils", "Neutrófilos", "Нейтрофилы"],
+  [/^(?:eosinophile(?: granulozyten)?|eosinophils?(?: \(eos [#%]\))?|эозинофилы)$/, "Eosinophile", "Eosinophils", "Eosinófilos", "Эозинофилы"],
+  [/^(?:basophile(?: granulozyten)?|basophils?(?: \(bas [#%]\))?|базофилы)$/, "Basophile", "Basophils", "Basófilos", "Базофилы"],
+  [/^(?:lymphozyten|lymphocytes?(?: \(lym [#%]\))?|лимфоциты)$/, "Lymphozyten", "Lymphocytes", "Linfocitos", "Лимфоциты"],
+  [/^(?:monozyten|monocytes?(?: \(mon [#%]\))?|моноциты)$/, "Monozyten", "Monocytes", "Monocitos", "Моноциты"],
+  [/^(?:prothrombinzeit \(quick\)|quick|протромбин по квику)$/, "Prothrombinzeit (Quick)", "Prothrombin time (Quick)", "Tiempo de protrombina (Quick)", "Протромбин по Квику"],
+  [/^(?:inr(?: \(internat\. normal\. ratio\))?|мно(?: \(inr\))?)$/, "INR", "INR", "INR", "МНО (INR)"],
+  [/^(?:a?ptt(?: \(part\. thromboplastinzeit\))?|ачтв)$/, "Partielle Thromboplastinzeit (PTT)", "Partial thromboplastin time (PTT)", "Tiempo de tromboplastina parcial (TTP)", "АЧТВ"],
+  [/^(?:d-dimere?|d-димер|д-димер)$/, "D-Dimere", "D-dimer", "Dímero D", "D-димер"],
+  [/^(?:natrium|sodium|натрий)$/, "Natrium", "Sodium", "Sodio", "Натрий"],
+  [/^(?:kalium|potassium|калий)$/, "Kalium", "Potassium", "Potasio", "Калий"],
+  [/^(?:calcium|kalzium|кальций)$/, "Calcium", "Calcium", "Calcio", "Кальций"],
+  [/^(?:magnesium|магний)$/, "Magnesium", "Magnesium", "Magnesio", "Магний"],
+  [/^(?:chlorid|chloride|хлориды)$/, "Chlorid", "Chloride", "Cloruro", "Хлориды"],
+  [/^(?:kreatinin|creatinine|креатинин)$/, "Kreatinin", "Creatinine", "Creatinina", "Креатинин"],
+  [/^(?:harnstoff|urea|мочевина)$/, "Harnstoff", "Urea", "Urea", "Мочевина"],
+  [/^(?:harns(?:ä|ae)ure|uric acid|мочевая кислота)$/, "Harnsäure", "Uric acid", "Ácido úrico", "Мочевая кислота"],
+  [/^(?:e?gfr(?: \(ckd[ -]epi(?:-formel| 2009)?\))?|скорость клубочковой фильтрации \(ckd-epi, расчётная\))$/, "Glomeruläre Filtrationsrate (eGFR)", "Glomerular filtration rate (eGFR)", "Filtrado glomerular (TFGe)", "Скорость клубочковой фильтрации (СКФ)"],
+  [/^hba1c(?: %| \((?:ifcc|ngsp)\))?$/, "HbA1c", "HbA1c", "HbA1c", "HbA1c"],
+  [/^(?:glu[ck]ose|глюкоза)$/, "Glukose", "Glucose", "Glucosa", "Глюкоза"],
+  [/^(?:cholesterin,? gesamt|gesamtcholesterin|cholesterin|(?:total )?cholesterol|общий холестерин)$/, "Gesamtcholesterin", "Total cholesterol", "Colesterol total", "Общий холестерин"],
+  [/^(?:ldl(?:-cholesterin)?|low density lipoproteins?|лпнп)$/, "LDL-Cholesterin", "LDL cholesterol", "Colesterol LDL", "Холестерин ЛПНП"],
+  [/^(?:hdl(?:-cholesterin)?|high density lipoproteins?|лпвп)$/, "HDL-Cholesterin", "HDL cholesterol", "Colesterol HDL", "Холестерин ЛПВП"],
+  [/^non[- ]hdl[- ]cholester(?:in|ol)(?: calculation)?$/, "Non-HDL-Cholesterin", "Non-HDL cholesterol", "Colesterol no HDL", "Холестерин не-ЛПВП"],
+  [/^(?:triglyceride|triglycerides|триглицериды)$/, "Triglyceride", "Triglycerides", "Triglicéridos", "Триглицериды"],
+  [/^(?:lp ?\(a\)|lipoprotein ?\(a\))$/, "Lipoprotein (a)", "Lipoprotein (a)", "Lipoproteína (a)", "Липопротеин (a)"],
+  [/^(?:got(?: \(asat\))?|asat|ast|aspartate aminotransferase ast|аст)$/, "GOT (ASAT)", "AST (GOT)", "AST (GOT)", "АСТ"],
+  [/^(?:gpt(?: \(alat\))?|alat|alt|alanine aminotransferase alt|алт)$/, "GPT (ALAT)", "ALT (GPT)", "ALT (GPT)", "АЛТ"],
+  [/^(?:gamma-gt|ggt|gamma-glutamyltransferase ggt|ггт)$/, "Gamma-GT", "Gamma-GT", "Gamma-GT", "ГГТ"],
+  [/^(?:ap(?: \(alkalische phosphatase\))?|alkalische phosphatase|alkaline phosphatase(?: alp)?|щелочная фосфатаза)$/, "Alkalische Phosphatase", "Alkaline phosphatase", "Fosfatasa alcalina", "Щелочная фосфатаза"],
+  [/^(?:bilirubin(?: total|,? gesamt)?|билирубин общий)$/, "Bilirubin gesamt", "Total bilirubin", "Bilirrubina total", "Билирубин общий"],
+  [/^(?:eiwei(?:ß|ss),? gesamt|gesamteiwei(?:ß|ss)|total protein|общий белок)$/, "Gesamteiweiß", "Total protein", "Proteínas totales", "Общий белок"],
+  [/^(?:ck(?: \(creatinkinase\))?|(?:total )?creatine kinase ck)$/, "Creatinkinase (CK)", "Creatine kinase (CK)", "Creatina quinasa (CK)", "Креатинкиназа (КК)"],
+  [/^(?:homocystein|homocysteine|гомоцистеин)$/, "Homocystein", "Homocysteine", "Homocisteína", "Гомоцистеин"],
+  [/^(?:tsh|ттг)$/, "TSH", "TSH", "TSH", "ТТГ"],
+  [/^(?:ft3|free t3|freies t3|свободный т3|свободный t3)$/, "Freies T3", "Free T3", "T3 libre", "Свободный T3"],
+  [/^(?:ft4|free t4|freies t4|свободный т4|свободный t4)$/, "Freies T4", "Free T4", "T4 libre", "Свободный T4"],
+  [/^(?:eisen|(?:serum )?iron|железо)$/, "Eisen", "Iron", "Hierro", "Железо"],
+  [/^(?:ferritin|ферритин)$/, "Ferritin", "Ferritin", "Ferritina", "Ферритин"],
+  [/^(?:transferrin|трансферрин)$/, "Transferrin", "Transferrin", "Transferrina", "Трансферрин"],
+  [/^(?:crp|c-rea[ck]tive[sr]? protein(?: crp)?|с-реактивный белок)$/, "C-reaktives Protein (CRP)", "C-reactive protein (CRP)", "Proteína C reactiva (PCR)", "С-реактивный белок"],
+  [/^(?:vitamin b12|витамин b12|витамин в12)$/, "Vitamin B12", "Vitamin B12", "Vitamina B12", "Витамин B12"],
+  [/^(?:25-oh-vitamin d|vitamin d(?: \(25-oh\))?|витамин d(?: \(25-oh\))?)$/, "Vitamin D (25-OH)", "Vitamin D (25-OH)", "Vitamina D (25-OH)", "Витамин D (25-OH)"],
+  [/^(?:fols(?:ä|ae)ure|folic acid|фолиевая кислота)$/, "Folsäure", "Folic acid", "Ácido fólico", "Фолиевая кислота"],
+  [/^(?:testosteron(?:,? gesamt)?|testosterone)$/, "Testosteron", "Testosterone", "Testosterona", "Тестостерон"],
+  [/^(?:shbg|sex hormone binding globulin(?: \(shbg\))?)$/, "SHBG", "SHBG", "SHBG", "ГСПГ (SHBG)"],
+  [/^(?:fai|free androgen index(?: - fai)?)$/, "Freier Androgen-Index (FAI)", "Free androgen index (FAI)", "Índice de andrógenos libres (FAI)", "Индекс свободных андрогенов (FAI)"],
+  [/^(?:lh|luteinizing hormone)$/, "Luteinisierendes Hormon (LH)", "Luteinizing hormone (LH)", "Hormona luteinizante (LH)", "Лютеинизирующий гормон (ЛГ)"],
+  [/^(?:cortisol|кортизол)$/, "Cortisol", "Cortisol", "Cortisol", "Кортизол"],
+  [/^(?:tpsa|psa gesamt|пса общий)$/, "PSA gesamt", "Total PSA", "PSA total", "ПСА общий"],
+  [/^(?:zink|zinc|цинк)$/, "Zink", "Zinc", "Zinc", "Цинк"],
+  [/^albumin$|^альбумин$/, "Albumin", "Albumin", "Albúmina", "Альбумин"],
+  [/^(?:ldh(?: \(lactat-dehydrogenase\))?|lactate dehydrogenase(?: ldh)?|лдг)$/, "Lactatdehydrogenase (LDH)", "Lactate dehydrogenase (LDH)", "Lactato deshidrogenasa (LDH)", "Лактатдегидрогеназа (ЛДГ)"],
+  [/^(?:che(?: \(cholinesterase\))?|cholinesterase|холинэстераза)$/, "Cholinesterase", "Cholinesterase", "Colinesterasa", "Холинэстераза"],
+  [/^(?:lipase|липаза)$/, "Lipase", "Lipase", "Lipasa", "Липаза"],
+  [/^(?:troponin|тропонин)$/, "Troponin", "Troponin", "Troponina", "Тропонин"],
+  [/^(?:myoglobin|миоглобин)$/, "Myoglobin", "Myoglobin", "Mioglobina", "Миоглобин"],
+  [/^(?:phosphat,? anorganisch|phosphate|фосфор|фосфаты)$/, "Phosphat", "Phosphate", "Fosfato", "Фосфаты"],
+  [/^(?:cystatin c|цистатин c|цистатин с)$/, "Cystatin C", "Cystatin C", "Cistatina C", "Цистатин C"],
+  [/^(?:parathormon|parathyroid hormone|паратгормон)$/, "Parathormon", "Parathyroid hormone", "Hormona paratiroidea", "Паратгормон"],
+  [/^(?:prola[ck]tin|пролактин)$/, "Prolaktin", "Prolactin", "Prolactina", "Пролактин"],
+  [/^(?:(?:ö|o)?estradiol|эстрадиол)$/, "Estradiol", "Estradiol", "Estradiol", "Эстрадиол"],
+  [/^(?:immunglobulin|immunoglobulin|иммуноглобулин) a$/, "Immunglobulin A", "Immunoglobulin A", "Inmunoglobulina A", "Иммуноглобулин A"],
+  [/^(?:immunglobulin|immunoglobulin|иммуноглобулин) g$/, "Immunglobulin G", "Immunoglobulin G", "Inmunoglobulina G", "Иммуноглобулин G"],
+  [/^(?:immunglobulin|immunoglobulin|иммуноглобулин) m$/, "Immunglobulin M", "Immunoglobulin M", "Inmunoglobulina M", "Иммуноглобулин M"],
+  [/^(?:fibrinogen|фибриноген)$/, "Fibrinogen", "Fibrinogen", "Fibrinógeno", "Фибриноген"],
+  [/^(?:bsg|esr|erythrocyte sedimentation rate|соэ)$/, "Blutsenkung (BSG)", "Sedimentation rate (ESR)", "Velocidad de sedimentación (VSG)", "СОЭ"],
+  [/^interleukin[- ]?6$|^интерлейкин[- ]?6$/, "Interleukin 6", "Interleukin 6", "Interleucina 6", "Интерлейкин 6"],
+  [/^mean platelet volume(?: \(mpv\))?$|^mpv$/, "Mittleres Thrombozytenvolumen (MPV)", "Mean platelet volume (MPV)", "Volumen plaquetario medio (VPM)", "Средний объём тромбоцитов (MPV)"],
 ];
+
+/** A known analyte in the language of the reader; `null`: only the document's own name is known. */
+export function labNameIn(name: string, lang: LabCategoryLang): string | null {
+  const key = labAnalyteKey(name);
+  const known = SAME.find(([pattern]) => pattern.test(key));
+  return known ? known[{ de: 1, en: 2, es: 3, ru: 4 }[lang] as 1] : null;
+}
 
 export interface LabJoinProposal {
   names: string[];
@@ -99,7 +125,7 @@ export function proposeLabJoins(names: Iterable<string>): LabJoinProposal[] {
   const groups = new Map<number, Map<string, string>>();
   for (const name of names) {
     const key = labAnalyteKey(name);
-    const at = SAME.findIndex((pattern) => pattern.test(key));
+    const at = SAME.findIndex(([pattern]) => pattern.test(key));
     if (at < 0) continue;
     const group = groups.get(at) ?? new Map<string, string>();
     if (!group.has(key)) group.set(key, name.trim());

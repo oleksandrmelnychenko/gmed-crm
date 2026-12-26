@@ -1,3 +1,4 @@
+import { labNameIn } from "../model/lab-names";
 import { Suspense, lazy } from "react";
 
 import { cachedNumberFormat } from "@/lib/intl-cache";
@@ -89,7 +90,7 @@ export function PortalLabChart(props: PortalLabChartProps) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
-              {series.analyteName}
+              {labNameIn(series.analyteName, lang) ?? series.analyteName}
             </span>
             <span className="rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
               {series.categoryLabel}

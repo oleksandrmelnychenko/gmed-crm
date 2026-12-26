@@ -41,6 +41,7 @@ import {
   type LabCategoryDecision,
   type LabCategoryDecisions,
 } from "./model/lab-categories";
+import { labNameIn } from "./model/lab-names";
 import { PortalLabChart } from "./ui/portal-lab-chart";
 
 type ClinicalLabsPayload = {
@@ -351,7 +352,7 @@ const PortalLabDesktopRow = memo(function PortalLabDesktopRow({
               type="button"
               onClick={() => onToggleRowChart(item)}
               title={chartOpen ? closeChartLabel : openChartLabel}
-              aria-label={`${chartOpen ? closeChartLabel : openChartLabel}: ${item.analyte_name}`}
+              aria-label={`${chartOpen ? closeChartLabel : openChartLabel}: ${analyteLabel}`}
               aria-expanded={chartOpen}
               className={cn(
                 "inline-flex size-6 items-center justify-center rounded-md transition-colors",
@@ -434,10 +435,11 @@ export function PatientLabResultsPage() {
   );
 
   const translation = useScreenTranslation(
-    allLabs.flatMap((item) => [item.panel, item.analyte_name]),
+    allLabs.flatMap((item) => (labNameIn(item.analyte_name, portalLang) ? [item.panel] : [item.panel, item.analyte_name])),
     portalLang,
   );
   const { tr } = translation;
+  const nameOf = (name: string) => labNameIn(name, portalLang) ?? tr(name);
 
   const categoryLabel = (item: PortalLabResult) => {
     const category = labCategoryOf(item, portalLang, decisions);
@@ -458,6 +460,7 @@ export function PatientLabResultsPage() {
       if (!trimmedQuery) return true;
       const haystack = [
         item.analyte_name,
+        labNameIn(item.analyte_name, portalLang) ?? "",
         labCategoryOf(item, portalLang, decisions).label ?? "",
         item.panel ?? "",
         item.laboratory_name ?? "",
@@ -552,7 +555,7 @@ export function PatientLabResultsPage() {
               chartOpen={inlineChartRowId === item.id && series !== null}
               showCategoryTag={showCategoryTag}
               portalLang={portalLang}
-              analyteLabel={tr(item.analyte_name)}
+              analyteLabel={nameOf(item.analyte_name)}
               panelLabel={categoryLabel(item)}
               colReferenceLabel={copy.colReference}
               openChartLabel={copy.openChart}
@@ -596,7 +599,7 @@ export function PatientLabResultsPage() {
                   chartOpen={inlineChartRowId === item.id && series !== null}
                   showCategoryTag={showCategoryTag}
                   portalLang={portalLang}
-                  analyteLabel={tr(item.analyte_name)}
+                  analyteLabel={nameOf(item.analyte_name)}
                   panelLabel={categoryLabel(item)}
                   colReferenceLabel={copy.colReference}
                   openChartLabel={copy.openChart}
@@ -620,7 +623,7 @@ export function PatientLabResultsPage() {
         type="button"
         onClick={() => handleToggleRowChart(row.latest)}
         title={chartOpen ? copy.closeChart : copy.openChart}
-        aria-label={`${chartOpen ? copy.closeChart : copy.openChart}: ${row.analyteName}`}
+        aria-label={`${chartOpen ? copy.closeChart : copy.openChart}: ${nameOf(row.analyteName)}`}
         aria-expanded={chartOpen}
         className={cn(
           "inline-flex items-center justify-center rounded-md transition-colors",
@@ -661,7 +664,7 @@ export function PatientLabResultsPage() {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <p className="text-[13px] font-medium leading-snug text-foreground [overflow-wrap:anywhere]">
-                    {tr(row.analyteName)}
+                    {nameOf(row.analyteName)}
                     {row.unit ? <span className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground">{row.unit}</span> : null}
                   </p>
                   {row.referenceText ? (
@@ -714,7 +717,7 @@ export function PatientLabResultsPage() {
                     onClick={series ? labRowClick(() => handleToggleRowChart(row.latest)) : undefined}
                   >
                     <th scope="row" className={cn(LAB_BODY_CELL_CLASS, "sticky left-0 z-[1] bg-card text-left font-medium [overflow-wrap:anywhere] group-hover:bg-muted")}>
-                      {tr(row.analyteName)}
+                      {nameOf(row.analyteName)}
                       {row.unit ? <span className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground">{row.unit}</span> : null}
                     </th>
                     <td className={cn(LAB_BODY_CELL_CLASS, "font-mono tabular-nums text-muted-foreground")}>{row.referenceText ?? "—"}</td>
