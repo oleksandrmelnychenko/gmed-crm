@@ -342,7 +342,17 @@ fn lines_mode(draft: &DraftRow) -> LinesMode {
         return LinesMode::FreeForm;
     }
     if draft.quote_id.is_none() {
-        return LinesMode::Locked("no_quote");
+        let typed = draft.line_items.as_array().is_some_and(|lines| {
+            !lines.is_empty()
+                && lines.iter().all(|line| {
+                    line_source(line) == Some(super::counterparty::COUNTERPARTY_LINE_SOURCE)
+                })
+        });
+        return if typed {
+            LinesMode::FreeForm
+        } else {
+            LinesMode::Locked("no_quote")
+        };
     }
     if draft.termination_final {
         return LinesMode::Locked("termination_settlement");

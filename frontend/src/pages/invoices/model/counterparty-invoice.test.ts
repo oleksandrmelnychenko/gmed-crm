@@ -361,4 +361,21 @@ describe("counterparty outgoing invoices model", () => {
     expect(counterpartyLineHasExtras({ ...line, discountPercent: "10" })).toBe(true);
     expect(counterpartyLineHasExtras({ ...line, comment: " " })).toBe(false);
   });
+
+  it("closes a prepayment that came before there was an order", () => {
+    const form = blankCounterpartyInvoiceForm(true);
+    expect(form).toMatchObject({ isOrganisation: false, receivedPayment: { enabled: true } });
+    expect(counterpartyFormDirty({ ...form, isOrganisation: true })).toBe(false);
+    form.contactName = "Max Muster";
+    form.lines = [{ ...blankFreeFormLine("line-0"), description: "Koordination", unitPriceNet: "9500", vatRate: "0" }];
+    const problem = (receivedOn: string, amount: string) =>
+      counterpartyInvoiceFormProblem({ ...form, receivedPayment: { ...form.receivedPayment, receivedOn, amount } }, "ru", "2026-12-26");
+    expect(problem("2026-10-26", "")).toMatch(/сумму предоплаты/);
+    expect(problem("", "10000")).toMatch(/дату/);
+    expect(problem("2026-12-27", "10000")).toMatch(/будущем/);
+    expect(problem("2026-10-26", "10000")).toBeNull();
+    form.receivedPayment = { ...form.receivedPayment, receivedOn: "2026-10-26", amount: "10.000,00" };
+    expect(buildCounterpartyInvoicePayload(form, "r").payment_received).toEqual({ received_on: "2026-10-26", amount_gross: "10000.00", payment_method: "bank_transfer" });
+    expect(buildCounterpartyInvoicePayload(blankCounterpartyInvoiceForm(), "r").payment_received).toBeNull();
+  });
 });

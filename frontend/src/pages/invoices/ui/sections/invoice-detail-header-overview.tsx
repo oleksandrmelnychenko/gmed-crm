@@ -446,6 +446,7 @@ export function InvoiceDetailHeaderOverview({
             )}
             {detail.status === "draft" && detail.payment_received ? (
               <SummaryLine
+                wide
                 label={lang === "de" ? "Zahlung bereits eingegangen" : "Оплата уже поступила"}
                 value={[
                   formatDate(detail.payment_received.received_on, locale, t.common_not_set),

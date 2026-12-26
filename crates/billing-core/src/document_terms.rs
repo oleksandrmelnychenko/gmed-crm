@@ -39,7 +39,7 @@ impl MoneyInput {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct ReceivedPaymentInput {
     received_on: String,
     amount_gross: Option<MoneyInput>,

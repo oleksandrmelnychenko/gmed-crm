@@ -14,8 +14,9 @@ use uuid::Uuid;
 
 use super::{
     InvoiceCreationSnapshot, InvoicesDeps, JsonBody, MoneyInput, can_manage_invoice_finance,
-    compute_invoice_line_parts, decimal_to_string, err, line_comments, load_invoice_detail,
-    normalize_optional, parse_optional_date, payer, read_json_body, write_invoice_audit_tx,
+    compute_invoice_line_parts, decimal_to_string, document_terms, err, line_comments,
+    load_invoice_detail, normalize_optional, parse_optional_date, payer, read_json_body,
+    write_invoice_audit_tx,
 };
 use gmed_server_core::auth::middleware::AuthUser;
 use gmed_server_core::state::AppState;
@@ -95,6 +96,8 @@ pub(super) struct CreateCounterpartyInvoiceRequest {
     pub notes: Option<String>,
     pub internal_note: Option<String>,
     pub related_order_id: Option<Uuid>,
+    /// Money that arrived before the invoice, also before there was an order.
+    pub payment_received: Option<document_terms::ReceivedPaymentInput>,
     pub line_items: Vec<CounterpartyLineItemInput>,
 }
 
@@ -609,6 +612,16 @@ pub(super) async fn create_counterparty_invoice<D: InvoicesDeps>(
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
     let mut entity_id = body.entity_id;
+    let received_payment = match body.payment_received.as_ref() {
+        Some(input) => {
+            match document_terms::parse_received_payment(input, gmed_doc_engine::app_time::today())
+            {
+                Ok(value) => Some(value),
+                Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+            }
+        }
+        None => None,
+    };
 
     let due_date = match parse_optional_date(body.due_date.as_deref()) {
         Ok(value) => value,
@@ -661,7 +674,7 @@ pub(super) async fn create_counterparty_invoice<D: InvoicesDeps>(
     let mut contact_email = normalize_optional(body.contact_email.as_deref());
     let mut contact_phone = normalize_optional(body.contact_phone.as_deref());
     let mut contact_is_organisation = body.contact_is_organisation;
-    let address_supplement = normalize_optional(body.address_supplement.as_deref());
+    let mut address_supplement = normalize_optional(body.address_supplement.as_deref());
     let mut address_street = normalize_optional(body.address_street.as_deref());
     let mut address_zip = normalize_optional(body.address_zip.as_deref());
     let mut address_city = normalize_optional(body.address_city.as_deref());
@@ -859,6 +872,33 @@ pub(super) async fn create_counterparty_invoice<D: InvoicesDeps>(
         }
     }
 
+    // Money a patient sent before there was an order: the invoice is the patient's
+    // own, so that what is left of it stands on the patient's balance.
+    let own_patient_id = payer_patient_id.filter(|_| received_payment.is_some());
+    let invoice_scope = if own_patient_id.is_some() {
+        payer_patient_id = None;
+        entity_type = None;
+        entity_id = None;
+        contact_name = None;
+        contact_email = None;
+        contact_phone = None;
+        contact_is_organisation = None;
+        address_supplement = None;
+        address_street = None;
+        address_zip = None;
+        address_city = None;
+        address_country = None;
+        if body.related_order_id.is_some() {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "A patient's prepayment invoice names no order",
+            );
+        }
+        "patient"
+    } else {
+        "counterparty"
+    };
+
     let snapshot = match build_counterparty_line_items(&mut transaction, &body.line_items).await {
         Ok(snapshot) => snapshot,
         Err(response) => return response,
@@ -882,12 +922,12 @@ pub(super) async fn create_counterparty_invoice<D: InvoicesDeps>(
                recipient_language, request_id, created_by
            )
            VALUES (
-               'counterparty', NULL, NULL, NULL, $31,
+               $32, $33, NULL, NULL, $31,
                NULL, 'final', 'draft', $1,
                $2, $3, $4, $5,
                $6, $7, $8,
                $9, $10,
-               false, false, false, false,
+               $33::uuid IS NOT NULL, false, $33::uuid IS NOT NULL, $33::uuid IS NOT NULL,
                $11, $12, $13,
                $14, $15,
                $16, $17, $18,
@@ -929,6 +969,8 @@ pub(super) async fn create_counterparty_invoice<D: InvoicesDeps>(
     .bind(auth.user_id)
     .bind(&address_supplement)
     .bind(body.related_order_id)
+    .bind(invoice_scope)
+    .bind(own_patient_id)
     .fetch_one(&mut *transaction)
     .await
     {
@@ -960,13 +1002,27 @@ pub(super) async fn create_counterparty_invoice<D: InvoicesDeps>(
         }
     };
 
+    if received_payment.is_some() {
+        let stored = async {
+            let mut terms = document_terms::load(&mut transaction, invoice_id).await?;
+            terms.received_payment = received_payment.clone();
+            document_terms::store(&mut transaction, invoice_id, &terms).await
+        }
+        .await;
+        if let Err(error) = stored {
+            tracing::error!(%error, %invoice_id, "note payment received before counterparty invoice");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+        }
+    }
+
     if let Err(error) = write_invoice_audit_tx(
         &mut transaction,
         auth.user_id,
         "create_counterparty_invoice",
         invoice_id,
         json!({
-            "invoice_scope": "counterparty",
+            "invoice_scope": invoice_scope,
+            "patient_id": own_patient_id,
             "currency": currency,
             "total_gross": decimal_to_string(snapshot.total_gross),
             "recipient_provider_id": provider_id,
@@ -975,6 +1031,9 @@ pub(super) async fn create_counterparty_invoice<D: InvoicesDeps>(
             "recipient_entity_type": entity_type,
             "recipient_entity_id": entity_id,
             "related_order_id": body.related_order_id,
+            "payment_received": received_payment
+                .as_ref()
+                .map(document_terms::ReceivedPayment::to_json),
             "request_id": body.request_id,
         }),
     )
@@ -995,7 +1054,8 @@ pub(super) async fn create_counterparty_invoice<D: InvoicesDeps>(
         "invoice.created",
         invoice_id,
         json!({
-            "invoice_scope": "counterparty",
+            "invoice_scope": invoice_scope,
+            "patient_id": own_patient_id,
             "currency": currency,
             "total_gross": decimal_to_string(snapshot.total_gross),
         }),

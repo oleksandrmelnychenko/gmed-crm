@@ -1,6 +1,6 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Fragment, Suspense, lazy, useEffect, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from "react";
-import { Building2, FilePlus2, ReceiptText, NotebookPen, Banknote, BookMarked, ListOrdered, Calculator, AlertCircle, FileText, LoaderCircle, CalendarRange, Wallet, CircleAlert } from "lucide-react";
+import { Building2, FilePlus2, History, ReceiptText, NotebookPen, Banknote, BookMarked, ListOrdered, Calculator, AlertCircle, FileText, LoaderCircle, CalendarRange, Wallet, CircleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -77,7 +77,7 @@ const LazyCreateCounterpartyInvoiceDialog = lazy(async () => {
 const LINE_NOTES_TEXT_RE = /[\p{L}\p{N}]/u;
 const HTML_TAG_RE = /<[^>]*>/g;
 
-type OutgoingInvoiceMode = "quote" | "counterparty";
+type OutgoingInvoiceMode = "quote" | "counterparty" | "prepaid";
 
 type Props = {
   open: boolean;
@@ -113,13 +113,19 @@ function CreateInvoiceDialogContent({ open, busy, dirty, optionsBusy, error, opt
   const de = lang === "de";
   const quoteEnabled = counterparty?.quoteEnabled ?? true;
   const counterpartyEnabled = Boolean(counterparty?.enabled);
-  const showModeSwitch = quoteEnabled && counterpartyEnabled;
+  const showModeSwitch = counterpartyEnabled;
   const [selectedMode, setMode] = useState<OutgoingInvoiceMode>(quoteEnabled ? "quote" : "counterparty");
-  const mode: OutgoingInvoiceMode = showModeSwitch ? selectedMode : quoteEnabled ? "quote" : "counterparty";
+  const mode: OutgoingInvoiceMode = showModeSwitch ? selectedMode : "quote";
+  const free = mode !== "quote";
+  const modes = [
+    ...(quoteEnabled ? [{ id: "quote" as const, icon: ReceiptText, label: de ? "Nach KV / Auftrag" : "По смете / заказу" }] : []),
+    { id: "counterparty" as const, icon: Building2, label: de ? "An Klinik / Empfänger" : "Контрагенту / клинике" },
+    { id: "prepaid" as const, icon: History, label: de ? "Alte Vorauszahlung" : "Старая предоплата" },
+  ];
   const [counterpartyBusy, setCounterpartyBusy] = useState(false);
   const [counterpartyDirty, setCounterpartyDirty] = useState(false);
 
-  const activeBusy = mode === "counterparty" ? counterpartyBusy : busy;
+  const activeBusy = free ? counterpartyBusy : busy;
   const money = (value: unknown) => formatCurrency(value, lang, selectedQuote?.currency);
   const orderId = selectedQuote?.order_id ?? "";
   const formBusy = busy;
@@ -367,7 +373,7 @@ function CreateInvoiceDialogContent({ open, busy, dirty, optionsBusy, error, opt
             )}
           >
             <DialogTitle className={cn("text-[15px] font-semibold", showModeSwitch && "pr-10 md:pr-0")}>
-              <SectionHeading icon={mode === "counterparty" ? Building2 : FilePlus2}>
+              <SectionHeading icon={mode === "counterparty" ? Building2 : mode === "prepaid" ? History : FilePlus2}>
                 {t.invoices_new}
               </SectionHeading>
             </DialogTitle>
@@ -379,51 +385,38 @@ function CreateInvoiceDialogContent({ open, busy, dirty, optionsBusy, error, opt
                   data-testid="outgoing-invoice-mode-switch"
                   className="inline-flex h-8 max-w-full items-center rounded-lg border border-border bg-muted/80 p-0.5"
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === "quote"}
-                    data-testid="outgoing-invoice-mode-quote"
-                    disabled={activeBusy}
-                    onClick={() => {
-                      setMode("quote");
-                      setCounterpartyBusy(false);
-                      setCounterpartyDirty(false);
-                    }}
-                    className={cn(
-                      "inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-                      mode === "quote"
-                        ? "bg-card font-semibold text-foreground shadow-xs ring-1 ring-border/70"
-                        : "font-medium text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <ReceiptText aria-hidden="true" className="size-3.5 shrink-0" />
-                    <span>{de ? "Nach KV / Auftrag" : "По смете / заказу"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === "counterparty"}
-                    data-testid="outgoing-invoice-mode-counterparty"
-                    disabled={activeBusy}
-                    onClick={() => setMode("counterparty")}
-                    className={cn(
-                      "inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-                      mode === "counterparty"
-                        ? "bg-card font-semibold text-foreground shadow-xs ring-1 ring-border/70"
-                        : "font-medium text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <Building2 aria-hidden="true" className="size-3.5 shrink-0" />
-                    <span>{de ? "An Klinik / Empfänger" : "Контрагенту / клинике"}</span>
-                  </button>
+                  {modes.map(({ id, icon: Icon, label }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={mode === id}
+                      data-testid={`outgoing-invoice-mode-${id}`}
+                      disabled={activeBusy}
+                      onClick={() => {
+                        if (mode === id) return;
+                        setMode(id);
+                        setCounterpartyBusy(false);
+                        setCounterpartyDirty(false);
+                      }}
+                      className={cn(
+                        "inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                        mode === id
+                          ? "bg-card font-semibold text-foreground shadow-xs ring-1 ring-border/70"
+                          : "font-medium text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
                 </div>
               </div>
             ) : null}
             {showModeSwitch ? <div aria-hidden="true" className="hidden md:block" /> : null}
           </div>
         </DialogHeader>
-        {mode === "counterparty" && counterpartyEnabled && counterparty ? (
+        {free && counterpartyEnabled && counterparty ? (
           <Suspense
             fallback={
               <div className="flex flex-1 items-center justify-center p-8">
@@ -433,7 +426,9 @@ function CreateInvoiceDialogContent({ open, busy, dirty, optionsBusy, error, opt
           >
             <LazyCreateCounterpartyInvoiceDialog
               embedded
-              open={open && mode === "counterparty"}
+              key={mode}
+              prepaid={mode === "prepaid"}
+              open={open}
               onOpenChange={onOpenChange}
               lang={lang}
               canLinkOrder={counterparty.canLinkOrder}

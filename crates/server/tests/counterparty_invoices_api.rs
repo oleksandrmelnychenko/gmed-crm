@@ -1862,3 +1862,133 @@ async fn doctor_recipient_is_addressed_at_the_clinic() {
     );
     assert_eq!(released["recipient"]["street"], "Klinikstraße 10");
 }
+
+fn balance(summary: &Value) -> Option<f64> {
+    summary["summary"]["credit_balance"]
+        .as_str()?
+        .parse::<f64>()
+        .ok()
+        .map(f64::abs)
+}
+
+/// A client sent 10 000 € two months ago, before there was an order. The invoice
+/// closes it: services, what clinics were paid, the day the money came, the rest.
+#[tokio::test]
+async fn an_old_prepayment_without_an_order_is_closed_by_a_free_invoice() {
+    let Some((app, pool, _admin_id)) = test_context().await else {
+        return;
+    };
+    ensure_issuer_tax_registration(&pool).await;
+    let tag = unique_tag("cp-prepaid");
+    let billing_id = seed_user(&pool, &tag, "billing").await;
+    let ceo_id = seed_user(&pool, &tag, "ceo").await;
+    let billing_auth = bearer(billing_id, "billing");
+    let (patient_id, _) = seed_patient_with_portal_user(&pool, ceo_id, &tag).await;
+    let today = gmed_server::app_time::today();
+    let arrived = today - chrono::Duration::days(61);
+    let payload = |received_on: String, amount: &str| {
+        json!({
+            "payer_patient_id": patient_id, "entity_type": "patient",
+            "payer_contact_name": format!("Max Muster {tag}"),
+            "payer_contact_is_organisation": false,
+            "payer_address_street": "Musterweg 1", "payer_address_zip": "10115",
+            "payer_address_city": "Berlin", "payer_address_country": "DE",
+            "currency": "EUR",
+            "payment_received": {
+                "received_on": received_on, "amount_gross": amount,
+                "payment_method": "bank_transfer"
+            },
+            "line_items": [
+                { "description": "Koordination", "quantity": "1", "unit_price_net": "2000.00",
+                  "vat_rate": "19", "vat_category": "standard" },
+                { "description": "Klinikkosten", "quantity": "1", "unit_price_net": "7120.00",
+                  "vat_rate": "0", "vat_category": "pass_through" }
+            ]
+        })
+    };
+    let create = async |body: Value| {
+        json_request(&app, "POST", "/api/v1/invoices", &billing_auth, Some(body)).await
+    };
+    for (day, amount) in [
+        ((today + chrono::Duration::days(1)).to_string(), "10000.00"),
+        (arrived.to_string(), "0"),
+    ] {
+        let (status, body) = create(payload(day, amount)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    let (status, draft) = create(payload(arrived.to_string(), "10000.00")).await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    assert_eq!(draft["total_gross"], "9500");
+    assert_eq!(draft["invoice_scope"], "patient");
+    assert_eq!(draft["patient_id"], json!(patient_id));
+    assert_eq!(
+        draft["payment_received"]["received_on"],
+        arrived.to_string()
+    );
+    let id = draft["id"].as_str().expect("invoice id").to_string();
+
+    let (status, released) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{id}/status"),
+        &billing_auth,
+        Some(json!({ "status": "sent", "confirm_overpayment": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released}");
+    let (status, detail) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/invoices/{id}"),
+        &billing_auth,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["status"], "paid", "{detail}");
+    assert_eq!(detail["balance_due"], "0", "{detail}");
+    let summary = async || {
+        let (status, body) = json_request(
+            &app,
+            "GET",
+            &format!("/api/v1/patients/{patient_id}/account-statement"),
+            &billing_auth,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    };
+    let with_rest = summary().await;
+    let booked: (chrono::NaiveDate, rust_decimal::Decimal) = sqlx::query_as(
+        "SELECT received_on, amount_gross FROM invoice_payment_transactions
+          WHERE invoice_id = $1::uuid AND transaction_type = 'payment'",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .expect("payment");
+    assert_eq!(booked, (arrived, rust_decimal::Decimal::from(10_000)));
+
+    let (status, refund) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{id}/refunds"),
+        &billing_auth,
+        Some(json!({
+            "request_id": Uuid::new_v4(), "amount_gross": "500.00",
+            "payment_method": "bank_transfer", "refunded_on": today.to_string(),
+            "reason": "Restguthaben"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{refund}");
+    let settled = summary().await;
+    assert_eq!(balance(&with_rest), Some(500.0), "{with_rest}");
+    assert_eq!(
+        with_rest["summary"]["balance_side"], "credit",
+        "{with_rest}"
+    );
+    assert_eq!(balance(&settled), Some(0.0), "{settled}");
+}

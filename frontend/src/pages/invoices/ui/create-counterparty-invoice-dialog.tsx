@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Building2, Calculator, Check, FileText, ListOrdered, LoaderCircle, Pencil, Plus, SlidersHorizontal, Trash2, UsersRound, X } from "lucide-react";
+import { ArrowLeft, Banknote, Building2, Calculator, Check, FileText, ListOrdered, LoaderCircle, Pencil, Plus, SlidersHorizontal, Trash2, UsersRound, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { CountrySelect, countryCodeFromStoredValue, countryNameForDisplay } from "@/components/ui/country-select";
@@ -10,7 +10,8 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { StatusChip } from "@/components/ui/status-chip";
 import { Banner as ShellBanner, Field, inputClass, selectClass, textareaClass } from "@/components/ui-shell";
-import { formatMoneyAmount, normalizeMoneyInput, parseMoneyInput } from "@/lib/money";
+import { appDateKey } from "@/lib/app-time-zone";
+import { formatMoneyAmount, normalizeMoneyInput, parseMoneyInput, roundCents } from "@/lib/money";
 
 import {
   createCounterpartyInvoice,
@@ -26,6 +27,17 @@ import {
   freeFormVatValue,
   type DraftFreeFormLineForm,
 } from "../model/draft-editor";
+import {
+  blankReceivedPayment,
+  paymentMethodLabel,
+  receivedAmount,
+  receivedPaymentPayload,
+  receivedPaymentProblem,
+  receivedPaymentProblemText,
+  type ReceivedPaymentForm,
+} from "../model/document-terms";
+import { catalogServiceLine, type CatalogServicePick } from "../model/catalog-service-line";
+import { INVOICE_PAYMENT_METHODS } from "../model/payment-correction";
 import { localizeInvoiceError } from "../model/invoice-errors";
 import { recipientEntityTypeLabel } from "../model/invoice-model";
 import type {
@@ -35,6 +47,8 @@ import type {
   RecipientDirectoryItem,
   TaxProfileOption,
 } from "../model/types";
+import { CatalogServicePicker } from "./catalog-service-picker";
+import { GuardedDateInput } from "./guarded-date-input";
 import { RelatedOrderPicker } from "./related-order-picker";
 import { ReleaseDueDateField } from "./release-due-date-field";
 
@@ -60,6 +74,7 @@ export type CounterpartyInvoiceFormState = {
   notes: string;
   internalNote: string;
   relatedOrder: OrderOption | null;
+  receivedPayment: ReceivedPaymentForm;
   lines: DraftFreeFormLineForm[];
 };
 
@@ -68,11 +83,11 @@ const CURRENCIES = ["EUR", "USD", "CHF", "GBP"] as const;
 const CATALOGUE_LIMIT = 50;
 const SEARCH_LIMIT_PER_TYPE = 8;
 
-export function blankCounterpartyInvoiceForm(): CounterpartyInvoiceFormState {
+export function blankCounterpartyInvoiceForm(prepaid = false): CounterpartyInvoiceFormState {
   return {
     selectedRecord: null,
     contactName: "",
-    isOrganisation: true,
+    isOrganisation: !prepaid,
     email: "",
     phone: "",
     addressSupplement: "",
@@ -91,6 +106,7 @@ export function blankCounterpartyInvoiceForm(): CounterpartyInvoiceFormState {
     notes: "",
     internalNote: "",
     relatedOrder: null,
+    receivedPayment: { ...blankReceivedPayment(), enabled: prepaid },
     lines: [blankFreeFormLine("line-0")],
   };
 }
@@ -171,7 +187,7 @@ export function counterpartyFormDirty(form: CounterpartyInvoiceFormState): boole
     form.notes, form.internalNote,
   ].some((value) => value.trim() !== "");
   return typed
-    || Boolean(form.selectedRecord || form.relatedOrder)
+    || Boolean(form.selectedRecord || form.relatedOrder || form.receivedPayment.receivedOn || form.receivedPayment.amount.trim())
     || form.country !== blank.country
     || form.currency !== blank.currency
     || form.recipientLanguage !== blank.recipientLanguage
@@ -183,6 +199,7 @@ export function counterpartyFormDirty(form: CounterpartyInvoiceFormState): boole
 export function counterpartyInvoiceFormProblem(
   form: CounterpartyInvoiceFormState,
   lang: "de" | "ru",
+  today: string = appDateKey(),
 ): string | null {
   const hasRecipient = Boolean(
     form.selectedRecord?.provider_id ||
@@ -246,7 +263,11 @@ export function counterpartyInvoiceFormProblem(
       ? "Der Rechnungsbetrag muss größer als 0 sein."
       : "Сумма счёта должна быть больше нуля.";
   }
-  return null;
+  if (form.receivedPayment.enabled && !form.receivedPayment.amount.trim()) {
+    return lang === "de" ? "Betrag der Vorauszahlung angeben." : "Укажите сумму предоплаты.";
+  }
+  const received = receivedPaymentProblem(form.receivedPayment, totals?.gross ?? 0, today);
+  return received ? receivedPaymentProblemText(received, lang === "de") : null;
 }
 
 export function buildCounterpartyInvoicePayload(
@@ -288,6 +309,7 @@ export function buildCounterpartyInvoicePayload(
     notes: text(form.notes),
     internal_note: text(form.internalNote),
     related_order_id: form.relatedOrder?.id ?? null,
+    payment_received: receivedPaymentPayload(form.receivedPayment),
     line_items: form.lines.map((line) => ({
       description: line.description.trim(),
       service_date: line.serviceDate || null,
@@ -315,6 +337,8 @@ type Props = {
   canLinkOrder?: boolean;
   onCreated: (invoice: InvoiceItem) => void;
   embedded?: boolean;
+  /** Closes money that came before there was an order: who paid, when, how much. */
+  prepaid?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onDirtyChange?: (dirty: boolean) => void;
 };
@@ -342,10 +366,11 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
   const { open, onOpenChange, lang, onCreated, onBusyChange, onDirtyChange } = props;
   const canLinkOrder = props.canLinkOrder ?? false;
   const embedded = props.embedded ?? false;
+  const prepaid = props.prepaid ?? false;
   const uiLang: "de" | "ru" = lang === "de" ? "de" : "ru";
   const de = uiLang === "de";
 
-  const [form, setForm] = useState<CounterpartyInvoiceFormState>(blankCounterpartyInvoiceForm);
+  const [form, setForm] = useState<CounterpartyInvoiceFormState>(() => blankCounterpartyInvoiceForm(prepaid));
   const [recipientEntry, setRecipientEntry] = useState<RecipientEntry>("search");
   const [recipientFieldsOpen, setRecipientFieldsOpen] = useState(false);
   const [openLineExtras, setOpenLineExtras] = useState<ReadonlySet<string>>(() => new Set());
@@ -363,6 +388,8 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
   const nextLineSeqRef = useRef(1);
 
   const dirty = counterpartyFormDirty(form);
+  const [receivedDateRefused, setReceivedDateRefused] = useState(false);
+  const setReceived = (next: Partial<ReceivedPaymentForm>) => commitForm({ ...form, receivedPayment: { ...form.receivedPayment, ...next } });
 
   function commitForm(next: CounterpartyInvoiceFormState) {
     setForm(next);
@@ -378,7 +405,9 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
   const searching = !selectedRecord && recipientEntry === "search";
   const directoryBusy = !directory || directory.query !== directoryQuery;
   const directoryItems = !directoryBusy && directory ? directory.items : [];
-  const showRecipientFields = selectedRecord ? recipientFieldsOpen : recipientEntry === "manual";
+  // The invoice is the patient's own: name and address come from the card, the rest stays on the balance.
+  const ownPatient = prepaid && selectedRecord?.entity_type === "patient";
+  const showRecipientFields = selectedRecord ? recipientFieldsOpen && !ownPatient : recipientEntry === "manual";
   const summary = counterpartyRecipientSummary(form, uiLang);
 
   useEffect(() => {
@@ -421,7 +450,7 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
       searchInvoiceRecipientDirectory(
         directoryQuery
           ? { search: directoryQuery, limit: SEARCH_LIMIT_PER_TYPE }
-          : { entityType: "provider", limit: CATALOGUE_LIMIT },
+          : { entityType: prepaid ? "patient" : "provider", limit: CATALOGUE_LIMIT },
       )
         .then((items) => {
           if (!cancelled) setDirectory({ query: directoryQuery, items, failed: false });
@@ -434,7 +463,7 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [searching, directoryQuery]);
+  }, [searching, directoryQuery, prepaid]);
 
   const standardTaxProfile = useMemo(
     () => taxProfiles.find((p) => Number(p.vat_rate) === 19 && p.vat_category === "standard"),
@@ -460,6 +489,14 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
       ...form,
       lines: form.lines.filter((_, i) => i !== index),
     });
+  };
+
+  const addCatalogService = (pick: CatalogServicePick) => {
+    const key = `line-${nextLineSeqRef.current}`;
+    nextLineSeqRef.current += 1;
+    // The empty row the window opens with makes room for the first service.
+    const filled = form.lines.filter((line) => line.description.trim() || line.unitPriceNet.trim() || counterpartyLineHasExtras(line));
+    commitForm({ ...form, lines: [...filled, catalogServiceLine(key, pick, taxProfiles, form.recipientLanguage)] });
   };
 
   const addLine = () => {
@@ -513,7 +550,7 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
     setError(null);
     await runAsyncAction(
       async () => {
-        const payload = buildCounterpartyInvoicePayload(form, requestIdRef.current);
+        const payload = buildCounterpartyInvoicePayload(ownPatient ? { ...form, relatedOrder: null } : form, requestIdRef.current);
         const created = await createCounterpartyInvoice(payload);
         lastDirtyRef.current = false;
         onDirtyChange?.(false);
@@ -540,6 +577,15 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
       },
     );
   }
+
+  const received = form.receivedPayment.enabled ? receivedAmount(form.receivedPayment, totals.gross) : Number.NaN;
+  const receivedRows: [string, number][] = Number.isFinite(received) && received > 0
+    ? [
+        [de ? "Erhalten" : "Получено", received],
+        [de ? "Noch zu zahlen" : "Осталось оплатить", Math.max(0, roundCents(totals.gross - received))],
+        ...(received > totals.gross ? [[ownPatient ? (de ? "Auf das Patientenkonto" : "На баланс пациента") : de ? "Überzahlung" : "Переплата", roundCents(received - totals.gross)] as [string, number]] : []),
+      ]
+    : [];
 
   const recipientFields = (
     <div className="grid min-w-0 gap-3 sm:grid-cols-2" data-testid="counterparty-recipient-fields">
@@ -700,9 +746,11 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
                 }}
               >
                 <option value="">
-                  {de
-                    ? "Klinik, Arzt, Patient oder Kontakt wählen…"
-                    : "Выберите клинику, врача, пациента или контакт…"}
+                  {prepaid
+                    ? (de ? "Patient, Anfrage oder Kontakt wählen…" : "Выберите пациента, лида или контакт…")
+                    : de
+                      ? "Klinik, Arzt, Patient oder Kontakt wählen…"
+                      : "Выберите клинику, врача, пациента или контакт…"}
                 </option>
                 {directoryItems.map((item) => {
                   const kind = recipientEntityTypeLabel(item.entity_type, uiLang);
@@ -742,17 +790,19 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
                   ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-expanded={recipientFieldsOpen}
-                    data-testid="counterparty-edit-recipient"
-                    onClick={() => setRecipientFieldsOpen((current) => !current)}
-                  >
-                    <Pencil aria-hidden="true" />
-                    {de ? "Ändern" : "Изменить"}
-                  </Button>
+                  {ownPatient ? null : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-expanded={recipientFieldsOpen}
+                      data-testid="counterparty-edit-recipient"
+                      onClick={() => setRecipientFieldsOpen((current) => !current)}
+                    >
+                      <Pencil aria-hidden="true" />
+                      {de ? "Ändern" : "Изменить"}
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="ghost"
@@ -771,8 +821,33 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
             {showRecipientFields ? recipientFields : null}
           </section>
 
+          {prepaid ? (
+            <section className="space-y-3 rounded-xl border border-border/50 bg-card p-3.5" data-testid="counterparty-received-payment">
+              <h3><SectionHeading icon={Banknote}>{de ? "Erhaltene Vorauszahlung" : "Полученная предоплата"}</SectionHeading></h3>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field htmlFor="counterparty-receivedOn" label={de ? "Eingegangen am *" : "Дата поступления *"}>
+                  <GuardedDateInput id="counterparty-receivedOn" className={inputClass} max={appDateKey()} value={form.receivedPayment.receivedOn}
+                    onRefusedChange={setReceivedDateRefused} onChange={(event) => setReceived({ receivedOn: event.target.value })} />
+                </Field>
+                <Field htmlFor="counterparty-receivedAmount" label={de ? "Betrag *" : "Сумма *"}>
+                  <MoneyInput id="counterparty-receivedAmount" className={`${inputClass} text-right`} value={form.receivedPayment.amount}
+                    onChange={(event) => setReceived({ amount: event.target.value })} />
+                </Field>
+                <Field htmlFor="counterparty-receivedMethod" label={de ? "Zahlungsart" : "Способ оплаты"}>
+                  <NativeComboboxSelect id="counterparty-receivedMethod" className={selectClass} value={form.receivedPayment.method}
+                    onChange={(event) => setReceived({ method: event.target.value })}>
+                    {INVOICE_PAYMENT_METHODS.map((method) => <option key={method} value={method}>{paymentMethodLabel(method, de)}</option>)}
+                  </NativeComboboxSelect>
+                </Field>
+              </div>
+            </section>
+          ) : null}
+
           <section className="space-y-3 rounded-xl border border-border/60 bg-card p-3.5">
             <h3><SectionHeading icon={ListOrdered}>{de ? "Positionen" : "Позиции"}</SectionHeading></h3>
+            {prepaid ? (
+              <CatalogServicePicker de={de} currency={form.currency} effectiveOn={form.serviceDateTo} disabled={busy} onPick={addCatalogService} />
+            ) : null}
 
             <div className="space-y-2.5">
               {form.lines.map((line, index) => {
@@ -1009,7 +1084,7 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
                 />
               </Field>
             </div>
-            {canLinkOrder ? (
+            {canLinkOrder && !ownPatient ? (
               <Field htmlFor="counterparty-relatedOrder" label={de ? "Auftrag (wird nicht gedruckt)" : "Заказ (не печатается)"}>
                 <RelatedOrderPicker
                   id="counterparty-relatedOrder"
@@ -1085,6 +1160,12 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
                     <dt>{de ? "Gesamt" : "Итого"}</dt>
                     <dd className="text-lg">{money(totals.gross)}</dd>
                   </div>
+                  {receivedRows.map(([label, amount]) => (
+                    <div key={label} className="flex justify-between gap-3" data-testid="counterparty-received-row">
+                      <dt className="text-muted-foreground">{label}</dt>
+                      <dd>{money(amount)}</dd>
+                    </div>
+                  ))}
                 </dl>
                 {problem ? (
                   <p role="status" className="text-xs leading-5 text-muted-foreground">
@@ -1109,7 +1190,7 @@ function CreateCounterpartyInvoiceDialogContent(props: Props) {
               <Button
                 type="button"
                 size="sm"
-                disabled={busy || Boolean(problem)}
+                disabled={busy || Boolean(problem) || (form.receivedPayment.enabled && receivedDateRefused)}
                 data-testid="counterparty-invoice-submit"
                 onClick={() => void handleSubmit()}
               >
