@@ -34,6 +34,8 @@ import {
   type MedicationReviewDisposition,
 } from "./constants-and-helpers";
 import { LabCandidateEditor } from "./lab-candidate-editor";
+import type { AllDoctorOption } from "@/pages/patients/data/patient-clinical";
+import type { ProviderSummary } from "@/pages/providers/model/types";
 import { MedicationCandidateEditor } from "./medication-candidate-editor";
 import { VitalCandidateEditor } from "./vital-candidate-editor";
 
@@ -53,6 +55,8 @@ export function ClinicalImportCandidateCard({
   labMatch,
   seriesOptions,
   requiresExplicitSeries,
+  providers,
+  allDoctors,
   onActivate,
   onPatch,
   onSetMedicationDecision,
@@ -76,6 +80,8 @@ export function ClinicalImportCandidateCard({
   labMatch: LabImportMatch | null;
   seriesOptions: ExistingClinicalImportItem[];
   requiresExplicitSeries: boolean;
+  providers: ProviderSummary[];
+  allDoctors: AllDoctorOption[];
   onActivate: () => void;
   onPatch: (patch: Partial<ClinicalDocumentImportCandidate>) => void;
   onSetMedicationDecision: (decision: "include" | "exclude") => void;
@@ -221,6 +227,9 @@ export function ClinicalImportCandidateCard({
               onSourceCountryChange={onSourceCountryChange}
               seriesOptions={seriesOptions}
               requiresExplicitSeries={requiresExplicitSeries}
+              providers={providers}
+              allDoctors={allDoctors}
+              lang={lang}
               tx={tx}
               onFocus={onActivate}
               onPatch={onPatch}

@@ -1092,6 +1092,122 @@ async fn clinical_import_prepare_requires_explicit_exclusion_for_unselected_medi
     assert_eq!(prepared["status"], "applying");
 }
 
+/// Client 2026-12-27: what was reviewed in the scan arrives in the card, and
+/// the card can correct it afterwards.
+#[tokio::test]
+async fn an_imported_medication_keeps_its_prescription_and_can_be_corrected() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("ocr-medication-edit");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let bearer = auth_header_for(admin_id, "ceo");
+    let provider = |kind: &'static str| {
+        let (pool, name) = (pool.clone(), format!("{tag}-{kind}"));
+        async move {
+            sqlx::query_scalar::<_, Uuid>(
+                "INSERT INTO providers (name, provider_type) VALUES ($1, $2) RETURNING id",
+            )
+            .bind(name)
+            .bind(kind)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let practice = provider("medical").await;
+    let hotel = provider("non_medical").await;
+    let doctor: Uuid = sqlx::query_scalar(
+        "INSERT INTO provider_doctors (provider_id, name) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(practice)
+    .bind(format!("{tag} Arzt"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO provider_doctor_links (provider_id, doctor_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+    )
+    .bind(practice)
+    .bind(doctor)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let payload = json!({
+        "candidate_id": "med-edit",
+        "wirkstoff": "Colecalciferol",
+        "handelsname": "Beispiel-D",
+        "category": "besondere",
+        "staerke": "20.000 I.E.",
+        "einnahmeform": "Oral",
+        "hinweis": "3x/Woche",
+        "verordnet_am": "2025-03-12",
+        "source_country": "DE",
+        "identifiers": { "atc_code": "A11CC05" },
+        "provider_id": practice,
+        "doctor_id": doctor,
+    });
+    let mut wrong = payload.clone();
+    wrong["provider_id"] = json!(hotel);
+    let import_id =
+        seed_medication_review_import(&pool, patient_id, admin_id, "med-edit", &tag).await;
+    let candidate = json!({
+        "id": "med-edit", "target": "medication",
+        "value": "Reviewed medication candidate", "selected": true,
+    });
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/clinical-document-imports/{import_id}/prepare"),
+        &bearer,
+        Some(json!({
+            "reviewed_draft": { "candidates": [candidate], "warnings": [] },
+            "source_country": "DE",
+            "patient_identity_confirmed": true,
+            "candidate_payloads": { "med-edit": wrong },
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+
+    let (status, saved) = persist_reviewed_medication(
+        &app, &pool, &bearer, patient_id, admin_id, "med-edit", "DE", payload,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved:?}");
+
+    let clinical = format!("/api/v1/patients/{patient_id}/clinical");
+    let (_, record) = json_request(&app, "GET", &clinical, &bearer, None).await;
+    let mut medication = record["medications"][0].clone();
+    assert_eq!(medication["verordnet_am"], "2025-03-12");
+    assert_eq!(medication["category"], "besondere");
+    assert_eq!(medication["einnahmeform"], "Oral");
+    assert_eq!(medication["provider_id"], practice.to_string());
+    assert_eq!(medication["doctor_id"], doctor.to_string());
+
+    // The form was missing: choosing it changes what the product is.
+    medication["form"] = json!("KAPS");
+    let (status, answer) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/medications"),
+        &bearer,
+        Some(json!({ "items": [medication] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer:?}");
+    let (form, identifiers): (Option<String>, Value) = sqlx::query_as(
+        "SELECT form, source_identifiers FROM patient_medications WHERE patient_id = $1 AND superseded_at IS NULL",
+    )
+    .bind(patient_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(form.as_deref(), Some("KAPS"));
+    assert_eq!(identifiers, json!({}));
+}
+
 #[tokio::test]
 async fn reviewed_medication_import_is_idempotent_and_keeps_regimen_history() {
     let Some((app, pool, admin_id)) = test_context().await else {

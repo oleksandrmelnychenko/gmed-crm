@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Plus, X } from "lucide-react";
 
@@ -99,6 +99,7 @@ export function ClinicalImportConstructorForm({
   fields,
   onFieldsChange,
   lang,
+  prescriber,
   onSubmit,
   onCancel,
 }: {
@@ -107,6 +108,8 @@ export function ClinicalImportConstructorForm({
   fields: ConstructorFields;
   onFieldsChange: (fields: ConstructorFields) => void;
   lang: string;
+  /** Provider and doctor of a medication. */
+  prescriber?: ReactNode;
   onSubmit: (fields: ConstructorFields) => void;
   onCancel: () => void;
 }) {
@@ -145,7 +148,7 @@ export function ClinicalImportConstructorForm({
     >
       <div className="flex items-start justify-between gap-3">
         <h5 className="min-w-0 text-sm font-semibold">{tx(`Новый блок: ${targetLabel}`, `Neuer Block: ${targetLabel}`)}</h5>
-        <Button type="button" size="icon" variant="ghost" className="size-8 shrink-0" onClick={onCancel} aria-label={tx("Отмена", "Abbrechen")}>
+        <Button type="button" size="icon" variant="ghost" className="size-8 shrink-0" data-inline-cancel onClick={onCancel} aria-label={tx("Отмена", "Abbrechen")}>
           <X className="size-4" />
         </Button>
       </div>
@@ -174,6 +177,7 @@ export function ClinicalImportConstructorForm({
                 />
               ) : spec.kind === "select" ? (
                 <NativeComboboxSelect value={value} aria-invalid={invalid} className={cn(controlClass, "h-10")} onChange={(event) => update(event.target.value)}>
+                  {spec.optional ? <option value="">—</option> : null}
                   {spec.options?.map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label[de ? "de" : "ru"]}
@@ -195,6 +199,7 @@ export function ClinicalImportConstructorForm({
             </label>
           );
         })}
+        {prescriber ? <div className="sm:col-span-2">{prescriber}</div> : null}
       </div>
 
       {showMissing && missing.length > 0 ? (
@@ -206,7 +211,7 @@ export function ClinicalImportConstructorForm({
       ) : null}
 
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="outline" className="h-9" onClick={onCancel}>
+        <Button type="button" variant="outline" className="h-9" data-inline-cancel onClick={onCancel}>
           {tx("Отмена", "Abbrechen")}
         </Button>
         <Button type="submit" className="h-9 gap-1.5">

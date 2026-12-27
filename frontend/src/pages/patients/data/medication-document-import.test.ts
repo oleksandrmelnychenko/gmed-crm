@@ -249,7 +249,7 @@ describe("structured medication document import", () => {
       wirkstoff: "Metoprolol",
       handelsname: "Metohexal",
       staerke: "50 mg",
-      einnahmeform: "oral",
+      einnahmeform: "Oral",
       dose_morgens: "1",
       dose_mittags: "0",
       dose_abends: "1",
@@ -387,5 +387,22 @@ describe("structured medication document import", () => {
     );
     expect(edited.normalized.source_date).toBe("2026-08-10");
     expect(edited.value).toContain("Datum: 2026-08-10");
+  });
+
+  it("offers a document date entered by hand as the day of prescription", () => {
+    const dated = updateMedicationCandidateField(candidate({ wirkstoff: "Colecalciferol" }), "source_date", "2025-03-12");
+    expect(dated.normalized.verordnet_am).toBe("2025-03-12");
+    const own = updateMedicationCandidateField(
+      candidate({ wirkstoff: "Colecalciferol", source_date: "2025-03-12", verordnet_am: "2025-02-01" }),
+      "source_date",
+      "2025-03-13",
+    );
+    expect(own.normalized.verordnet_am).toBe("2025-02-01");
+  });
+
+  it("sends the prescriber only when one is chosen", () => {
+    const prescribed = medicationImportPayload(candidate({ wirkstoff: "Colecalciferol", provider_id: "p-1", doctor_id: "d-1" }), "DE");
+    expect(prescribed).toMatchObject({ provider_id: "p-1", doctor_id: "d-1" });
+    expect(medicationImportPayload(candidate({ wirkstoff: "Colecalciferol", provider_id: null }), "DE")).not.toHaveProperty("provider_id");
   });
 });

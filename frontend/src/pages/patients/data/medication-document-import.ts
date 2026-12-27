@@ -8,6 +8,7 @@ import type {
   MedicationCategory,
   MedicationStatus,
 } from "./patient-clinical";
+import { darreichungsformOptions, einnahmeformOptions, matchMedicationOption } from "./medication-options";
 import { COUNTRY_CODES } from "@/components/ui/country-select";
 
 const medicationStatuses = new Set<MedicationStatus>([
@@ -273,6 +274,13 @@ export function updateMedicationCandidateField(
   value: string | boolean,
 ): Pick<ClinicalDocumentImportCandidate, "normalized" | "value"> {
   const normalized = { ...candidate.normalized, [field]: value };
+  if (field === "source_date") {
+    // The card shows the day of prescription. A document date entered by hand
+    // is offered as that day until another one is given.
+    const before = text(candidate.normalized.source_date) ?? text(candidate.normalized.effective_date);
+    const prescribed = text(candidate.normalized.verordnet_am);
+    if (!prescribed || prescribed === before) normalized.verordnet_am = value;
+  }
   if (field === "wirkstoff" && typeof value === "string" && value.trim()) {
     const reviewReasons = Array.isArray(candidate.normalized.review_reasons)
       ? candidate.normalized.review_reasons.filter(
@@ -375,8 +383,12 @@ export function medicationImportPayload(
       ? normalized.category == null ? null : category(normalized.category)
       : undefined,
     staerke: optionalText(normalized, "staerke"),
-    form: optionalText(normalized, "form"),
-    einnahmeform: optionalText(normalized, "einnahmeform"),
+    form: hasOwn(normalized, "form")
+      ? matchMedicationOption(darreichungsformOptions("de"), text(normalized.form) ?? "") || null
+      : undefined,
+    einnahmeform: hasOwn(normalized, "einnahmeform")
+      ? matchMedicationOption(einnahmeformOptions("de"), text(normalized.einnahmeform) ?? "") || null
+      : undefined,
     dose_morgens: optionalText(normalized, "dose_morgens"),
     dose_mittags: optionalText(normalized, "dose_mittags"),
     dose_abends: optionalText(normalized, "dose_abends"),
@@ -411,6 +423,8 @@ export function medicationImportPayload(
     drug_product_id: hasOwn(normalized, "drug_product_id") ? drugProductId : undefined,
     medication_series_id: createNewSeries ? undefined : optionalText(normalized, "medication_series_id"),
     create_new_series: createNewSeries,
+    provider_id: text(normalized.provider_id) ?? undefined,
+    doctor_id: text(normalized.doctor_id) ?? undefined,
   });
 }
 

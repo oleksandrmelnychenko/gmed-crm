@@ -625,7 +625,7 @@ pub(super) async fn save_patient_medications(
                        aut_idem_sperre = $24, abgabebeschraenkung = $25, sonstige_vermerke = $26,
                        on_hold = $27, hold_from = $28, hold_until = $29, hold_note = $30,
                        sort_order = $31, regimen_fingerprint = NULL,
-                       source_identifiers = CASE WHEN $33::bool THEN NULL ELSE source_identifiers END,
+                       source_identifiers = CASE WHEN $33::bool THEN '{}'::jsonb ELSE source_identifiers END,
                        source_country = CASE WHEN $33::bool THEN NULL ELSE source_country END
                    WHERE id = $32 AND patient_id = $1
                    RETURNING id"#

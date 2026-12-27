@@ -59,6 +59,9 @@ import {
 } from "../../data/clinical-import-constructor";
 import { runWithFinally } from "../../model/async-task";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
+import type { AllDoctorOption } from "../../data/patient-clinical";
+import type { ProviderSummary } from "@/pages/providers/model/types";
+import { ProviderDoctorFields } from "./provider-doctor-fields";
 import { ClinicalImportConstructorForm } from "./clinical-import-constructor-form";
 import {
   getMedicationDisposition,
@@ -111,6 +114,8 @@ function formatImportHistoryError(error: unknown, lang: string): string {
   return `${prefix}${clinicalImportErrorReason(error, isDe ? "de" : "ru")}`;
 }
 
+const NO_PROVIDERS: ProviderSummary[] = [];
+const NO_DOCTORS: AllDoctorOption[] = [];
 const NO_LAB_MATCHES: ReadonlyMap<string, LabImportMatch> = new Map();
 
 export function ClinicalDocumentImportSheet(props: {
@@ -122,6 +127,8 @@ export function ClinicalDocumentImportSheet(props: {
   patientIdentity: PatientIdentityReference;
   lang: string;
   existingItems: ExistingClinicalImportItems;
+  providers?: ProviderSummary[];
+  allDoctors?: AllDoctorOption[];
   onApply: (
     documentImport: ClinicalDocumentImport,
     candidates: ClinicalDocumentImportCandidate[],
@@ -137,6 +144,8 @@ export function ClinicalDocumentImportSheet(props: {
     patientIdentity,
     lang,
     existingItems,
+    providers = NO_PROVIDERS,
+    allDoctors = NO_DOCTORS,
     onApply,
   } = props;
   const initialImport = props.initialImport ?? null;
@@ -1029,6 +1038,17 @@ export function ClinicalDocumentImportSheet(props: {
           setConstructorDraft((current) => (current ? { ...current, fields } : current))
         }
         lang={lang}
+        prescriber={constructorDraft.target === "medication" ? (
+          <ProviderDoctorFields
+            value={{ provider_id: constructorDraft.fields.provider_id || null, doctor_id: constructorDraft.fields.doctor_id || null, provider_name: null, doctor_name: null, doctor_title: null, doctor_fachbereich: null }}
+            providers={providers}
+            allDoctors={allDoctors}
+            tx={tx}
+            onChange={(next) => setConstructorDraft((current) => current
+              ? { ...current, fields: { ...current.fields, provider_id: next.provider_id ?? "", doctor_id: next.doctor_id ?? "" } }
+              : current)}
+          />
+        ) : undefined}
         onSubmit={addConstructorCandidate}
         onCancel={() => setConstructorDraft(null)}
       />
@@ -1059,6 +1079,8 @@ export function ClinicalDocumentImportSheet(props: {
         labMatch={labMatches.get(candidate.id) ?? null}
         seriesOptions={seriesOptions}
         requiresExplicitSeries={seriesOptions.length > 1 || matchingBatchCount > 1}
+        providers={providers}
+        allDoctors={allDoctors}
         onActivate={() => {
           setActiveCandidateId(candidate.id);
           syncSourcePageForCandidate(candidate);

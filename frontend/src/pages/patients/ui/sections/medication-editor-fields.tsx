@@ -80,6 +80,7 @@ export function MedicationEditorFields({ draft, onChange, lang, dateRangeValid, 
           <NativeComboboxSelect value={draft.einnahmeform ?? ""} required aria-label={tx("Способ применения", "Einnahmeform")} className={controlClass} onChange={event => onChange({einnahmeform:nullable(event.target.value)})}>
             <option value="">—</option>
             {routeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            {draft.einnahmeform && !routeOptions.some(option => option.value === draft.einnahmeform) ? <option value={draft.einnahmeform}>{draft.einnahmeform}</option> : null}
           </NativeComboboxSelect>
         </Field>
       </div>

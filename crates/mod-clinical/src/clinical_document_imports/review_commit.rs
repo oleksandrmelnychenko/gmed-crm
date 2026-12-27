@@ -435,6 +435,10 @@ pub(super) async fn prepare_import<D: ClinicalDocumentImportsDeps>(
             "Reviewed candidates do not match the parser draft",
         );
     }
+    if let Err(response) = validate_medication_prescribers(&mut tx, &body.candidate_payloads).await
+    {
+        return response;
+    }
     match evaluate_document_subject_identity_with_nfkc(
         &stored_draft,
         &import.get::<String, _>("first_name"),

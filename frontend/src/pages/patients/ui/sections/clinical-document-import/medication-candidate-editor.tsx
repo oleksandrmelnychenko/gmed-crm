@@ -12,6 +12,16 @@ import {
   updateMedicationCandidateField,
   updateMedicationCandidateLifecycle,
 } from "@/pages/patients/data/medication-document-import";
+import { MEDICATION_CATEGORIES } from "@/pages/patients/data/clinical-import-constructor";
+import {
+  darreichungsformOptions,
+  einnahmeformOptions,
+  matchMedicationOption,
+  type MedicationOption,
+} from "@/pages/patients/data/medication-options";
+import type { AllDoctorOption } from "@/pages/patients/data/patient-clinical";
+import type { ProviderSummary } from "@/pages/providers/model/types";
+import { ProviderDoctorFields } from "../provider-doctor-fields";
 import {
   CREATE_NEW_MEDICATION_SERIES,
   type Bilingual,
@@ -27,6 +37,9 @@ export function MedicationCandidateEditor({
   onSourceCountryChange,
   seriesOptions,
   requiresExplicitSeries,
+  providers,
+  allDoctors,
+  lang,
   tx,
   onPatch,
   onFocus,
@@ -38,6 +51,9 @@ export function MedicationCandidateEditor({
   onSourceCountryChange: (country: string) => void;
   seriesOptions: ExistingClinicalImportItem[];
   requiresExplicitSeries: boolean;
+  providers: ProviderSummary[];
+  allDoctors: AllDoctorOption[];
+  lang: string;
   tx: Bilingual;
   onPatch: (patch: Partial<ClinicalDocumentImportCandidate>) => void;
   onFocus: () => void;
@@ -93,6 +109,28 @@ export function MedicationCandidateEditor({
           onChange={(event) => update(key, event.target.value)}
         />
       </label>
+    );
+  };
+  const optionLang = lang === "de" ? "de" : "ru";
+  const choice = (key: string, label: string, options: readonly MedicationOption[]) => {
+    const printed = normalizedValue(key).trim();
+    // The German names stand in the document whatever language the page has.
+    const known = matchMedicationOption(options, matchMedicationOption(key === "form" ? darreichungsformOptions("de") : einnahmeformOptions("de"), printed));
+    return (
+      <div className="space-y-1">
+        <span className="block text-[10px] font-semibold text-muted-foreground">{label}</span>
+        <NativeComboboxSelect
+          value={known}
+          disabled={disabled}
+          aria-label={label}
+          className="h-11 w-full rounded-md border border-input bg-field px-3 text-sm"
+          onChange={(event) => update(key, event.target.value)}
+        >
+          <option value="">—</option>
+          {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          {known && !options.some((option) => option.value === known) ? <option value={known}>{known}</option> : null}
+        </NativeComboboxSelect>
+      </div>
     );
   };
   const onHold = candidate.normalized.on_hold === true || candidate.normalized.on_hold === "true";
@@ -184,8 +222,22 @@ export function MedicationCandidateEditor({
         {field("wirkstoff", tx("ACT-значение", "ACT-Bedeutung"), { required: true, className: "xl:col-span-2" })}
         {field("handelsname", tx("Торговое название", "Handelsname"), { className: "xl:col-span-2" })}
         {field("staerke", tx("Дозировка / концентрация", "Stärke / Konzentration"))}
-        {field("form", tx("Лекарственная форма", "Darreichungsform"))}
-        {field("einnahmeform", tx("Способ введения", "Einnahmeform / Applikationsweg"), { className: "sm:col-span-2" })}
+        {choice("form", tx("Форма выпуска", "Darreichungsform"), darreichungsformOptions(optionLang))}
+        {choice("einnahmeform", tx("Способ применения", "Einnahmeform"), einnahmeformOptions(optionLang))}
+        <div className="space-y-1">
+          <span className="block text-[10px] font-semibold text-muted-foreground">{tx("Категория", "Kategorie")}</span>
+          <NativeComboboxSelect
+            value={normalizedValue("category") || "dauer"}
+            disabled={disabled}
+            aria-label={tx("Категория", "Kategorie")}
+            className="h-11 w-full rounded-md border border-input bg-field px-3 text-sm"
+            onChange={(event) => update("category", event.target.value)}
+          >
+            {MEDICATION_CATEGORIES.map((option) => (
+              <option key={option.value} value={option.value}>{option.label[optionLang]}</option>
+            ))}
+          </NativeComboboxSelect>
+        </div>
       </div>
 
       <div className="rounded-lg border border-sky-100 bg-sky-50/60 p-3">
@@ -211,8 +263,7 @@ export function MedicationCandidateEditor({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        {field("source_date", tx("Дата документа / действия", "Dokument- / Wirksamkeitsdatum"), { type: "date" })}
-        {field("verordnet_am", tx("Назначено", "Verordnet am"), { type: "date" })}
+        {field("verordnet_am", tx("Дата назначения", "Verordnet am"), { type: "date" })}
         {field("einnahme_von", tx("Приём с", "Einnahme von"), { type: "date" })}
         {field("einnahme_bis", tx("Приём до", "Einnahme bis"), { type: "date" })}
         <label className="space-y-1">
@@ -236,12 +287,25 @@ export function MedicationCandidateEditor({
             <option value="geplant">{tx("Запланирован", "Geplant")}</option>
           </NativeComboboxSelect>
         </label>
+        {field("source_date", tx("Дата документа", "Dokumentdatum"), { type: "date" })}
       </div>
       {invalidDateRange ? (
         <p className="text-xs font-medium text-destructive">
           {tx("Дата окончания раньше даты начала.", "Das Enddatum liegt vor dem Startdatum.")}
         </p>
       ) : null}
+
+      <fieldset disabled={disabled} className="min-w-0">
+        <ProviderDoctorFields
+          value={{ provider_id: normalizedValue("provider_id") || null, doctor_id: normalizedValue("doctor_id") || null, provider_name: null, doctor_name: null, doctor_title: null, doctor_fachbereich: null }}
+          providers={providers}
+          allDoctors={allDoctors}
+          tx={tx}
+          onChange={(next) => onPatch({
+            normalized: { ...candidate.normalized, provider_id: next.provider_id ?? null, doctor_id: next.doctor_id ?? null },
+          })}
+        />
+      </fieldset>
 
       <div className="grid gap-3 lg:grid-cols-2">
         <label className="space-y-1">

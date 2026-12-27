@@ -606,6 +606,8 @@ export function PatientClinicalTab(props: {
             patientIdentity={patientIdentity}
             lang={lang}
             existingItems={clinicalDocumentExistingItems}
+            providers={providers}
+            allDoctors={allDoctors}
             onApply={handleApplyClinicalDocumentCandidates}
           />
         </Suspense>

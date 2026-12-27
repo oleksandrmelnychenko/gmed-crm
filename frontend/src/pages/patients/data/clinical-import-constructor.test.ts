@@ -177,4 +177,20 @@ describe("groupCandidatesByPage", () => {
       [null, ["b"]],
     ]);
   });
+
+  it("keeps every detail of a medication entered by hand", () => {
+    const fields = {
+      ...prefillConstructorFields("medication", "Colecalciferol"),
+      category: "besondere", form: "KAPS", einnahmeform: "Oral", verordnet_am: "2025-03-12",
+      einnahme_von: "2025-03-13", provider_id: "p-1", doctor_id: "d-1",
+    };
+    const built = buildConstructorCandidate("medication", fields, {
+      id: "manual:1", sourcePage: null, sourceText: "", sourceSection: "Manuelle Eingabe", sourceCountry: "DE", laboratoryPanel: "",
+    });
+    expect(built.normalized).toMatchObject({
+      category: "besondere", form: "KAPS", einnahmeform: "Oral", verordnet_am: "2025-03-12",
+      einnahme_von: "2025-03-13", einnahme_bis: null, provider_id: "p-1", doctor_id: "d-1",
+    });
+    expect(prefillConstructorFields("medication", "").category).toBe("dauer");
+  });
 });

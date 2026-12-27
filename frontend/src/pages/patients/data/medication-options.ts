@@ -294,6 +294,15 @@ export function einnahmeformOptions(lang: MedicationOptionLang): readonly Medica
   });
 }
 
+/** The option a printed word means: «oral» is «Oral», «Kapseln» is its code. */
+export function matchMedicationOption(options: readonly MedicationOption[], value: string): string {
+  const printed = value.trim().toLocaleLowerCase("de-DE");
+  if (!printed) return "";
+  return options.find((option) =>
+    option.value.toLocaleLowerCase("de-DE") === printed || option.label.split(",")[0].toLocaleLowerCase("de-DE") === printed,
+  )?.value ?? value;
+}
+
 export function darreichungsformLabel(
   value: string | null | undefined,
   lang: MedicationOptionLang = "de",

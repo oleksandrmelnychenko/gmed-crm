@@ -21,6 +21,63 @@ pub(super) async fn medication_section_snapshot(
     .await
 }
 
+/// The prescriber follows the rule of the patient card: a medical provider,
+/// and a doctor who works there. Checked before the review is frozen.
+pub(super) async fn validate_medication_prescribers(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    candidate_payloads: &Value,
+) -> Result<(), axum::response::Response> {
+    let id = |payload: &Value, field: &str| {
+        payload
+            .get(field)
+            .and_then(Value::as_str)
+            .and_then(|id| Uuid::parse_str(id).ok())
+    };
+    let pairs = candidate_payloads
+        .as_object()
+        .into_iter()
+        .flat_map(|payloads| payloads.values())
+        .map(|payload| (id(payload, "provider_id"), id(payload, "doctor_id")))
+        .filter(|(provider, doctor)| provider.is_some() || doctor.is_some())
+        .collect::<HashSet<_>>();
+    for (provider_id, doctor_id) in pairs {
+        let valid = sqlx::query_scalar::<_, bool>(
+            r#"WITH RECURSIVE branch AS (
+                   SELECT id FROM providers WHERE id = $1 AND provider_type = 'medical'
+                   UNION
+                   SELECT child.id FROM providers child
+                   JOIN branch ON child.parent_provider_id = branch.id
+               )
+               SELECT ($1::uuid IS NULL OR EXISTS(SELECT 1 FROM branch))
+                  AND ($2::uuid IS NULL OR EXISTS(
+                          SELECT 1 FROM provider_doctors d
+                          JOIN providers p ON p.id = d.provider_id
+                          WHERE d.id = $2 AND p.provider_type = 'medical'))
+                  AND ($1::uuid IS NULL OR $2::uuid IS NULL OR EXISTS(
+                          SELECT 1 FROM provider_doctor_links
+                          WHERE doctor_id = $2 AND provider_id IN (SELECT id FROM branch)))"#,
+        )
+        .bind(provider_id)
+        .bind(doctor_id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|error| {
+            tracing::error!(error = %error, "validate prescriber of imported medication");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to prepare import",
+            )
+        })?;
+        if !valid {
+            return Err(err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "The prescriber must be a medical provider and a doctor of this provider",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn attach_country_aware_drug_candidates(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     medication_id: Uuid,
@@ -489,6 +546,7 @@ pub(super) async fn persist_imported_medication<D: ClinicalDocumentImportsDeps>(
         }
     }
 
+    let names_prescriber = medication.provider_id.is_some() || medication.doctor_id.is_some();
     let is_status_transition =
         medication.on_hold || matches!(medication.status.as_str(), "pausiert" | "abgesetzt");
     let (
@@ -510,7 +568,9 @@ pub(super) async fn persist_imported_medication<D: ClinicalDocumentImportsDeps>(
                        WHEN $3::date IS NULL THEN source_date
                        WHEN source_date IS NULL OR source_date < $3 THEN $3
                        ELSE source_date
-                   END
+                   END,
+                   provider_id = CASE WHEN $4::bool THEN $5 ELSE provider_id END,
+                   doctor_id = CASE WHEN $4::bool THEN $6 ELSE doctor_id END
                WHERE id = $1
                RETURNING (to_jsonb(patient_medications) - 'source_raw_text'
                                                         - 'source_identifiers'
@@ -519,6 +579,9 @@ pub(super) async fn persist_imported_medication<D: ClinicalDocumentImportsDeps>(
         .bind(id)
         .bind(&medication.fingerprint)
         .bind(medication.source_date)
+        .bind(names_prescriber)
+        .bind(medication.provider_id)
+        .bind(medication.doctor_id)
         .fetch_one(&mut *tx)
         .await
         {
@@ -556,7 +619,9 @@ pub(super) async fn persist_imported_medication<D: ClinicalDocumentImportsDeps>(
                        hold_note = CASE WHEN $9 THEN $10 ELSE hold_note END,
                        einnahme_bis = CASE WHEN $11 THEN $12 ELSE einnahme_bis END,
                        regimen_fingerprint = $13,
-                       source_date = COALESCE($14, source_date)
+                       source_date = COALESCE($14, source_date),
+                       provider_id = CASE WHEN $15::bool THEN $16 ELSE provider_id END,
+                       doctor_id = CASE WHEN $15::bool THEN $17 ELSE doctor_id END
                    WHERE id = $1 AND patient_id = $2 AND superseded_at IS NULL
                    RETURNING (to_jsonb(patient_medications) - 'source_raw_text'
                                                             - 'source_identifiers'
@@ -576,6 +641,9 @@ pub(super) async fn persist_imported_medication<D: ClinicalDocumentImportsDeps>(
         .bind(&medication.einnahme_bis)
         .bind(&medication.fingerprint)
         .bind(medication.source_date)
+        .bind(names_prescriber)
+        .bind(medication.provider_id)
+        .bind(medication.doctor_id)
         .fetch_one(&mut *tx)
         .await
         {
@@ -605,6 +673,19 @@ pub(super) async fn persist_imported_medication<D: ClinicalDocumentImportsDeps>(
             .as_ref()
             .map(|row| row.get::<Value, _>("snapshot"));
         let series_id = prior_series.unwrap_or_else(Uuid::new_v4);
+        // A new regimen without a prescriber keeps the one known so far.
+        let known = |field: &str| {
+            old_value
+                .as_ref()
+                .filter(|_| !historical_observation)
+                .and_then(|snapshot| snapshot_text(snapshot, field))
+                .and_then(|id| Uuid::parse_str(&id).ok())
+        };
+        let (provider_id, doctor_id) = if names_prescriber {
+            (medication.provider_id, medication.doctor_id)
+        } else {
+            (known("provider_id"), known("doctor_id"))
+        };
         if !historical_observation
             && let Some(prior_id) = prior_id
                 && let Err(error) = sqlx::query(
@@ -631,13 +712,14 @@ pub(super) async fn persist_imported_medication<D: ClinicalDocumentImportsDeps>(
                         source_document_id, source_import_id, source_candidate_id,
                         medication_series_id, supersedes_medication_id,
                         regimen_fingerprint, source_country, source_date, source_page, source_raw_text,
-                        source_identifiers, source_field_confidence, superseded_at
+                        source_identifiers, source_field_confidence, superseded_at,
+                        provider_id, doctor_id
                    ) VALUES (
                         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
                         $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
                         $22, $23, $24, $25, $26, $27, $28,
                         COALESCE((SELECT max(sort_order) + 1 FROM patient_medications WHERE patient_id = $1), 0),
-                        $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41
+                        $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43
                    )
                    RETURNING id,
                        (to_jsonb(patient_medications) - 'source_raw_text'
@@ -685,6 +767,8 @@ pub(super) async fn persist_imported_medication<D: ClinicalDocumentImportsDeps>(
             .bind(&medication.source_identifiers)
             .bind(&medication.source_field_confidence)
             .bind(historical_observation.then(chrono::Utc::now))
+            .bind(provider_id)
+            .bind(doctor_id)
             .fetch_one(&mut *tx)
             .await
             {

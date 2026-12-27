@@ -121,6 +121,11 @@ pub(super) struct ImportedMedicationRequest {
     pub(super) source_field_confidence: Value,
     #[serde(default)]
     pub(super) drug_product_id: Option<Uuid>,
+    /// Who prescribed it.
+    #[serde(default)]
+    pub(super) provider_id: Option<Uuid>,
+    #[serde(default)]
+    pub(super) doctor_id: Option<Uuid>,
 }
 
 pub(super) struct NormalizedImportedMedication {
@@ -161,6 +166,8 @@ pub(super) struct NormalizedImportedMedication {
     pub(super) source_identifiers: Value,
     pub(super) source_field_confidence: Value,
     pub(super) drug_product_id: Option<Uuid>,
+    pub(super) provider_id: Option<Uuid>,
+    pub(super) doctor_id: Option<Uuid>,
     pub(super) identity_key: String,
     pub(super) supplied_fields: HashSet<&'static str>,
     pub(super) review_fingerprint: String,
@@ -726,6 +733,8 @@ pub(super) fn normalize_imported_medication(
         source_identifiers,
         source_field_confidence,
         drug_product_id: body.drug_product_id,
+        provider_id: body.provider_id,
+        doctor_id: body.doctor_id,
         identity_key,
         supplied_fields,
         review_fingerprint: String::new(),
@@ -738,7 +747,7 @@ pub(super) fn normalize_imported_medication(
         .copied()
         .collect::<Vec<_>>();
     supplied_fields.sort_unstable();
-    medication.review_fingerprint = medication_regimen_fingerprint(&json!({
+    let mut review = json!({
         "regimen_fingerprint": medication.fingerprint,
         "supplied_fields": supplied_fields,
         "medication_series_id": medication.requested_series_id,
@@ -750,6 +759,11 @@ pub(super) fn normalize_imported_medication(
         "source_identifiers": medication.source_identifiers,
         "source_field_confidence": medication.source_field_confidence,
         "drug_product_id": medication.drug_product_id,
-    }));
+    });
+    // Only when given, so reviews made before keep their fingerprint.
+    if medication.provider_id.is_some() || medication.doctor_id.is_some() {
+        review["prescriber"] = json!([medication.provider_id, medication.doctor_id]);
+    }
+    medication.review_fingerprint = medication_regimen_fingerprint(&review);
     Ok(medication)
 }

@@ -2,8 +2,28 @@ import type {
   ClinicalDocumentImportCandidate,
   ClinicalDocumentImportTarget,
 } from "./clinical-document-import";
+import {
+  darreichungsformOptions,
+  einnahmeformOptions,
+  type MedicationOption,
+  type MedicationOptionLang,
+} from "./medication-options";
 
 type Localized = { ru: string; de: string };
+
+function localizedOptions(options: (lang: MedicationOptionLang) => readonly MedicationOption[]) {
+  const german = options("de");
+  return options("ru").map((option, index) => ({
+    value: option.value,
+    label: { ru: option.label, de: german[index].label },
+  }));
+}
+
+export const MEDICATION_CATEGORIES: { value: string; label: Localized }[] = [
+  { value: "dauer", label: { ru: "Постоянная", de: "Dauermedikation" } },
+  { value: "besondere", label: { ru: "По особым показаниям", de: "Zu besonderen Zeiten" } },
+  { value: "selbst", label: { ru: "Самолечение", de: "Selbstmedikation" } },
+];
 
 export type ConstructorFieldKind = "text" | "textarea" | "date" | "number" | "select";
 
@@ -13,6 +33,8 @@ export type ConstructorFieldSpec = {
   kind: ConstructorFieldKind;
   required?: boolean;
   options?: { value: string; label: Localized }[];
+  /** The choice may stay open. */
+  optional?: boolean;
   placeholder?: Localized;
   primary?: boolean;
 };
@@ -78,6 +100,9 @@ export const constructorFieldSpecs: Record<ClinicalDocumentImportTarget, Constru
     { key: "wirkstoff", label: { ru: "ACT-значение", de: "ACT-Bedeutung" }, kind: "text", required: true, primary: true },
     { key: "handelsname", label: { ru: "Торговое название", de: "Handelsname" }, kind: "text" },
     { key: "staerke", label: { ru: "Дозировка", de: "Stärke" }, kind: "text", placeholder: { ru: "500 мг", de: "500 mg" } },
+    { key: "category", label: { ru: "Категория", de: "Kategorie" }, kind: "select", options: MEDICATION_CATEGORIES },
+    { key: "form", label: { ru: "Форма выпуска", de: "Darreichungsform" }, kind: "select", optional: true, options: localizedOptions(darreichungsformOptions) },
+    { key: "einnahmeform", label: { ru: "Способ применения", de: "Einnahmeform" }, kind: "select", optional: true, options: localizedOptions(einnahmeformOptions) },
     { key: "dose_morgens", label: { ru: "Утро", de: "Morgens" }, kind: "text" },
     { key: "dose_mittags", label: { ru: "День", de: "Mittags" }, kind: "text" },
     { key: "dose_abends", label: { ru: "Вечер", de: "Abends" }, kind: "text" },
@@ -85,6 +110,9 @@ export const constructorFieldSpecs: Record<ClinicalDocumentImportTarget, Constru
     { key: "einheit", label: { ru: "Единица приёма", de: "Einheit" }, kind: "text", placeholder: { ru: "таблетка", de: "Stück" } },
     { key: "grund", label: { ru: "Показание", de: "Grund" }, kind: "text" },
     { key: "hinweis", label: { ru: "Примечание", de: "Hinweis" }, kind: "text" },
+    { key: "verordnet_am", label: { ru: "Дата назначения", de: "Verordnet am" }, kind: "date" },
+    { key: "einnahme_von", label: { ru: "Приём с", de: "Einnahme von" }, kind: "date" },
+    { key: "einnahme_bis", label: { ru: "Приём до", de: "Einnahme bis" }, kind: "date" },
   ],
   recommendation: [
     { key: "title", label: { ru: "Заголовок", de: "Titel" }, kind: "text" },
@@ -105,6 +133,7 @@ export function prefillConstructorFields(
     fields.certainty = /\b(?:V\.\s*a\.|Verdacht|suspected|подозрени)/i.test(text) ? "verdacht" : "bestaetigt";
     fields.kind = "secondary";
   }
+  if (target === "medication") fields.category = "dauer";
   if (!text) return fields;
   if (target === "lab_result" && text.length <= 160) {
     const match = LAB_SELECTION_RE.exec(text.replace(/\s+/g, " "));
@@ -261,8 +290,11 @@ export function buildConstructorCandidate(
         wirkstoff: field("wirkstoff"),
         handelsname: field("handelsname"),
         staerke: optional(fields.staerke),
-        form: null,
-        einnahmeform: null,
+        category: field("category") || "dauer",
+        form: optional(fields.form),
+        einnahmeform: optional(fields.einnahmeform),
+        provider_id: optional(fields.provider_id),
+        doctor_id: optional(fields.doctor_id),
         dose_morgens: optional(fields.dose_morgens),
         dose_mittags: optional(fields.dose_mittags),
         dose_abends: optional(fields.dose_abends),
@@ -270,9 +302,9 @@ export function buildConstructorCandidate(
         einheit: optional(fields.einheit),
         hinweis: optional(fields.hinweis),
         grund: optional(fields.grund),
-        verordnet_am: null,
-        einnahme_von: null,
-        einnahme_bis: null,
+        verordnet_am: optional(fields.verordnet_am),
+        einnahme_von: optional(fields.einnahme_von),
+        einnahme_bis: optional(fields.einnahme_bis),
         source_date: null,
         status: "aktiv",
         on_hold: false,

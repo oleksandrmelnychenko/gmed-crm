@@ -226,6 +226,8 @@ export type ImportedMedicationPayload = {
   drug_product_id?: string | null;
   medication_series_id?: string | null;
   create_new_series?: boolean;
+  provider_id?: string;
+  doctor_id?: string;
 };
 
 export type ImportedLabResultPayload = {
