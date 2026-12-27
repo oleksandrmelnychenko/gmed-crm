@@ -24,6 +24,10 @@ export type PortalVitalPoint = {
   heart_rate: number | null;
   temperature_c: number | string | null;
   oxygen_saturation: number | null;
+  glucose_mmol?: number | null;
+  steps?: number | null;
+  sleep_hours?: number | null;
+  waist_cm?: number | null;
 };
 
 function day(value: string): string {
@@ -72,6 +76,7 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged, staff }: 
     es: { title: "Evolución de las mediciones", choose: "Mediciones", add: "Añadir un valor", empty: "Aún no hay valores", none: "Sin valores en el período", since: "desde" },
   });
   const allMetrics = vitalMetrics(portalLang, glucoseUnit);
+  const sugar = (mmol: number | null) => mmol === null ? null : glucoseIn(glucoseUnit, mmol);
   const measured = [
     ...points.map((point) => ({
       own: null as OwnMeasurements["entries"][number] | null,
@@ -84,6 +89,10 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged, staff }: 
         heart_rate: num(point.heart_rate),
         temperature_c: num(point.temperature_c),
         oxygen_saturation: num(point.oxygen_saturation),
+        glucose: sugar(num(point.glucose_mmol)),
+        steps: num(point.steps),
+        sleep: num(point.sleep_hours),
+        waist: num(point.waist_cm),
       } as Record<string, number | null>,
     })),
     ...(own?.entries ?? []).map((entry) => {
@@ -124,7 +133,12 @@ export function PortalVitalsTrends({ points, own = null, onOwnChanged, staff }: 
   if (charts.length === 0 && !own) return null;
   const formatter = de ? DE_NUMBER_FORMAT : RU_NUMBER_FORMAT;
   const format = (value: number) => formatter.format(value);
-  const lastGlucose = own?.entries.find((entry) => entry.metric === "glucose") ?? null;
+  const lastGlucose = [
+    ...points.map((point) => ({ at: point.measured_at, value: num(point.glucose_mmol) })),
+    ...(own?.entries ?? []).filter((entry) => entry.metric === "glucose").map((entry) => ({ at: entry.measured_at, value: entry.value })),
+  ]
+    .filter((item): item is { at: string; value: number } => item.value !== null)
+    .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))[0] ?? null;
   const otherUnit: GlucoseUnit = glucoseUnit === "mmol" ? "mgdl" : "mmol";
   const formatDay = (time: number) => shortDay(new Date(time).toISOString());
   const valueText = (metric: (typeof allMetrics)[number], row: PortalVitalsChartRow) => metric.series

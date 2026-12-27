@@ -15,6 +15,11 @@ const baseForm = {
   weightKg: "80",
   heightCm: "180",
   bmi: "",
+  glucose: "",
+  glucoseUnit: "mmol" as const,
+  steps: "",
+  sleepHours: "",
+  waistCm: "",
   notes: "  Normal check  ",
 };
 
@@ -68,5 +73,21 @@ describe("buildPatientVitalPayload", () => {
     expect(payload.source_country).toBeUndefined();
     expect(JSON.stringify(payload)).not.toContain("source_country");
     expect(payload.bmi).toBe(24.7);
+  });
+
+  it("sends blood sugar in mmol/l whichever unit was typed, with steps, sleep and waist", () => {
+    const at = "2026-10-10T08:00:00.000Z";
+    const typed = { ...baseForm, steps: "8200", sleepHours: "7,5", waistCm: "92" };
+    expect(buildPatientVitalPayload({ ...typed, glucose: "5,4" }, at)).toMatchObject({
+      glucose_mmol: 5.4, steps: 8200, sleep_hours: 7.5, waist_cm: 92,
+    });
+    expect(buildPatientVitalPayload({ ...typed, glucose: "90", glucoseUnit: "mgdl" }, at).glucose_mmol).toBeCloseTo(4.9956, 3);
+    expect(buildPatientVitalPayload(baseForm, at).glucose_mmol).toBeUndefined();
+  });
+
+  it("keeps a stored blood sugar that was only shown in the other unit", () => {
+    const stored = { id: "v", measured_at: "2026-10-10T08:00:00Z", created_at: "2026-10-10T08:00:00Z", glucose_mmol: 5.4 };
+    const form = { ...baseForm, glucose: "97", glucoseUnit: "mgdl" as const };
+    expect(buildPatientVitalPayload(form, stored.measured_at, stored).glucose_mmol).toBe(5.4);
   });
 });

@@ -3393,6 +3393,10 @@ async fn patient_vitals_round_trip_and_clinical_warnings_flow_through_profile() 
             "measured_at": "2026-04-13T08:15:00Z",
             "weight_kg": 71.2,
             "heart_rate": 69,
+            "glucose_mmol": 5.4,
+            "steps": 8200,
+            "sleep_hours": 7.5,
+            "waist_cm": 92.0,
             "notes": "Day-before intake",
         })),
     )
@@ -3432,6 +3436,61 @@ async fn patient_vitals_round_trip_and_clinical_warnings_flow_through_profile() 
     assert_eq!(items[0]["temperature_c"], 36.6);
     assert_eq!(items[0]["oxygen_saturation"], 99.0);
     assert_eq!(items[0]["respiratory_rate"], 13);
+    assert!(items[0]["glucose_mmol"].is_null());
+    assert_eq!(items[1]["glucose_mmol"], 5.4);
+    assert_eq!(items[1]["steps"], 8200);
+    assert_eq!(items[1]["sleep_hours"], 7.5);
+    assert_eq!(items[1]["waist_cm"], 92.0);
+
+    // One of the new values is enough; a slip of the finger is refused.
+    let own_vitals = format!("/api/v1/patients/{patient_id}/vitals");
+    for (body, expected) in [
+        (
+            json!({"measured_at": "2026-04-10T08:00:00Z", "glucose_mmol": 5.1}),
+            StatusCode::OK,
+        ),
+        (
+            json!({"measured_at": "2026-04-10T08:00:00Z", "glucose_mmol": 90.0}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({"measured_at": "2026-04-10T08:00:00Z", "sleep_hours": 25.0}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({"measured_at": "2026-04-10T08:00:00Z", "steps": -1}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (status, answer) =
+            json_request(&app, "POST", &own_vitals, &ceo_bearer, Some(body)).await;
+        assert_eq!(status, expected, "{answer:?}");
+        if status == StatusCode::OK {
+            let entry = answer["id"].as_str().expect("id");
+            let (status, _) = json_request(
+                &app,
+                "POST",
+                &format!("{own_vitals}/{entry}/update"),
+                &ceo_bearer,
+                Some(json!({"measured_at": "2026-04-10T08:00:00Z", "waist_cm": 91.0})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let (_, listed) = json_request(&app, "GET", &own_vitals, &ceo_bearer, None).await;
+            let changed = &listed["items"][2];
+            assert_eq!(changed["waist_cm"], 91.0);
+            assert!(changed["glucose_mmol"].is_null());
+            let (status, _) = json_request(
+                &app,
+                "POST",
+                &format!("{own_vitals}/{entry}/delete"),
+                &ceo_bearer,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+        }
+    }
     assert_eq!(items[0]["weight_kg"], 72.0);
     assert_eq!(items[0]["height_cm"], 175.0);
     let bmi = items[0]["bmi"].as_f64().expect("bmi");

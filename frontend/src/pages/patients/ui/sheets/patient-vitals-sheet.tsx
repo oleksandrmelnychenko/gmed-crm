@@ -16,6 +16,14 @@ import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { PatientVitalMeasurement } from "@/pages/patients/model/detail-resource-types";
 import { runWithFinally } from "../../model/async-task";
+import {
+  glucoseIn,
+  glucoseToMmol,
+  glucoseUnitLabel,
+  saveGlucoseUnit,
+  savedGlucoseUnit,
+  type GlucoseUnit,
+} from "../portal-vitals-model";
 import { PatientFormSection as FormSection } from "../shared/patient-form-primitives";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
@@ -30,10 +38,16 @@ type FormState = {
   weightKg: string;
   heightCm: string;
   bmi: string;
+  /** As typed, in `glucoseUnit`. */
+  glucose: string;
+  glucoseUnit: GlucoseUnit;
+  steps: string;
+  sleepHours: string;
+  waistCm: string;
   notes: string;
 };
 
-function blankForm(): FormState {
+function blankForm(glucoseUnit: GlucoseUnit = "mmol"): FormState {
   return {
     measuredAt: isoToBerlinLocalInput(new Date()),
     bpSystolic: "",
@@ -45,6 +59,11 @@ function blankForm(): FormState {
     weightKg: "",
     heightCm: "",
     bmi: "",
+    glucose: "",
+    glucoseUnit,
+    steps: "",
+    sleepHours: "",
+    waistCm: "",
     notes: "",
   };
 }
@@ -53,8 +72,22 @@ function numberToForm(value: number | null | undefined): string {
   return value == null ? "" : String(value);
 }
 
-function formFromMeasurement(measurement: PatientVitalMeasurement | null | undefined): FormState {
-  if (!measurement) return blankForm();
+function glucoseToForm(unit: GlucoseUnit, mmol: number | null | undefined): string {
+  return mmol == null ? "" : String(glucoseIn(unit, mmol));
+}
+
+/** An untouched value stays as it was stored: showing it had rounded it. */
+function glucoseOf(form: FormState, stored: number | null | undefined): number | undefined {
+  if (stored != null && form.glucose.trim() === glucoseToForm(form.glucoseUnit, stored)) return stored;
+  const typed = parseNumber(form.glucose);
+  return typed == null ? undefined : glucoseToMmol(form.glucoseUnit, typed);
+}
+
+function formFromMeasurement(
+  measurement: PatientVitalMeasurement | null | undefined,
+  glucoseUnit: GlucoseUnit,
+): FormState {
+  if (!measurement) return blankForm(glucoseUnit);
   return {
     measuredAt: isoToBerlinLocalInput(measurement.measured_at),
     bpSystolic: numberToForm(measurement.bp_systolic),
@@ -66,6 +99,11 @@ function formFromMeasurement(measurement: PatientVitalMeasurement | null | undef
     weightKg: numberToForm(measurement.weight_kg),
     heightCm: numberToForm(measurement.height_cm),
     bmi: numberToForm(measurement.bmi),
+    glucose: glucoseToForm(glucoseUnit, measurement.glucose_mmol),
+    glucoseUnit,
+    steps: numberToForm(measurement.steps),
+    sleepHours: numberToForm(measurement.sleep_hours),
+    waistCm: numberToForm(measurement.waist_cm),
     notes: measurement.notes ?? "",
   };
 }
@@ -118,6 +156,10 @@ export function buildPatientVitalPayload(
     weight_kg: parseNumber(form.weightKg),
     height_cm: parseNumber(form.heightCm),
     bmi: bmiValue,
+    glucose_mmol: glucoseOf(form, initialMeasurement?.glucose_mmol),
+    steps: parseInteger(form.steps),
+    sleep_hours: parseNumber(form.sleepHours),
+    waist_cm: parseNumber(form.waistCm),
     notes: form.notes.trim() || null,
     ...(isUpdate
       ? {}
@@ -161,8 +203,9 @@ function PatientVitalsSheetContent({
   const { t, lang } = useLang();
   const l = (key: string) => t.uiText[key] ?? key;
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
+  const uiLang = lang === "de" ? "de" : "ru";
   const [form, setForm] = useState<FormState>(() =>
-    open ? formFromMeasurement(initialMeasurement) : blankForm(),
+    open ? formFromMeasurement(initialMeasurement, savedGlucoseUnit(uiLang)) : blankForm(),
   );
   const [busy, setBusy] = useState(false);
   const submitInFlightRef = useRef(false);
@@ -171,6 +214,17 @@ function PatientVitalsSheetContent({
     () => computeBmi(form.weightKg, form.heightCm),
     [form.weightKg, form.heightCm],
   );
+
+  function switchGlucoseUnit() {
+    const unit: GlucoseUnit = form.glucoseUnit === "mmol" ? "mgdl" : "mmol";
+    const mmol = glucoseOf(form, initialMeasurement?.glucose_mmol);
+    saveGlucoseUnit(unit);
+    setForm((current) => ({
+      ...current,
+      glucoseUnit: unit,
+      glucose: mmol == null ? current.glucose : glucoseToForm(unit, mmol),
+    }));
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -358,6 +412,53 @@ function PatientVitalsSheetContent({
             />
           </FormField>
         </div>
+        <div className="grid gap-3 md:grid-cols-3">
+          <FormField label={tx("Сахар", "Blutzucker")} htmlFor="patient-vitals-glucose">
+            <div className="flex gap-1.5">
+              <Input
+                id="patient-vitals-glucose"
+                inputMode="decimal"
+                value={form.glucose}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, glucose: event.target.value }))
+                }
+                className={cn(inputClass, "min-w-0")}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                className="h-9 shrink-0 rounded-lg px-2 text-xs"
+                aria-label={tx("Сменить единицу сахара", "Einheit des Blutzuckers wechseln")}
+                title={tx("Сменить единицу", "Einheit wechseln")}
+                onClick={switchGlucoseUnit}
+              >
+                {glucoseUnitLabel(form.glucoseUnit, uiLang)}
+              </Button>
+            </div>
+          </FormField>
+          <FormField label={tx("Сон, ч", "Schlaf, Std.")} htmlFor="patient-vitals-sleep">
+            <Input
+              id="patient-vitals-sleep"
+              inputMode="decimal"
+              value={form.sleepHours}
+              onChange={(event) =>
+                setForm((current) => ({ ...current, sleepHours: event.target.value }))
+              }
+              className={inputClass}
+            />
+          </FormField>
+          <FormField label={tx("Шаги", "Schritte")} htmlFor="patient-vitals-steps">
+            <Input
+              id="patient-vitals-steps"
+              inputMode="numeric"
+              value={form.steps}
+              onChange={(event) =>
+                setForm((current) => ({ ...current, steps: event.target.value }))
+              }
+              className={inputClass}
+            />
+          </FormField>
+        </div>
       </FormSection>
 
       <FormSection icon={Ruler} title={l("patients_anthropometry")}>
@@ -403,6 +504,17 @@ function PatientVitalsSheetContent({
               }
               className={inputClass}
               placeholder={bmiPreview != null ? formatBmi(bmiPreview) : ""}
+            />
+          </FormField>
+          <FormField label={tx("Объём талии, см", "Taillenumfang, cm")} htmlFor="patient-vitals-waist">
+            <Input
+              id="patient-vitals-waist"
+              inputMode="decimal"
+              value={form.waistCm}
+              onChange={(event) =>
+                setForm((current) => ({ ...current, waistCm: event.target.value }))
+              }
+              className={inputClass}
             />
           </FormField>
         </div>

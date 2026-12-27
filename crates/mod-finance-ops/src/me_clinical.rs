@@ -97,7 +97,9 @@ pub async fn portal_clinical_view_with_deps<D: MeClinicalDeps>(
              'measured_at', v.measured_at, 'weight_kg', v.weight_kg, 'bmi', v.bmi,
              'bp_systolic', v.bp_systolic, 'bp_diastolic', v.bp_diastolic,
              'heart_rate', v.heart_rate, 'temperature_c', v.temperature_c,
-             'oxygen_saturation', v.oxygen_saturation)
+             'oxygen_saturation', v.oxygen_saturation,
+             'glucose_mmol', v.glucose_mmol, 'steps', v.steps,
+             'sleep_hours', v.sleep_hours, 'waist_cm', v.waist_cm)
          FROM patient_vital_measurements v
          WHERE v.patient_id = $1
          ORDER BY v.measured_at DESC, v.created_at DESC, v.id

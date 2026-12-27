@@ -13,6 +13,10 @@ pub(super) struct CreatePatientVitalMeasurementRequest {
     pub(super) weight_kg: Option<f64>,
     pub(super) height_cm: Option<f64>,
     pub(super) bmi: Option<f64>,
+    pub(super) glucose_mmol: Option<f64>,
+    pub(super) steps: Option<i32>,
+    pub(super) sleep_hours: Option<f64>,
+    pub(super) waist_cm: Option<f64>,
     pub(super) notes: Option<String>,
     pub(super) source_country: Option<String>,
     pub(super) source_import_id: Option<Uuid>,
@@ -32,6 +36,10 @@ pub(crate) struct NormalizedPatientVitalMeasurement {
     pub(super) weight_kg: Option<f64>,
     pub(super) height_cm: Option<f64>,
     pub(super) bmi: Option<f64>,
+    pub(super) glucose_mmol: Option<f64>,
+    pub(super) steps: Option<i32>,
+    pub(super) sleep_hours: Option<f64>,
+    pub(super) waist_cm: Option<f64>,
     pub(super) notes: Option<String>,
     pub(crate) source_country: Option<String>,
     pub(crate) source_import_id: Option<Uuid>,
@@ -69,6 +77,11 @@ pub(crate) fn normalize_patient_vital_measurement_payload(
         validate_optional_int_range("respiratory_rate", body.respiratory_rate, 3, 80)?;
     let weight_kg = validate_optional_float_range("weight_kg", body.weight_kg, 1.0, 500.0)?;
     let height_cm = validate_optional_float_range("height_cm", body.height_cm, 20.0, 250.0)?;
+    // The limits of the patient's own entry (`me_measurements`).
+    let glucose_mmol = validate_optional_float_range("glucose_mmol", body.glucose_mmol, 1.0, 60.0)?;
+    let steps = validate_optional_int_range("steps", body.steps, 0, 200_000)?;
+    let sleep_hours = validate_optional_float_range("sleep_hours", body.sleep_hours, 0.0, 24.0)?;
+    let waist_cm = validate_optional_float_range("waist_cm", body.waist_cm, 20.0, 300.0)?;
     let provided_bmi = validate_optional_float_range("bmi", body.bmi, 5.0, 100.0)?;
     let notes = normalize_optional_text(body.notes, "notes", 2000)?;
     let source_candidate_id =
@@ -117,6 +130,10 @@ pub(crate) fn normalize_patient_vital_measurement_payload(
         && weight_kg.is_none()
         && height_cm.is_none()
         && bmi.is_none()
+        && glucose_mmol.is_none()
+        && steps.is_none()
+        && sleep_hours.is_none()
+        && waist_cm.is_none()
     {
         return Err(err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -172,6 +189,10 @@ pub(crate) fn normalize_patient_vital_measurement_payload(
         weight_kg,
         height_cm,
         bmi,
+        glucose_mmol,
+        steps,
+        sleep_hours,
+        waist_cm,
         notes,
         source_country,
         source_import_id: body.source_import_id,
@@ -207,6 +228,10 @@ pub(super) async fn list_patient_vitals(
                   vm.weight_kg,
                   vm.height_cm,
                   vm.bmi,
+                  vm.glucose_mmol,
+                  vm.steps,
+                  vm.sleep_hours,
+                  vm.waist_cm,
                   vm.notes,
                   vm.source_country,
                   vm.source_document_id,
@@ -250,6 +275,10 @@ pub(super) async fn list_patient_vitals(
                 "weight_kg": row.get::<Option<f64>, _>("weight_kg"),
                 "height_cm": row.get::<Option<f64>, _>("height_cm"),
                 "bmi": row.get::<Option<f64>, _>("bmi"),
+                "glucose_mmol": row.get::<Option<f64>, _>("glucose_mmol"),
+                "steps": row.get::<Option<i32>, _>("steps"),
+                "sleep_hours": row.get::<Option<f64>, _>("sleep_hours"),
+                "waist_cm": row.get::<Option<f64>, _>("waist_cm"),
                 "notes": row.get::<Option<String>, _>("notes"),
                 "source_country": row.get::<Option<String>, _>("source_country"),
                 "source_document_id": row.get::<Option<Uuid>, _>("source_document_id"),
@@ -426,10 +455,10 @@ pub(super) async fn create_patient_vital_measurement(
                 temperature_c, oxygen_saturation, respiratory_rate,
                 weight_kg, height_cm, bmi, notes, source_country, source_document_id,
                 source_import_id, source_candidate_id, source_page, recorded_by,
-                measured_at_precision
+                measured_at_precision, glucose_mmol, steps, sleep_hours, waist_cm
            ) VALUES (
                 $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-                $14, $15, $16, $17, $18, $19
+                $14, $15, $16, $17, $18, $19, $20, $21, $22, $23
            )
            ON CONFLICT (source_import_id, source_candidate_id)
              WHERE source_import_id IS NOT NULL AND source_candidate_id IS NOT NULL
@@ -446,6 +475,10 @@ pub(super) async fn create_patient_vital_measurement(
                  patient_vital_measurements.weight_kg,
                  patient_vital_measurements.height_cm,
                  patient_vital_measurements.bmi,
+                 patient_vital_measurements.glucose_mmol,
+                 patient_vital_measurements.steps,
+                 patient_vital_measurements.sleep_hours,
+                 patient_vital_measurements.waist_cm,
                  patient_vital_measurements.notes,
                  patient_vital_measurements.source_country,
                  patient_vital_measurements.source_document_id,
@@ -463,6 +496,10 @@ pub(super) async fn create_patient_vital_measurement(
                  EXCLUDED.weight_kg,
                  EXCLUDED.height_cm,
                  EXCLUDED.bmi,
+                 EXCLUDED.glucose_mmol,
+                 EXCLUDED.steps,
+                 EXCLUDED.sleep_hours,
+                 EXCLUDED.waist_cm,
                  EXCLUDED.notes,
                  EXCLUDED.source_country,
                  EXCLUDED.source_document_id,
@@ -490,6 +527,10 @@ pub(super) async fn create_patient_vital_measurement(
     .bind(vital.source_page)
     .bind(auth.user_id)
     .bind(vital.measured_at_precision)
+    .bind(vital.glucose_mmol)
+    .bind(vital.steps)
+    .bind(vital.sleep_hours)
+    .bind(vital.waist_cm)
     .fetch_optional(&mut *tx)
     .await
     {
@@ -538,6 +579,10 @@ pub(super) async fn create_patient_vital_measurement(
                 "has_respiratory_rate": vital.respiratory_rate.is_some(),
                 "has_weight": vital.weight_kg.is_some(),
                 "has_height": vital.height_cm.is_some(),
+                "has_glucose": vital.glucose_mmol.is_some(),
+                "has_steps": vital.steps.is_some(),
+                "has_sleep": vital.sleep_hours.is_some(),
+                "has_waist": vital.waist_cm.is_some(),
                 "has_notes": vital.notes.is_some(),
             }),
         ));
@@ -631,8 +676,12 @@ pub(super) async fn update_patient_vital_measurement(
                bmi = $10,
                notes = $11,
                measured_at_precision = $12,
+               glucose_mmol = $13,
+               steps = $14,
+               sleep_hours = $15,
+               waist_cm = $16,
                updated_at = now()
-           WHERE id = $13 AND patient_id = $14 AND source_candidate_id IS NULL"#,
+           WHERE id = $17 AND patient_id = $18 AND source_candidate_id IS NULL"#,
     )
     .bind(vital.measured_at)
     .bind(vital.bp_systolic)
@@ -646,6 +695,10 @@ pub(super) async fn update_patient_vital_measurement(
     .bind(vital.bmi)
     .bind(&vital.notes)
     .bind(vital.measured_at_precision)
+    .bind(vital.glucose_mmol)
+    .bind(vital.steps)
+    .bind(vital.sleep_hours)
+    .bind(vital.waist_cm)
     .bind(measurement_uuid)
     .bind(patient_uuid)
     .execute(&state.db)
@@ -680,6 +733,10 @@ pub(super) async fn update_patient_vital_measurement(
             "has_respiratory_rate": vital.respiratory_rate.is_some(),
             "has_weight": vital.weight_kg.is_some(),
             "has_height": vital.height_cm.is_some(),
+            "has_glucose": vital.glucose_mmol.is_some(),
+            "has_steps": vital.steps.is_some(),
+            "has_sleep": vital.sleep_hours.is_some(),
+            "has_waist": vital.waist_cm.is_some(),
             "has_notes": vital.notes.is_some(),
         }),
     ));

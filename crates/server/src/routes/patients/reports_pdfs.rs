@@ -656,7 +656,8 @@ pub(crate) async fn load_clinical_report_data(
                    SELECT jsonb_agg(latest_vital.item)
                    FROM (
                        SELECT to_jsonb(v) || jsonb_build_object(
-                           'source_document_name', COALESCE(d.original_filename, d.auto_name)
+                           'source_document_name', COALESCE(d.original_filename, d.auto_name),
+                           'glucose_mmol', round(v.glucose_mmol::numeric, 1)
                        ) AS item
                        FROM patient_vital_measurements v
                        LEFT JOIN documents d ON d.id = v.source_document_id

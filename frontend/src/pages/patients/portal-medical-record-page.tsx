@@ -27,6 +27,7 @@ import {
 } from "./model/portal-lab-results-model";
 import { labCategoryDecisions, type LabCategoryDecision } from "./model/lab-categories";
 import { PortalExaminations } from "./ui/portal-medical-examinations";
+import { glucoseIn } from "./ui/portal-vitals-model";
 import type { PortalVitalPoint } from "./ui/portal-vitals-trends";
 import { cn } from "@/lib/utils";
 import { NO_KNOWN_ALLERGIES_TEXT, allergyCategoryLabel, splitAllergiesByPriority, withoutNoKnownAllergies } from "./model/allergy-categories";
@@ -418,6 +419,16 @@ export function PatientMedicalRecordPage() {
   }, null);
   const vaccinations = record?.vaccination_overview ?? [];
   const vitalsWithKeys = withPortalVitalRowKeys(record?.vitals_history ?? []);
+  // Seldom measured in a practice: a column stands only where there is a value.
+  const extraVitals = [
+    {
+      label: ptx({ ru: "Сахар, ммоль/л (мг/дл)", de: "Blutzucker, mmol/l (mg/dl)", en: "Blood sugar, mmol/l (mg/dl)", es: "Glucosa, mmol/l (mg/dl)" }),
+      value: (item: PortalVitalPoint) => item.glucose_mmol != null ? `${glucoseIn("mmol", item.glucose_mmol)} (${glucoseIn("mgdl", item.glucose_mmol)})` : null,
+    },
+    { label: ptx({ ru: "Шаги", de: "Schritte", en: "Steps", es: "Pasos" }), value: (item: PortalVitalPoint) => item.steps != null ? String(item.steps) : null },
+    { label: ptx({ ru: "Сон, ч", de: "Schlaf, Std.", en: "Sleep, h", es: "Sueño, h" }), value: (item: PortalVitalPoint) => item.sleep_hours != null ? String(item.sleep_hours) : null },
+    { label: ptx({ ru: "Объём талии, см", de: "Taillenumfang, cm", en: "Waist, cm", es: "Cintura, cm" }), value: (item: PortalVitalPoint) => item.waist_cm != null ? String(item.waist_cm) : null },
+  ].filter((extra) => vitalsWithKeys.some(({ item }) => extra.value(item) !== null));
   const hasClinicalEntries = Boolean(
     record && (
       record.allergies.length > 0 ||
@@ -947,6 +958,7 @@ export function PatientMedicalRecordPage() {
                     { label: "SpO₂, %", value: item.oxygen_saturation != null ? String(item.oxygen_saturation) : null },
                     { label: ptx({ ru: "Вес, кг", de: "Gewicht, kg", en: "Weight, kg", es: "Peso, kg" }), value: item.weight_kg != null && item.weight_kg !== "" ? String(item.weight_kg) : null },
                     { label: ptx({ ru: "ИМТ", de: "BMI", en: "BMI", es: "IMC" }), value: item.bmi != null && item.bmi !== "" ? String(item.bmi) : null },
+                    ...extraVitals.map((extra) => ({ label: extra.label, value: extra.value(item) })),
                   ].filter((entry) => entry.value !== null);
                   return (
                     <article key={rowKey} className="min-w-0 space-y-2 rounded-xl border border-border/50 bg-background p-3">
@@ -974,6 +986,7 @@ export function PatientMedicalRecordPage() {
                       <th scope="col" className={headCell}>SpO₂, %</th>
                       <th scope="col" className={headCell}>{ptx({ ru: "Вес, кг", de: "Gewicht, kg", en: "Weight, kg", es: "Peso, kg" })}</th>
                       <th scope="col" className={headCell}>{ptx({ ru: "ИМТ", de: "BMI", en: "BMI", es: "IMC" })}</th>
+                      {extraVitals.map((extra) => <th key={extra.label} scope="col" className={headCell}>{extra.label}</th>)}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/30">
@@ -990,6 +1003,7 @@ export function PatientMedicalRecordPage() {
                         <td className={cn(bodyCell, "font-mono")}>{cell(item.oxygen_saturation)}</td>
                         <td className={cn(bodyCell, "font-mono")}>{cell(item.weight_kg)}</td>
                         <td className={cn(bodyCell, "font-mono")}>{cell(item.bmi)}</td>
+                        {extraVitals.map((extra) => <td key={extra.label} className={cn(bodyCell, "font-mono")}>{cell(extra.value(item))}</td>)}
                       </tr>
                     ))}
                   </tbody>

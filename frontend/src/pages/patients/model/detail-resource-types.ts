@@ -11,6 +11,11 @@ export type PatientVitalMeasurement = {
   weight_kg?: number | null;
   height_cm?: number | null;
   bmi?: number | null;
+  /** Stored in mmol/l, as the patient's own entry. */
+  glucose_mmol?: number | null;
+  steps?: number | null;
+  sleep_hours?: number | null;
+  waist_cm?: number | null;
   notes?: string | null;
   source_country?: string | null;
   source_document_id?: string | null;

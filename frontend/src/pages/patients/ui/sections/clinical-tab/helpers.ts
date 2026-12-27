@@ -146,6 +146,10 @@ export type PatientVitalMetricLabels = {
   weight: string;
   height: string;
   bmi: string;
+  glucose?: string;
+  steps?: string;
+  sleep?: string;
+  waist?: string;
   notSet: string;
 };
 
@@ -202,6 +206,30 @@ export function patientVitalMetrics(
       ? {
           label: labels.bmi,
           value: formatVitalNumber(item.bmi) ?? labels.notSet,
+        }
+      : null,
+    item.glucose_mmol != null
+      ? {
+          label: labels.glucose ?? "BZ",
+          value: `${formatVitalNumber(item.glucose_mmol) ?? labels.notSet} mmol/l`,
+        }
+      : null,
+    item.steps != null
+      ? {
+          label: labels.steps ?? "Schritte",
+          value: formatVitalNumber(item.steps, { maximumFractionDigits: 0 }) ?? labels.notSet,
+        }
+      : null,
+    item.sleep_hours != null
+      ? {
+          label: labels.sleep ?? "Schlaf",
+          value: `${formatVitalNumber(item.sleep_hours) ?? labels.notSet} h`,
+        }
+      : null,
+    item.waist_cm != null
+      ? {
+          label: labels.waist ?? "Taille",
+          value: `${formatVitalNumber(item.waist_cm) ?? labels.notSet} cm`,
         }
       : null,
   ].filter((metric): metric is { label: string; value: string } => Boolean(metric));
@@ -803,6 +831,10 @@ export function buildClinicalDocumentExistingItems({
         weight: tx("Вес", "Gewicht"),
         height: tx("Рост", "Größe"),
         bmi: "BMI",
+        glucose: tx("Сахар", "Blutzucker"),
+        steps: tx("Шаги", "Schritte"),
+        sleep: tx("Сон", "Schlaf"),
+        waist: tx("Талия", "Taille"),
         notSet: "—",
       }).map((metric) => `${metric.label}: ${metric.value}`).join(" · "),
       secondary: patientVitalDateTime(

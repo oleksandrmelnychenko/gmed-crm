@@ -53,6 +53,10 @@ export type PortalVitalRowKeyInput = {
   oxygen_saturation?: number | null;
   weight_kg?: number | string | null;
   bmi?: number | string | null;
+  glucose_mmol?: number | null;
+  steps?: number | null;
+  sleep_hours?: number | null;
+  waist_cm?: number | null;
 };
 
 /**
@@ -74,6 +78,10 @@ export function withPortalVitalRowKeys<T extends PortalVitalRowKeyInput>(
       item.oxygen_saturation ?? "",
       item.weight_kg ?? "",
       item.bmi ?? "",
+      item.glucose_mmol ?? "",
+      item.steps ?? "",
+      item.sleep_hours ?? "",
+      item.waist_cm ?? "",
     ].join("|");
     const count = (seen.get(signature) ?? 0) + 1;
     seen.set(signature, count);

@@ -17,6 +17,7 @@ import type {
   PatientVitalMeasurement,
 } from "../../../model/detail-resource-types";
 import { runWithFinally } from "../../../model/async-task";
+import { glucoseIn } from "../../portal-vitals-model";
 import { ClinicalRecordSource } from "../clinical-record-source";
 
 import {
@@ -63,7 +64,7 @@ function PatientVitalsHistoryTable({
     return formatted ? `${formatted}${suffix}` : "—";
   };
   const columns = useMemo<ColumnDef<PatientVitalMeasurement>[]>(
-    () => [
+    () => ([
       {
         id: "measured_at",
         label: tx("Дата", "Datum"),
@@ -146,6 +147,43 @@ function PatientVitalsHistoryTable({
         render: (row) => <span className="font-mono tabular-nums">{value(row.bmi)}</span>,
       },
       {
+        id: "glucose",
+        label: tx("Сахар", "Blutzucker"),
+        accessor: (row) => row.glucose_mmol,
+        width: 130,
+        align: "right",
+        render: (row) => row.glucose_mmol == null ? <span>—</span> : (
+          <span className="block font-mono tabular-nums leading-tight">
+            {formatVitalNumber(glucoseIn("mmol", row.glucose_mmol))} mmol/l
+            <span className="block text-[11px] text-muted-foreground">{glucoseIn("mgdl", row.glucose_mmol)} mg/dl</span>
+          </span>
+        ),
+      },
+      {
+        id: "steps",
+        label: tx("Шаги", "Schritte"),
+        accessor: (row) => row.steps,
+        width: 90,
+        align: "right",
+        render: (row) => <span className="font-mono tabular-nums">{value(row.steps, "", 0)}</span>,
+      },
+      {
+        id: "sleep",
+        label: tx("Сон", "Schlaf"),
+        accessor: (row) => row.sleep_hours,
+        width: 90,
+        align: "right",
+        render: (row) => <span className="font-mono tabular-nums">{value(row.sleep_hours, tx(" ч", " Std."))}</span>,
+      },
+      {
+        id: "waist",
+        label: tx("Талия", "Taille"),
+        accessor: (row) => row.waist_cm,
+        width: 100,
+        align: "right",
+        render: (row) => <span className="font-mono tabular-nums">{value(row.waist_cm, " cm")}</span>,
+      },
+      {
         id: "source",
         label: tx("Источник", "Quelle"),
         accessor: (row) => row.source_document_name ?? row.recorded_by_name,
@@ -163,8 +201,10 @@ function PatientVitalsHistoryTable({
           </div>
         ),
       },
-    ],
-    [notSet, tx],
+    ] satisfies ColumnDef<PatientVitalMeasurement>[])
+      // Nobody measures everything: a column stands only where there is a value.
+      .filter((column) => column.id === "source" || rows.some((row) => column.accessor(row) != null)),
+    [notSet, rows, tx],
   );
 
   return (

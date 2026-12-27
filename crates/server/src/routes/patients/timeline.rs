@@ -1103,7 +1103,11 @@ pub(super) async fn get_patient_timeline(
                        CASE WHEN vital.respiratory_rate IS NOT NULL THEN concat('RR ', vital.respiratory_rate, '/min') END,
                        CASE WHEN vital.weight_kg IS NOT NULL THEN concat(trim(to_char(vital.weight_kg, 'FM999990.##')), ' kg') END,
                        CASE WHEN vital.height_cm IS NOT NULL THEN concat(trim(to_char(vital.height_cm, 'FM999990.##')), ' cm') END,
-                       CASE WHEN vital.bmi IS NOT NULL THEN concat('BMI ', trim(to_char(vital.bmi, 'FM999990.##'))) END
+                       CASE WHEN vital.bmi IS NOT NULL THEN concat('BMI ', trim(to_char(vital.bmi, 'FM999990.##'))) END,
+                       CASE WHEN vital.glucose_mmol IS NOT NULL THEN concat('Glucose ', trim(to_char(vital.glucose_mmol, 'FM999990.0')), ' mmol/l') END,
+                       CASE WHEN vital.steps IS NOT NULL THEN concat('Steps ', vital.steps) END,
+                       CASE WHEN vital.sleep_hours IS NOT NULL THEN concat('Sleep ', trim(to_char(vital.sleep_hours, 'FM999990.##')), ' h') END,
+                       CASE WHEN vital.waist_cm IS NOT NULL THEN concat('Waist ', trim(to_char(vital.waist_cm, 'FM999990.##')), ' cm') END
                    ) AS title,
                    'clinical'::text AS category,
                    'recorded'::text AS status,
