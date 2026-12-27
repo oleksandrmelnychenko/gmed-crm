@@ -20,6 +20,7 @@ from .english_sections import (
     therapy_recommendation_rows,
 )
 from .biomarker_sheet import biomarker_sheet_candidates
+from .normwert_layout import unread_history_pages
 from .normwert_sheet import normwert_sheet_candidates
 from .parser_common import (
     CONFIDENCE_BASE,
@@ -258,14 +259,23 @@ def parse_clinical_text(text: str) -> ParseDraft:
     candidates.extend(biomarker_candidates)
     candidates.extend(normwert_candidates)
     candidates.extend(history_candidates)
-    candidates.extend(
-        _laboratory_candidates(
-            remaining_layout,
-            admission_date=admission_date,
-            discharge_date=discharge_date,
-            laboratory_name=_laboratory_name(layout),
-        )
+    laboratory_candidates = _laboratory_candidates(
+        remaining_layout,
+        admission_date=admission_date,
+        discharge_date=discharge_date,
+        laboratory_name=_laboratory_name(layout),
     )
+    unread_pages = unread_history_pages(layout_without_sheets)
+    for candidate in laboratory_candidates:
+        if candidate.source.page in unread_pages:
+            # Several dates, and no telling which of them the value stands under.
+            candidate.selected = False
+            candidate.normalized["measured_on"] = None
+            candidate.normalized["auto_select"] = False
+            reasons = candidate.normalized.setdefault("review_reasons", [])
+            if "laboratory_date_requires_confirmation" not in reasons:
+                reasons.append("laboratory_date_requires_confirmation")
+    candidates.extend(laboratory_candidates)
     warnings: list[str] = list(history_warnings)
 
     for section in sections:

@@ -185,6 +185,11 @@ def _sort_paddle_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     sheet = cumulative_sheet_rows(rows)
     if sheet is not None:
         return sheet
+    from .normwert_layout import normwert_layout_rows
+
+    sheet = normwert_layout_rows(rows)
+    if sheet is not None:
+        return sheet
     top_sorted = _row_major_order(rows)
     if len(rows) < 4:
         return top_sorted

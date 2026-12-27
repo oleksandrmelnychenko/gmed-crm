@@ -21,7 +21,7 @@ from .rules import load_rules
 
 _DATE = r"\d{1,2}\.\d{1,2}\.(?:\d{4}|\d{2})"
 _HEADER_RE = re.compile(rf"^\s*Testbezeichnung\s{{3,}}(?P<norm>Normwert)\s{{3,}}(?P<dates>{_DATE}(?:\s{{2,}}{_DATE})*)\s*$")
-_END_RE = re.compile(r"^\s*(?:\*\s*\d+\s*$|\*\s+Es wird|Seite\s+\d)")
+_END_RE = re.compile(r"^\s*(?:\*\s*\d+\s*$|\*\s*Es wird|Seite\s*\d)")
 _RESULT_RE = re.compile(
     r"^(?P<comparator><=|>=|<|>)?\s*(?P<number>\d+(?:[.,]\d+)?)\s*(?P<mark>\(\s*[+-]\s*\))?\s*(?P<unit>[^\d\s(].*)?$"
 )
@@ -82,7 +82,11 @@ def _page_candidates(
         if not line.strip():
             continue
         cells = [(m.start(), m.end(), m.group()) for m in re.finditer(r"\S+(?: \S+)*", line)]
-        if any(left < norm_column - 1 and right > norm_column for left, right, _ in cells):
+        across = [text for left, right, text in cells if left < norm_column - 1 and right > norm_column]
+        if found and across and not re.search(r"\d", line):
+            # A remark below the table, read too badly to be known by its words.
+            break
+        if across:
             # The columns do not stand where the header puts them.
             return [], panel
         name_cells = [cell for cell in cells if cell[0] < norm_column - 1]
@@ -189,22 +193,25 @@ def _candidate_of(
 
 
 def _norm_of(norm: str) -> tuple[str | None, str | None, float | None, float | None]:
-    text = re.sub(r"^\*\s*", "", norm).strip()
+    # A scan shows the closing bracket and the litre in many shapes.
+    text = re.sub(r"[)}\]]+$", ")", re.sub(r"^\*\s*", "", norm).strip())
     unit = None
     trailing = re.search(r"\s*\(([^()]+)\)$", text)
     if trailing:
         text = text[: trailing.start()].strip()
         if trailing.group(1).strip().casefold() not in _NO_UNIT:
             # Reading takes the litre for a capital I.
-            unit = re.sub(r"/I$", "/l", trailing.group(1).strip())
+            unit = re.sub(r"/([µμ]?)[I1|]$", r"/\1l", trailing.group(1).strip())
+            unit = re.sub(r"^([uµμ])U[l1|]/", r"\1UI/", unit)
     elif _UNIT_ONLY_RE.fullmatch(text):
         return None, text, None, None
     if not text:
         return None, unit, None, None
     if match := _RANGE_RE.fullmatch(text):
-        return text, unit, _decimal(match.group(1)), _decimal(match.group(2))
+        return f"{match.group(1)} - {match.group(2)}", unit, _decimal(match.group(1)), _decimal(match.group(2))
     if match := _LIMIT_RE.fullmatch(text):
         limit = _decimal(match.group(2))
+        text = f"{match.group(1)} {match.group(2)}"
         return (text, unit, None, limit) if match.group(1).startswith("<") else (text, unit, limit, None)
     # Norms by age or risk are named, not calculated with.
     inner = re.search(r"(?<=\d )(?:[A-Za-zµμ]+/[A-Za-z]+)", text)

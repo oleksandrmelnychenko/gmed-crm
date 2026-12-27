@@ -405,6 +405,9 @@ def _extract_pdf(data: bytes, *, prefer_ocr_for_scan_pdf: bool = False) -> Extra
         native_qualities = None
         scan_image_hints = None
 
+    if native_pages is not None and native_qualities is not None:
+        _place_normwert_columns(data, native_pages, native_qualities, deadline)
+
     if not native_deadline_hit and native_pages is not None and native_qualities is not None:
         reliable = [
             quality.reliable
@@ -437,6 +440,43 @@ def _extract_pdf(data: bytes, *, prefer_ocr_for_scan_pdf: bool = False) -> Extra
         prefer_ocr_for_scan_pdf=prefer_ocr_for_scan_pdf,
         deadline=deadline,
     )
+
+
+def _place_normwert_columns(
+    data: bytes, pages: list[str], qualities: list[_TextQuality], deadline: float
+) -> None:
+    """Rewrite laboratory histories with the columns they have on the page."""
+
+    from .normwert_layout import normwert_page_text
+
+    numbers = [
+        index for index, text in enumerate(pages)
+        if qualities[index].reliable
+        and all(word in "".join(text.split()) for word in ("Testbezeichnung", "Normwert"))
+    ]
+    if not numbers:
+        return
+    import pypdfium2 as pdfium
+
+    pdf = None
+    try:
+        pdf = pdfium.PdfDocument(data)
+        for index in numbers:
+            if time.monotonic() >= deadline:
+                return
+            page = pdf[index]
+            try:
+                placed = normwert_page_text(page)
+            finally:
+                _close_resource(page)
+            if placed is not None:
+                pages[index] = placed
+                qualities[index] = _assess_text_quality(placed)
+    except Exception:
+        # The text as it was read stays; its dates are then left to a person.
+        LOGGER.warning("Laboratory columns could not be placed", exc_info=False)
+    finally:
+        _close_resource(pdf)
 
 
 def _validate_pdf_page_count(data: bytes) -> int:
