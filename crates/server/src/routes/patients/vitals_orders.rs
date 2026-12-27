@@ -415,17 +415,15 @@ pub(super) async fn create_patient_vital_measurement(
             );
         }
         if import.get::<String, _>("status") == "applied" {
-            let persisted = match sqlx::query_scalar::<_, bool>(
-                r#"SELECT EXISTS(
-                       SELECT 1 FROM patient_vital_measurements
-                       WHERE patient_id = $1 AND source_import_id = $2
-                         AND source_candidate_id = $3
-                   )"#,
+            let persisted = match sqlx::query(
+                r#"SELECT id, created_at FROM patient_vital_measurements
+                   WHERE patient_id = $1 AND source_import_id = $2
+                     AND source_candidate_id = $3"#,
             )
             .bind(patient_uuid)
             .bind(import_id)
             .bind(candidate_id)
-            .fetch_one(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
             {
                 Ok(persisted) => persisted,
@@ -437,12 +435,20 @@ pub(super) async fn create_patient_vital_measurement(
                     );
                 }
             };
-            if !persisted {
+            let Some(persisted) = persisted else {
                 return err(
                     StatusCode::CONFLICT,
                     "Applied vital candidate has no persisted measurement",
                 );
-            }
+            };
+            // The row may have been corrected since: a retry does not compare it.
+            return Json(json!({
+                "id": persisted.get::<Uuid, _>("id"),
+                "created_at": persisted.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339(),
+                "ok": true,
+                "idempotent": true,
+            }))
+            .into_response();
         }
         Some(import.get::<Uuid, _>("document_id"))
     } else {
@@ -608,6 +614,7 @@ pub(super) async fn create_patient_vital_measurement(
 pub(super) async fn update_patient_vital_measurement(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
+    Extension(audit_context): Extension<audit::AuditContext>,
     Path((patient_uuid, measurement_uuid)): Path<(Uuid, Uuid)>,
     Json(raw_body): Json<Value>,
 ) -> axum::response::Response {
@@ -635,34 +642,57 @@ pub(super) async fn update_patient_vital_measurement(
             "Vital measurement provenance cannot be changed",
         );
     }
-    let imported = match sqlx::query_scalar::<_, bool>(
-        r#"SELECT source_candidate_id IS NOT NULL
-           FROM patient_vital_measurements
-           WHERE id = $1 AND patient_id = $2"#,
+    let update_failed = |error: sqlx::Error, step: &str| {
+        tracing::error!(error = %error, patient_id = %patient_uuid, measurement_id = %measurement_uuid, step, "Failed to update patient vitals");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update patient vitals",
+        )
+    };
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => return update_failed(error, "begin"),
+    };
+    let previous = match sqlx::query(
+        r#"SELECT to_jsonb(vm) AS measurement, vm.source_import_id
+           FROM patient_vital_measurements vm
+           WHERE vm.id = $1 AND vm.patient_id = $2
+           FOR UPDATE"#,
     )
     .bind(measurement_uuid)
     .bind(patient_uuid)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await
     {
-        Ok(Some(imported)) => imported,
+        Ok(Some(row)) => row,
         Ok(None) => return err(StatusCode::NOT_FOUND, "Vital measurement not found"),
-        Err(error) => {
-            tracing::error!(error = %error, patient_id = %patient_uuid, measurement_id = %measurement_uuid, "Failed to inspect patient vitals provenance");
+        Err(error) => return update_failed(error, "lock"),
+    };
+    // What came from a document can be corrected, as a lab result can: where it
+    // came from stays, and the import must be through with its own checks.
+    if let Some(import_id) = previous.get::<Option<Uuid>, _>("source_import_id") {
+        let import_status = match sqlx::query_scalar::<_, String>(
+            r#"SELECT status FROM clinical_document_imports
+               WHERE id = $1 AND patient_id = $2
+               FOR SHARE"#,
+        )
+        .bind(import_id)
+        .bind(patient_uuid)
+        .fetch_optional(&mut *tx)
+        .await
+        {
+            Ok(status) => status,
+            Err(error) => return update_failed(error, "import status"),
+        };
+        if !matches!(import_status.as_deref(), Some("applied" | "abandoned")) {
             return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to update patient vitals",
+                StatusCode::CONFLICT,
+                "Imported vital measurements can only be corrected after the clinical import is applied",
             );
         }
-    };
-    if imported {
-        return err(
-            StatusCode::CONFLICT,
-            "Imported vital measurements are immutable",
-        );
     }
 
-    let updated = match sqlx::query(
+    let updated = match sqlx::query_scalar::<_, Value>(
         r#"UPDATE patient_vital_measurements
            SET measured_at = $1,
                bp_systolic = $2,
@@ -681,7 +711,8 @@ pub(super) async fn update_patient_vital_measurement(
                sleep_hours = $15,
                waist_cm = $16,
                updated_at = now()
-           WHERE id = $17 AND patient_id = $18 AND source_candidate_id IS NULL"#,
+           WHERE id = $17 AND patient_id = $18
+           RETURNING to_jsonb(patient_vital_measurements)"#,
     )
     .bind(vital.measured_at)
     .bind(vital.bp_systolic)
@@ -701,22 +732,21 @@ pub(super) async fn update_patient_vital_measurement(
     .bind(vital.waist_cm)
     .bind(measurement_uuid)
     .bind(patient_uuid)
-    .execute(&state.db)
+    .fetch_one(&mut *tx)
     .await
     {
-        Ok(done) => done,
-        Err(e) => {
-            tracing::error!(error = %e, patient_id = %patient_uuid, measurement_id = %measurement_uuid, "Failed to update patient vitals");
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to update patient vitals",
-            );
-        }
+        Ok(updated) => updated,
+        Err(error) => return update_failed(error, "update"),
     };
-
-    if updated.rows_affected() == 0 {
-        return err(StatusCode::NOT_FOUND, "Vital measurement not found");
+    if let Err(error) = tx.commit().await {
+        return update_failed(error, "commit");
     }
+
+    audit_context.set_entity("patient_vital_measurement", measurement_uuid);
+    audit_context.set_action("correct_patient_vital_measurement");
+    audit_context.set_old_value(previous.get::<Value, _>("measurement"));
+    audit_context.set_new_value(updated);
+    audit_context.set_context(json!({ "patient_id": patient_uuid }));
 
     state.audit_sender.try_send(audit::domain_event(
         "update_patient_vitals",
@@ -740,6 +770,15 @@ pub(super) async fn update_patient_vital_measurement(
             "has_notes": vital.notes.is_some(),
         }),
     ));
+
+    crate::realtime::publish_patient_event(
+        &state,
+        Some(auth.user_id),
+        "patient.clinical_updated",
+        patient_uuid,
+        json!({ "section": "vitals", "action": "upsert", "vital_measurement_id": measurement_uuid }),
+    )
+    .await;
 
     Json(json!({
         "id": measurement_uuid,

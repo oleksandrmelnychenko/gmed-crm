@@ -90,4 +90,12 @@ describe("buildPatientVitalPayload", () => {
     const form = { ...baseForm, glucose: "97", glucoseUnit: "mgdl" as const };
     expect(buildPatientVitalPayload(form, stored.measured_at, stored).glucose_mmol).toBe(5.4);
   });
+
+  it("counts the BMI anew when the weight of a stored measurement is corrected", () => {
+    const stored = { id: "v", measured_at: "2026-10-10T00:00:00Z", created_at: "2026-10-10T08:00:00Z", weight_kg: 80, height_cm: 180, bmi: 24.7 };
+    const bmi = (form: typeof baseForm) => buildPatientVitalPayload(form, "2026-10-10", stored).bmi;
+    expect(bmi({ ...baseForm, bmi: "24.7", weightKg: "95" })).toBe(29.3);
+    expect(bmi({ ...baseForm, bmi: "24.7" })).toBe(24.7);
+    expect(bmi({ ...baseForm, bmi: "29", weightKg: "95" })).toBe(29);
+  });
 });

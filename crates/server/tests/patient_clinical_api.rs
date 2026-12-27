@@ -3030,18 +3030,51 @@ async fn imported_vital_is_prevalidated_idempotent_and_keeps_immutable_provenanc
 
     let ceo_bearer = bearer.clone();
     let update_path = format!("/api/v1/patients/{patient_id}/vitals/{measurement_id}/update");
-    let (status, update_body) = json_request(
-        &app,
-        "POST",
-        &update_path,
-        &ceo_bearer,
-        Some(json!({
-            "measured_at": "2026-08-11T09:00:00Z",
-            "heart_rate": 70,
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{update_body:?}");
+    let correction = json!({
+        "measured_at": "2026-08-11",
+        "heart_rate": 70,
+        "waist_cm": 94.0,
+    });
+    for (import_status, expected) in [
+        ("applying", StatusCode::CONFLICT),
+        ("applied", StatusCode::OK),
+    ] {
+        sqlx::query("UPDATE clinical_document_imports SET status = $2 WHERE id = $1")
+            .bind(import_id)
+            .bind(import_status)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (status, body) = json_request(
+            &app,
+            "POST",
+            &update_path,
+            &ceo_bearer,
+            Some(correction.clone()),
+        )
+        .await;
+        assert_eq!(status, expected, "{import_status}: {body:?}");
+    }
+    let (_, corrected) = json_request(&app, "GET", &vital_path, &bearer, None).await;
+    let corrected = &corrected["items"][0];
+    assert_eq!(corrected["heart_rate"], 70);
+    assert_eq!(corrected["waist_cm"], 94.0);
+    assert_eq!(corrected["measured_at_precision"], "date");
+    assert_eq!(corrected["source_import_id"], import_id.to_string());
+    assert_eq!(corrected["source_candidate_id"], "vital-stage-1");
+    assert_eq!(corrected["source_page"], 2);
+    assert_eq!(corrected["source_country"], "DE");
+    let (status, retry) =
+        json_request(&app, "POST", &vital_path, &bearer, Some(payload.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{retry:?}");
+    assert_eq!(retry["id"], measurement_id);
+    assert_eq!(retry["idempotent"], true);
+    let (_, kept) = json_request(&app, "GET", &vital_path, &bearer, None).await;
+    assert_eq!(
+        kept["items"][0]["heart_rate"], 70,
+        "a retry keeps the correction"
+    );
+
     let delete_path = format!("/api/v1/patients/{patient_id}/vitals/{measurement_id}/delete");
     let (status, delete_body) =
         json_request(&app, "POST", &delete_path, &ceo_bearer, Some(json!({}))).await;

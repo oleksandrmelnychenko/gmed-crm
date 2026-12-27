@@ -83,13 +83,20 @@ function glucoseOf(form: FormState, stored: number | null | undefined): number |
   return typed == null ? undefined : glucoseToMmol(form.glucoseUnit, typed);
 }
 
+/** A document often gives the day without a time: none is invented for it. */
+function isDateOnly(measurement: PatientVitalMeasurement | null | undefined): boolean {
+  return measurement?.measured_at_precision === "date";
+}
+
 function formFromMeasurement(
   measurement: PatientVitalMeasurement | null | undefined,
   glucoseUnit: GlucoseUnit,
 ): FormState {
   if (!measurement) return blankForm(glucoseUnit);
   return {
-    measuredAt: isoToBerlinLocalInput(measurement.measured_at),
+    measuredAt: isDateOnly(measurement)
+      ? measurement.measured_at.slice(0, 10)
+      : isoToBerlinLocalInput(measurement.measured_at),
     bpSystolic: numberToForm(measurement.bp_systolic),
     bpDiastolic: numberToForm(measurement.bp_diastolic),
     heartRate: numberToForm(measurement.heart_rate),
@@ -141,7 +148,12 @@ export function buildPatientVitalPayload(
   measuredAt: string,
   initialMeasurement?: PatientVitalMeasurement | null,
 ) {
-  const bmiOverride = parseNumber(form.bmi);
+  // The stored BMI belongs to the stored weight and height.
+  const bmiOutdated = initialMeasurement?.bmi != null
+    && form.bmi === numberToForm(initialMeasurement.bmi)
+    && (form.weightKg !== numberToForm(initialMeasurement.weight_kg)
+      || form.heightCm !== numberToForm(initialMeasurement.height_cm));
+  const bmiOverride = bmiOutdated ? undefined : parseNumber(form.bmi);
   const bmiPreview = computeBmi(form.weightKg, form.heightCm);
   const bmiValue = bmiOverride ?? bmiPreview ?? undefined;
   const isUpdate = Boolean(initialMeasurement?.id);
@@ -204,6 +216,7 @@ function PatientVitalsSheetContent({
   const l = (key: string) => t.uiText[key] ?? key;
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const uiLang = lang === "de" ? "de" : "ru";
+  const dateOnly = isDateOnly(initialMeasurement);
   const [form, setForm] = useState<FormState>(() =>
     open ? formFromMeasurement(initialMeasurement, savedGlucoseUnit(uiLang)) : blankForm(),
   );
@@ -229,7 +242,7 @@ function PatientVitalsSheetContent({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || submitInFlightRef.current) return;
-    const measuredAt = berlinLocalInputToIso(form.measuredAt);
+    const measuredAt = dateOnly ? form.measuredAt : berlinLocalInputToIso(form.measuredAt);
     if (!measuredAt) {
       toast.error(l("patients_invalid_date_2"));
       return;
@@ -311,7 +324,7 @@ function PatientVitalsSheetContent({
         >
           <Input
             id="patient-vitals-measured-at"
-            type="datetime-local"
+            type={dateOnly ? "date" : "datetime-local"}
             value={form.measuredAt}
             onChange={(event) =>
               setForm((current) => ({ ...current, measuredAt: event.target.value }))

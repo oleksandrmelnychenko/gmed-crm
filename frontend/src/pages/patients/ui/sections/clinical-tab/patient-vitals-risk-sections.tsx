@@ -216,19 +216,19 @@ function PatientVitalsHistoryTable({
       disableRowHover
       rowHeightOverrides={{ comfortable: 56, compact: 50, condensed: 42 }}
       rowActions={canManage ? (row) => (
-        patientVitalIsImported(row) ? null : (
-          <>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              className="size-7 rounded-md p-0"
-              aria-label={tx("Редактировать", "Bearbeiten")}
-              title={tx("Редактировать", "Bearbeiten")}
-              onClick={() => onEdit(row)}
-            >
-              <Pencil className="size-3.5" />
-            </Button>
+        <>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            className="size-7 rounded-md p-0"
+            aria-label={tx("Редактировать", "Bearbeiten")}
+            title={tx("Редактировать", "Bearbeiten")}
+            onClick={() => onEdit(row)}
+          >
+            <Pencil className="size-3.5" />
+          </Button>
+          {patientVitalIsImported(row) ? null : (
             <Button
               type="button"
               size="icon-sm"
@@ -240,8 +240,8 @@ function PatientVitalsHistoryTable({
             >
               <Trash2 className="size-3.5" />
             </Button>
-          </>
-        )
+          )}
+        </>
       ) : undefined}
       rowActionsLabel={tx("Действия", "Aktionen")}
       rowActionsWidth={72}
