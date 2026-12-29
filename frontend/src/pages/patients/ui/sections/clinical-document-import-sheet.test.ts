@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { lostLabRowsText } from "./clinical-document-import/constants-and-helpers";
 
 import type { ClinicalDocumentImport } from "../../data/clinical-document-import";
 import { buildOpenedImportState } from "./clinical-document-import-sheet";
@@ -118,5 +119,16 @@ describe("buildOpenedImportState", () => {
     expect(state.activeCandidateId).toBe("lab-2");
     expect(state.sourceCountry).toBe("AT");
     expect(state.patientIdentityConfirmed).toBe(true);
+  });
+});
+
+describe("lostLabRowsText", () => {
+  const de = (_ru: string, text: string) => text;
+
+  it("names the page and the printed rows", () => {
+    expect(
+      lostLabRowsText("Laboratory rows on page 1 were not taken over (2): Kalium 3.5 - 5 4.3 | Eisen 70 - 180 112", de),
+    ).toBe("Seite 1: 2 Laborzeilen nicht übernommen: Kalium 3.5 - 5 4.3; Eisen 70 - 180 112");
+    expect(lostLabRowsText("Something else", de)).toBeNull();
   });
 });

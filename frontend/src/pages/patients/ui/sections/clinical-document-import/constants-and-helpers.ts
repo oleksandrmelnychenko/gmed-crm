@@ -439,3 +439,13 @@ export function formatImportDate(value: string) {
 export function appliedObjectCount(item: ClinicalDocumentImportSummary | ClinicalDocumentImport) {
   return Object.values(item.applied_counts).reduce((sum, count) => sum + count, 0);
 }
+
+const LOST_LAB_ROWS = /^Laboratory rows on page (\d+) were not taken over \((\d+)\): (.+)$/;
+
+/** Printed lab rows the reading did not turn into proposals; the reviewer adds them by hand. */
+export function lostLabRowsText(warning: string, tx: Bilingual): string | null {
+  const match = LOST_LAB_ROWS.exec(warning);
+  if (!match) return null;
+  const [, page, count, rows] = match;
+  return `${tx(`Страница ${page}: не распознано строк анализов — ${count}`, `Seite ${page}: ${count} Laborzeilen nicht übernommen`)}: ${rows.split(" | ").join("; ")}`;
+}

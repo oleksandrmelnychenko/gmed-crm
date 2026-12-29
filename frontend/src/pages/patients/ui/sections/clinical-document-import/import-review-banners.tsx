@@ -19,6 +19,7 @@ import {
   appliedObjectCount,
   draftWarningLabels,
   formatImportDate,
+  lostLabRowsText,
   type Bilingual,
   type BuilderTab,
 } from "./constants-and-helpers";
@@ -284,7 +285,7 @@ export function ImportReviewBanners({
         <div key={warning} className="mb-3 flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
           <AlertTriangle className="size-4 shrink-0" />
           <span>
-            {draftWarningLabels[warning]?.[lang === "de" ? "de" : "ru"] ?? warning}
+            {lostLabRowsText(warning, tx) ?? draftWarningLabels[warning]?.[lang === "de" ? "de" : "ru"] ?? warning}
           </span>
         </div>
       ))}

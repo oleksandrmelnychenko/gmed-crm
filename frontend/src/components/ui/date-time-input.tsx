@@ -1677,7 +1677,7 @@ export default function DateTimeInput({
             <div
               data-slot="picker-sections"
               onBlur={handleSectionsBlur}
-              className="inline-flex min-w-0 flex-1 items-center whitespace-nowrap text-[0.8125rem] leading-[1.4] tabular-nums caret-transparent max-md:text-base"
+              className="inline-flex min-w-0 flex-1 items-center whitespace-nowrap text-[0.8125rem] leading-[1.4] tracking-tight proportional-nums caret-transparent max-md:text-base"
             >
               {segmentList.map((seg, index) => {
                 const segVal = segments[seg]
@@ -1717,7 +1717,7 @@ export default function DateTimeInput({
                       onKeyDown={(event) => handleSegmentKeyDown(seg, index, event)}
                       onInput={(event) => handleSegmentInput(seg, event)}
                       className={cn(
-                        "rounded-[3px] px-[1px] outline-none select-none focus:bg-primary/15 focus:text-foreground",
+                        "rounded-[3px] outline-none select-none focus:bg-primary/15 focus:text-foreground",
                         segVal === null
                           ? "text-[var(--control-placeholder,var(--muted-foreground))]"
                           : "text-inherit",

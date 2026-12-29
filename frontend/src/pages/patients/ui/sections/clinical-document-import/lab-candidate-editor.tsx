@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,13 +33,15 @@ export function LabCandidateEditor({
   fillCounts: Record<LabFillField, number>;
   onFill: (field: LabFillField) => void;
 }) {
+  const [noteOpen, setNoteOpen] = useState(false);
+  const noteShown = noteOpen || Boolean(String(candidate.normalized.interpretation_note ?? "").trim());
   const fillButton = (field: LabFillField) =>
     !snapshotReadOnly && candidate.selected && fillCounts[field] > 0 ? (
       <Button
         type="button"
         size="sm"
         variant="outline"
-        className="h-8 w-full text-xs sm:w-auto"
+        className="h-7 w-full text-xs"
         data-testid={`lab-fill-${field}`}
         onClick={() => onFill(field)}
       >
@@ -47,7 +51,7 @@ export function LabCandidateEditor({
   return (
     <div
       data-clinical-import-candidate-editor
-      className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+      className="grid gap-x-2 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-4"
       onClick={(event) => event.stopPropagation()}
     >
       {([
@@ -58,10 +62,10 @@ export function LabCandidateEditor({
       ] as const).map(([field, label]) => {
         const inputId = `clinical-import-${candidate.id}-${field}`;
         return (
-          <div key={field} className="space-y-1">
+          <div key={field} className="space-y-0.5">
             <label
               htmlFor={inputId}
-              className="block min-h-4 text-[10px] font-semibold text-muted-foreground"
+              className="block text-[10px] font-semibold text-muted-foreground"
             >
               {label}
             </label>
@@ -82,7 +86,7 @@ export function LabCandidateEditor({
                 id={inputId}
                 value={typeof candidate.normalized[field] === "string" ? candidate.normalized[field] as string : ""}
                 disabled={snapshotReadOnly || !candidate.selected}
-                className="h-10 min-w-0 flex-1 bg-field disabled:text-foreground disabled:opacity-100"
+                className="h-8 min-w-0 flex-1 bg-field disabled:text-foreground disabled:opacity-100"
                 onFocus={onFocus}
                 onChange={(event) => {
                   const nextNormalized = { ...candidate.normalized, [field]: event.target.value };
@@ -105,13 +109,13 @@ export function LabCandidateEditor({
           </div>
         );
       })}
-      <div className="space-y-1 sm:col-span-2 xl:col-span-2">
-        <label className="block space-y-1">
+      <div className="space-y-1">
+        <label className="block space-y-0.5">
           <span className="text-[10px] font-semibold text-muted-foreground">{tx("Лаборатория", "Labor")}</span>
           <Input
             value={typeof candidate.normalized.laboratory_name === "string" ? candidate.normalized.laboratory_name : ""}
             disabled={snapshotReadOnly || !candidate.selected}
-            className="h-10 bg-field disabled:text-foreground disabled:opacity-100"
+            className="h-8 bg-field disabled:text-foreground disabled:opacity-100"
             maxLength={160}
             placeholder={tx("Например: SYNLAB Berlin", "Zum Beispiel: SYNLAB Berlin")}
             onFocus={onFocus}
@@ -123,14 +127,14 @@ export function LabCandidateEditor({
         </label>
         {fillButton("laboratory_name")}
       </div>
-      <div className="space-y-1 sm:col-span-1">
-        <label className="block space-y-1">
+      <div className="space-y-1">
+        <label className="block space-y-0.5">
           <span className="text-[10px] font-semibold text-muted-foreground">{tx("Дата", "Datum")}</span>
           <Input
             type="date"
             value={typeof candidate.normalized.measured_on === "string" ? candidate.normalized.measured_on : ""}
             disabled={snapshotReadOnly || !candidate.selected}
-            className="h-10 bg-field !text-foreground !opacity-100 [&_[data-slot=picker-sections]]:!text-foreground [&_[data-slot=picker-segment]]:!text-foreground"
+            className="h-8 bg-field !text-foreground !opacity-100 [&_[data-slot=picker-sections]]:!text-foreground [&_[data-slot=picker-segment]]:!text-foreground"
             onChange={(event) => {
               const nextNormalized = { ...candidate.normalized, measured_on: event.target.value };
               onPatch({ normalized: nextNormalized });
@@ -139,22 +143,22 @@ export function LabCandidateEditor({
         </label>
         {fillButton("measured_on")}
       </div>
-      <label className="space-y-1 sm:col-span-1 xl:col-span-2">
+      <label className="block space-y-0.5">
         <span className="text-[10px] font-semibold text-muted-foreground">{tx("Категория", "Kategorie")}</span>
         <LabCategorySelect
           analyteName={typeof candidate.normalized.analyte_name === "string" ? candidate.normalized.analyte_name : ""}
           unit={typeof candidate.normalized.unit === "string" ? candidate.normalized.unit : null}
           panel={typeof candidate.normalized.panel === "string" ? candidate.normalized.panel : null}
           disabled={snapshotReadOnly || !candidate.selected}
-          className="h-10"
+          className="!h-8 !min-h-8"
         />
       </label>
-      <label className="space-y-1">
+      <label className="block space-y-0.5">
         <span className="text-[10px] font-semibold text-muted-foreground">{tx("Статус", "Status")}</span>
         <NativeComboboxSelect
           value={typeof candidate.normalized.abnormal_flag === "string" ? candidate.normalized.abnormal_flag : "unknown"}
           disabled={snapshotReadOnly || !candidate.selected}
-          className="h-10 w-full rounded-md border border-input bg-field px-3 text-sm disabled:text-foreground disabled:opacity-100"
+          className="!h-8 !min-h-8 w-full rounded-md border border-input bg-field px-3 text-sm disabled:text-foreground disabled:opacity-100"
           onChange={(event) => {
             const nextNormalized = { ...candidate.normalized, abnormal_flag: event.target.value };
             onPatch({ normalized: nextNormalized });
@@ -167,26 +171,37 @@ export function LabCandidateEditor({
           <option value="abnormal">{tx("Отклонение", "Auffällig")}</option>
         </NativeComboboxSelect>
       </label>
-      <label className="space-y-1 sm:col-span-2 xl:col-span-4">
-        <span className="text-[10px] font-semibold text-muted-foreground">
-          {tx("Примечание и дерево референсов", "Hinweis und Referenzstruktur")}
-        </span>
-        <textarea
-          value={typeof candidate.normalized.interpretation_note === "string" ? candidate.normalized.interpretation_note : ""}
-          disabled={snapshotReadOnly || !candidate.selected}
-          maxLength={4000}
-          className="min-h-20 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-base lg:text-sm pointer-coarse:text-base leading-5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:text-foreground disabled:opacity-100"
-          placeholder={tx(
-            "Пороговые значения, группы риска и пояснения лаборатории",
-            "Grenzwerte, Risikogruppen und Laborhinweise",
-          )}
-          onFocus={onFocus}
-          onChange={(event) => {
-            const nextNormalized = { ...candidate.normalized, interpretation_note: event.target.value };
-            onPatch({ normalized: nextNormalized });
-          }}
-        />
-      </label>
+      {noteShown ? (
+        <label className="block space-y-0.5 sm:col-span-2 lg:col-span-4">
+          <span className="text-[10px] font-semibold text-muted-foreground">
+            {tx("Примечание и дерево референсов", "Hinweis und Referenzstruktur")}
+          </span>
+          <textarea
+            value={typeof candidate.normalized.interpretation_note === "string" ? candidate.normalized.interpretation_note : ""}
+            disabled={snapshotReadOnly || !candidate.selected}
+            rows={2}
+            maxLength={4000}
+            className="min-h-9 w-full resize-y rounded-md border border-input bg-field px-2.5 py-1.5 text-base lg:text-sm pointer-coarse:text-base leading-5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:text-foreground disabled:opacity-100"
+            placeholder={tx(
+              "Пороговые значения, группы риска и пояснения лаборатории",
+              "Grenzwerte, Risikogruppen und Laborhinweise",
+            )}
+            onFocus={onFocus}
+            onChange={(event) => {
+              const nextNormalized = { ...candidate.normalized, interpretation_note: event.target.value };
+              onPatch({ normalized: nextNormalized });
+            }}
+          />
+        </label>
+      ) : !snapshotReadOnly && candidate.selected ? (
+        <button
+          type="button"
+          className="w-fit text-xs font-medium text-muted-foreground hover:text-foreground sm:col-span-2 lg:col-span-4"
+          onClick={() => setNoteOpen(true)}
+        >
+          + {tx("Примечание", "Hinweis")}
+        </button>
+      ) : null}
     </div>
   );
 }

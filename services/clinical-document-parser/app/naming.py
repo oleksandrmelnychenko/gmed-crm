@@ -235,7 +235,7 @@ _BIRTH_LABEL = re.compile(
 )
 _OTHER_LABEL = re.compile(
     r"gultig bis|gultigkeit|valid until|expir|ablaufdatum|falligkeit|fallig|zahlbar bis|nachster termin"
-    r"|wiedervorstellung|druckdatum|gedruckt am|действител|срок действия"
+    r"|wiedervorstellung|(?:aus)?druck(?:datum|\s+(?:vom|am))|(?:aus)?gedruckt am|printed(?: on)?|дата печати|действител|срок действия"
 )
 # From the date a document was issued on down to the day of the examination.
 _DATE_LABELS: tuple[re.Pattern[str], ...] = (
@@ -418,6 +418,9 @@ def _labelled_date(
 ) -> date | None:
     line, _ = lines[number]
     for match in labels.finditer(line):
+        if _OTHER_LABEL.search(line[: match.end()]):
+            # «Ausdruck vom» is the day of printing.
+            continue
         rest = line[match.end() :]
         other = _OTHER_LABEL.search(rest)
         if other:

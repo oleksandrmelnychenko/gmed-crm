@@ -218,6 +218,8 @@ def test_document_date_prefers_the_day_of_issue() -> None:
         "Praxis Muster\nMRT des Kopfes vom 07.10.2026": date(2026, 10, 7),
         "Stationärer Aufenthalt vom 01.02.2024 bis 05.02.2024": date(2024, 2, 5),
         "Befund vom 03.05.2024\nVoraufnahme vom 01.02.2020": date(2024, 5, 3),
+        # The day of printing is not the day of the document.
+        "Testbezeichnung Normwert 13.02.23\nHämoglobin 13.5 - 17.5 15.1\nSeite 1/2 Ausdruck vom 15.02.2023": date(2023, 2, 13),
         # No label at all: the newest date of the head.
         "Verlauf Labor\nLeukozyten 01.02.2022 03.03.2023 04.04.2024": date(2024, 4, 4),
     }

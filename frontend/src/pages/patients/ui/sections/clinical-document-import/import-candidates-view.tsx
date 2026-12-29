@@ -5,14 +5,12 @@ import { ChevronRight, Plus, RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SectionHeading } from "@/components/ui/section-heading";
-import { cn } from "@/lib/utils";
 import type {
   ClinicalDocumentImportCandidate,
   ClinicalDocumentImportTarget,
 } from "@/pages/patients/data/clinical-document-import";
 import { groupCandidatesByPage } from "../../../data/clinical-import-constructor";
 import {
-  targetCardTone,
   targetIcons,
   targetLabels,
   targetOrder,
@@ -200,7 +198,7 @@ export function ImportCandidatesView({
                   {group.items.length}
                 </Badge>
               </summary>
-              <div className="space-y-3">{group.items.map(renderCandidateCard)}</div>
+              <div className="space-y-2">{group.items.map(renderCandidateCard)}</div>
             </details>
           ))
         : null}
@@ -211,7 +209,7 @@ export function ImportCandidatesView({
             const proposedItems = candidatesByTarget.get(target) ?? EMPTY_TARGET_CANDIDATES;
             if (activeTab === "all" && proposedItems.length === 0 && constructorDraft?.anchor !== target) return null;
             return (
-              <section key={target} className="mb-8 space-y-4">
+              <section key={target} className="mb-6 space-y-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <h4 className="text-sm font-semibold">
@@ -256,43 +254,32 @@ export function ImportCandidatesView({
                       );
                     }}
                   >
-                    <summary className="cursor-pointer px-3 py-2.5 text-xs font-medium text-muted-foreground">
+                    <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted-foreground">
                       {tx("Текущие данные пациента", "Aktuelle Patientendaten")} ({currentItems.length})
                     </summary>
                     {openExistingTargets[target] ? (
-                      <div className="space-y-3 border-t border-border/50 p-3">
+                      <ul className="divide-y divide-border/50 border-t border-border/50">
                         {currentItems.map((item) => (
-                          <div
+                          <li
                             key={item.id}
-                            className={cn("rounded-lg border px-4 py-3.5", targetCardTone[target])}
+                            className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-3 py-1.5"
                           >
-                            <p className="whitespace-pre-wrap break-words text-sm font-medium leading-relaxed text-foreground">
+                            <span className="min-w-0 whitespace-pre-wrap break-words text-sm text-foreground">
                               {item.primary}
-                            </p>
-                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                              <Badge variant="outline" className={cn("rounded-full text-[10px]", targetTone[target])}>
-                                {targetLabels[target][lang === "de" ? "de" : "ru"]}
-                              </Badge>
-                              <Badge
-                                variant="outline"
-                                className="rounded-full border-border/60 bg-card/80 text-[10px] font-medium text-muted-foreground"
-                              >
-                                {tx("Уже в карте", "Bereits in der Akte")}
-                              </Badge>
-                            </div>
+                            </span>
                             {item.secondary ? (
-                              <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+                              <span className="whitespace-pre-wrap break-words text-xs text-muted-foreground">
                                 {item.secondary}
-                              </p>
+                              </span>
                             ) : null}
-                          </div>
+                          </li>
                         ))}
-                      </div>
+                      </ul>
                     ) : null}
                   </details>
                 ) : null}
 
-                <div className="space-y-3">
+                <div className="space-y-2">
                   {proposedItems.map(renderCandidateCard)}
                 </div>
               </section>

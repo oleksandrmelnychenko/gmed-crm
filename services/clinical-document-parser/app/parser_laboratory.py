@@ -618,6 +618,18 @@ def _single_result_laboratory_candidates(text: str) -> list[ClinicalCandidate]:
     return candidates
 
 
+def _is_undated_table(page: str, page_number: int, candidates: list[ClinicalCandidate]) -> bool:
+    """A one-result table nothing has read yet and no date is known for."""
+    if any(candidate.source.page == page_number for candidate in candidates):
+        return False
+    if not _looks_like_dated_normwert_body(page):
+        return False
+    lines = page.splitlines()
+    return not any(LAB_COLUMN_DATE_RE.search(line) and "wert" in line.casefold() for line in lines) and all(
+        len(_trailing_lab_result_cells(line)[1]) <= 1 for line in lines
+    )
+
+
 def _laboratory_candidates(
     text: str,
     *,
@@ -639,7 +651,7 @@ def _laboratory_candidates(
     # Column order of a 'Testbezeichnung | Normwert | <date>' sheet. It is
     # carried to continuation pages that repeat no header.
     normwert_first = False
-    column_dates: list[str] = []
+    column_dates: list[str | None] = []
     column_positions: list[int] = []
     metadata_headers: list[str] = []
     medication_heading_prefixes = (
@@ -684,6 +696,15 @@ def _laboratory_candidates(
             else None
         )
         table_date = split_header_date or inherited_header_date
+        if column_dates == [None]:
+            column_dates, column_positions = [], []
+            laboratory_mode = False
+        if table_date is None and not column_dates and _is_undated_table(page, page_number, candidates):
+            # Better a row without a date than a page nobody misses.
+            laboratory_mode = True
+            column_dates = [None]
+            column_positions = [0]
+            metadata_headers = ["Testbezeichnung", "Normwert"]
         if table_date:
             laboratory_mode = True
             column_dates = [table_date]

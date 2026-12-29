@@ -120,7 +120,7 @@ export function ClinicalImportCandidateCard({
       data-clinical-import-candidate-id={candidate.id}
       tabIndex={-1}
       className={cn(
-        "rounded-xl border px-4 py-4 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_160px]",
+        "rounded-lg border px-3 py-2.5 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_160px]",
         targetCardTone[candidate.target],
       )}
       onFocus={(event) => {
@@ -141,7 +141,7 @@ export function ClinicalImportCandidateCard({
         ) : null}
         <div className="min-w-0 flex-1">
           {germanDraft ? (
-            <div className="mb-3 space-y-2 rounded-lg border border-blue-200 bg-blue-50/60 p-3">
+            <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-md border border-blue-200 bg-blue-50/60 px-2.5 py-1.5">
               <span className="text-xs font-medium text-blue-900">
                 {tx("Немецкий черновик для проверки", "Deutscher Entwurf zur Prüfung")}
               </span>
@@ -294,13 +294,15 @@ export function ClinicalImportCandidateCard({
             disabled={snapshotReadOnly || !candidate.selected}
             onChange={(normalized) => onPatch({ normalized })}
           />
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <Badge
-              variant="outline"
-              className={cn("rounded-full text-[10px]", targetTone[candidate.target])}
-            >
-              {targetLabels[candidate.target][lang === "de" ? "de" : "ru"]}
-            </Badge>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {activeTab === "all" && candidateGrouping === "page" ? (
+              <Badge
+                variant="outline"
+                className={cn("rounded-full text-[10px]", targetTone[candidate.target])}
+              >
+                {targetLabels[candidate.target][lang === "de" ? "de" : "ru"]}
+              </Badge>
+            ) : null}
             <Badge
               variant="outline"
               className="rounded-full border-border/60 bg-card/80 text-[10px] font-medium text-muted-foreground"
@@ -378,7 +380,7 @@ export function ClinicalImportCandidateCard({
             ) : null}
           </div>
           {reviewReasons.length > 0 ? (
-            <div className="mt-2 space-y-1">
+            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
               {reviewReasons.map((reason) => (
                 <p
                   key={reason}

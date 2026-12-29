@@ -21,6 +21,7 @@ from .english_sections import (
 )
 from .biomarker_sheet import biomarker_sheet_candidates
 from .normwert_layout import unread_history_pages
+from .lab_coverage import coverage_warnings
 from .normwert_sheet import normwert_sheet_candidates
 from .parser_common import (
     CONFIDENCE_BASE,
@@ -365,6 +366,7 @@ def parse_clinical_text(text: str) -> ParseDraft:
             )
         else:
             warnings.append("No supported clinical sections were recognized; manual review is required.")
+    warnings.extend(coverage_warnings(layout, candidates))
     if language == "en":
         # English rules preserve source facts. They are not a German translation
         # and must be reviewed before any clinical persistence.
