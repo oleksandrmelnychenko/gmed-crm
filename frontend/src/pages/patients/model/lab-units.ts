@@ -29,6 +29,8 @@ const MOLAR_MASS: Record<string, number> = {
 /** These are given in µmol/l, all others in mmol/l. */
 const MICROMOLES = new Set(["Kreatinin", "Harnsäure", "Bilirubin gesamt", "Eisen", "Zink", "Homocystein"]);
 
+const HEMATOCRIT = /^(?:h(?:ä|ae|a|e)mato[kc]rit|гематокрит|hct|hkt)(?![a-zа-яё])/i;
+
 function molarMass(name: string): number | null {
   const german = labNameIn(name, "de");
   if (german && MOLAR_MASS[german]) return MOLAR_MASS[german];
@@ -47,6 +49,12 @@ export function labConversion(name: string, from: string | null | undefined, to:
     if (source === "mmol/mol" && target === "%") return (value) => value * 0.09148 + 2.152;
     return null;
   }
+  // Litres of cells in a litre of blood, or the same share in percent.
+  if (HEMATOCRIT.test(name.trim())) {
+    if (source === "l/l" && target === "%") return (value) => value * 100;
+    if (source === "%" && target === "l/l") return (value) => value / 100;
+    return null;
+  }
   const [a, b] = [sizeOf(from), sizeOf(to)];
   if (!a || !b) return null;
   if (a.kind === b.kind) return (value) => (value * a.factor) / b.factor;
@@ -61,7 +69,7 @@ export function labUnitChoices(name: string, units: readonly (string | null | un
   for (const unit of units) if (unit?.trim() && !used.has(labUnitKey(unit))) used.set(labUnitKey(unit), unit.trim());
   const first = [...used.values()][0];
   if (!first) return [];
-  for (const usual of ["mg/dl", "mmol/l", "µmol/l", "g/l", "g/dl", "%", "mmol/mol"]) {
+  for (const usual of ["mg/dl", "mmol/l", "µmol/l", "g/l", "g/dl", "%", "mmol/mol", "L/L"]) {
     if (used.has(labUnitKey(usual)) || !labConversion(name, first, usual)) continue;
     if ((usual === "µmol/l") !== MICROMOLES.has(labNameIn(name, "de") ?? "") && usual.endsWith("mol/l")) continue;
     // Not every calculable unit is a usual one: a value of 0,00002 helps nobody.

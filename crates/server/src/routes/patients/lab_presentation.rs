@@ -444,6 +444,17 @@ pub(super) fn converted(name: &str, value: f64, from: &str, to: &str) -> Option<
             _ => None,
         };
     }
+    // Litres of cells in a litre of blood, or the same share in percent.
+    static HEMATOCRIT: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(r"^(?:h(?:ä|ae|a|e)mato[kc]rit|гематокрит|hct|hkt)(?:$|[^a-zа-яё])")
+    });
+    if HEMATOCRIT.is_match(name.trim()) {
+        return match (source.as_str(), target.as_str()) {
+            ("l/l", "%") => Some(value * 100.0),
+            ("%", "l/l") => Some(value / 100.0),
+            _ => None,
+        };
+    }
     let ((mass_from, a), (mass_to, b)) = (unit_size(from)?, unit_size(to)?);
     if mass_from == mass_to {
         return Some(value * a / b);

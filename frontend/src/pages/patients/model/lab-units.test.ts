@@ -40,6 +40,9 @@ describe("lab units", () => {
     expect(labUnitChoices("Glukose", ["mg/dl"])).toEqual(["mg/dl", "mmol/l", "g/l"]);
     expect(labUnitChoices("Kreatinin", ["mg/dl"])).toContain("µmol/l");
     expect(labUnitChoices("Kreatinin", ["mg/dl"])).not.toContain("mmol/l");
+    expect(labUnitChoices("Hämatokrit", ["L/L"])).toEqual(["L/L", "%"]);
+    expect(labUnitChoices("Hämatokrit", ["%"])).toEqual(["%", "L/L"]);
+    expect(labUnitChoices("Lymphozyten", ["%"])).toEqual(["%"]);
     expect(labUnitChoices("HbA1c", ["%"])).toEqual(["%", "mmol/mol"]);
     expect(labUnitChoices("TSH", ["mIU/L"])).toEqual(["mIU/L"]);
   });
