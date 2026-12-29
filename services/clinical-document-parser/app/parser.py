@@ -237,6 +237,15 @@ from .parser_vitals import (
 )
 
 
+def _laboratory_rows_in_page_order(candidates: list[ClinicalCandidate]) -> list[ClinicalCandidate]:
+    """Pages of one sheet may be read by different rules; the reviewer follows the paper."""
+    rows = iter(sorted(
+        (candidate for candidate in candidates if candidate.target == "lab_result"),
+        key=lambda candidate: candidate.source.page or 0,
+    ))
+    return [next(rows) if candidate.target == "lab_result" else candidate for candidate in candidates]
+
+
 def parse_clinical_text(text: str) -> ParseDraft:
     layout = _normalize_layout_text(text)
     clean = _normalize_text(layout)
@@ -366,6 +375,7 @@ def parse_clinical_text(text: str) -> ParseDraft:
             )
         else:
             warnings.append("No supported clinical sections were recognized; manual review is required.")
+    candidates = _laboratory_rows_in_page_order(candidates)
     warnings.extend(coverage_warnings(layout, candidates))
     if language == "en":
         # English rules preserve source facts. They are not a German translation

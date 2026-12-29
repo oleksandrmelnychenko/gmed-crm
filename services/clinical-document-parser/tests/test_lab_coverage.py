@@ -35,3 +35,42 @@ def test_prose_and_reference_notes_are_not_laboratory_rows() -> None:
         "Telefon 089 54308 - 0",
     ))
     assert unread_laboratory_rows(text, []) == {}
+
+
+def _sheet(*rows: tuple[str, str, str]) -> str:
+    return "\n".join(f"{name:<40}{norm:<30}{value}" for name, norm, value in (("Testbezeichnung", "Normwert", "13.02.23"), *rows))
+
+
+def test_ticks_and_arrows_beside_a_row_are_not_part_of_it() -> None:
+    draft = parse_clinical_text(_sheet(
+        ("Enzyme", "", ""),
+        ("1 Cholesterin", "<= 200 (mg/dl)", "209 (+)"),
+        ("√ GOT (ASAT)", "<= 50 (U/l)", "19"),
+        ("√", "", ""),
+        ("-.> AP (Alkalische Phosphatase)", "40 - 130 (U/l)", "122"),
+        ("V CHE (Cholinesterase)", "4620 - 11500 (U/l)", "6488"),
+        ("V 25-OH-Vitamin D", "30 - 100 (ng/ml)", "I 36.8"),
+    ))
+    rows = [row.normalized for row in draft.candidates if row.target == "lab_result"]
+    assert [(row["panel"], row["analyte_name"], row["result_text"]) for row in rows] == [
+        ("Enzyme", "Cholesterin", "209"),
+        ("Enzyme", "GOT (ASAT)", "19"),
+        ("Enzyme", "AP (Alkalische Phosphatase)", "122"),
+        ("Enzyme", "CHE (Cholinesterase)", "6488"),
+        ("Enzyme", "25-OH-Vitamin D", "36.8"),
+    ]
+    assert rows[-1]["abnormal_flag"] == "normal" and not rows[-1]["review_reasons"]
+
+
+def test_a_leading_v_stays_on_a_sheet_without_ticks() -> None:
+    from app.parser_lab_tables import without_margin_marks
+
+    assert without_margin_marks("V CHE") == "V CHE"
+    assert without_margin_marks("17-OH-Progesteron") == "17-OH-Progesteron"
+    assert without_margin_marks("2 h Glucose") == "2 h Glucose"
+
+
+def test_the_relative_blood_count_is_its_own_section() -> None:
+    text = TABLE + "\nDifferenzial Blutbild relativ\nMonozyten\t4 - 12 (%)\t6"
+    rows = {row.normalized["analyte_name"]: row.normalized["panel"] for row in parse_clinical_text(text).candidates if row.target == "lab_result"}
+    assert rows["Monozyten"] == "Differenzial Blutbild relativ"

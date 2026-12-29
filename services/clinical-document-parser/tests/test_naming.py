@@ -303,6 +303,12 @@ def test_a_page_without_its_header_line_takes_the_date_of_the_sheet() -> None:
         )
 
     assert read(second("13.02.23", ("120", "170.32"))) == {(1, "2023-02-13"): 4, (2, "2023-02-13"): 2}
+    pages = [
+        row.source.page
+        for row in parse_clinical_text(f"{first}\f{second('13.02.23', ('120', '170.32'))}").candidates
+        if row.target == "lab_result"
+    ]
+    assert pages == [1, 1, 1, 1, 2, 2]
     # With several dates nothing tells which one the first page belongs to.
     several = read(second("13.02.23      20.03.23", ("120           130", "170.32        180.1")))
     assert not any(page == 1 and measured_on for page, measured_on in several)

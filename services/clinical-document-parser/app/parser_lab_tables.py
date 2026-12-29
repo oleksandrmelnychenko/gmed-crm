@@ -293,7 +293,7 @@ def _looks_like_lab_sidebar_noise(value: str) -> bool:
 
 LAB_PANEL_HEADING_RE = re.compile(
     r"^(?:kleines\s+|gro(?:ß|ss)es\s+)?blutbild$|"
-    r"^(?:differential\s+blutbild\s+(?:absolut|relativ)|diabetologie|"
+    r"^(?:differen[tz]ial\s*-?\s*blutbild\s+(?:absolut|relativ)|diabetologie|"
     r"eiwei(?:ß|ss)[-\s]+elektrophorese|vitamine|"
     r"hämatologie|klinische\s+chemie|enzyme|leberwerte|nierenfunktion|"
     r"gerinnung|immunsystem|immunologie|impftiter|serologie|infektionsserologie|"
@@ -335,6 +335,29 @@ def _looks_like_lab_panel_heading(value: str) -> bool:
 LAB_LEADING_FLAG_RE = re.compile(r"^(?P<marker>[↑↓])\s*(?P<result>(?:<=|>=|<|>|=)?\s*[+-]?\d[\d., ]*)$")
 
 
+_MARGIN_MARK_RE = re.compile(r"^(?:[√✓✔☑☒→➔►]|[-–—=.\s]*[-–—=]\.?\s?>|[-–—=]\s?\.\s?>)+\s*")
+_MARGIN_DIGIT_RE = re.compile(r"^\d\s+(?=[^\W\d_]{4,})")
+_MARGIN_TICK_RE = re.compile(r"^[Vv]\s+(?=[^\W_]{2,})")
+_CELL_BORDER_RE = re.compile(r"^[Il|!]\s+(?=(?:<=|>=|<|>)?\s*\d)|(?<=\d)\s+\|$")
+
+
+def without_margin_marks(name: str, *, ticked: bool = False) -> str:
+    """An analyte name without the ticks and arrows a reader wrote beside it.
+
+    A tick is often read as «V». Only on a sheet that shows real ticks is a
+    single leading «V» taken for one.
+    """
+    cleaned = _MARGIN_DIGIT_RE.sub("", _MARGIN_MARK_RE.sub("", name.strip()))
+    if ticked:
+        cleaned = _MARGIN_TICK_RE.sub("", cleaned)
+    return cleaned if any(character.isalpha() for character in cleaned) else name
+
+
+def without_cell_border(result: str) -> str:
+    """A result without the table line that was read as a letter («I 36.8»)."""
+    return _CELL_BORDER_RE.sub("", result.strip())
+
+
 def _lab_result_cell(value: str) -> str:
     """Return a result cell with its printed flag behind the number.
 
@@ -342,7 +365,7 @@ def _lab_result_cell(value: str) -> str:
     out-of-range results carry one, so an unread arrow loses exactly those.
     """
 
-    compact = value.strip()
+    compact = without_cell_border(value)
     flagged = LAB_LEADING_FLAG_RE.fullmatch(compact)
     return f"{flagged.group('result').strip()} {flagged.group('marker')}" if flagged else compact
 
@@ -1141,6 +1164,7 @@ def _lab_candidate(
     source_text: str,
     review_reasons: tuple[str, ...] = (),
 ) -> ClinicalCandidate:
+    analyte = without_margin_marks(analyte)
     if reference_text and not unit:
         reference_match = (
             LAB_REFERENCE_RANGE_RE.search(reference_text)

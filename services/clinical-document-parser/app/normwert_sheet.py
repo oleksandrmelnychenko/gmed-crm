@@ -16,6 +16,8 @@ from .parser_lab_tables import (
     _lab_result_number,
     _laboratory_footnotes,
     _laboratory_name,
+    without_cell_border,
+    without_margin_marks,
 )
 from .rules import load_rules
 
@@ -75,6 +77,7 @@ def _page_candidates(
     latest = max((date for _, date in dates if date), default=None)
     pitch = min((b[0] - a[0] for a, b in zip(dates, dates[1:])), default=14.0)
     results_from = dates[0][0] - pitch / 2
+    ticked = any(mark in page for mark in "√✓✔")
     found: list[ClinicalCandidate] = []
     for line in lines[start + 1 :]:
         if _END_RE.match(line):
@@ -93,9 +96,9 @@ def _page_candidates(
         result_cells = [cell for cell in cells if (cell[0] + cell[1]) / 2 >= results_from]
         norm = " ".join(text for left, right, text in cells
                         if left >= norm_column - 1 and (left + right) / 2 < results_from)
-        name = " ".join(text for _, _, text in name_cells)
+        name = without_margin_marks(" ".join(text for _, _, text in name_cells), ticked=ticked)
         if not norm and not result_cells:
-            if name and len(name) <= 80:
+            if len(re.findall(r"[^\W\d_]", name)) >= 3 and len(name) <= 80:
                 panel = name
             continue
         if not re.search(r"[A-Za-zÄÖÜäöüß]", name):
@@ -106,7 +109,7 @@ def _page_candidates(
             if distance > pitch / 2:
                 continue
             found.append(_candidate_of(
-                name, norm, text, measured_on, panel, page_number, line.strip(), footnotes,
+                name, norm, without_cell_border(text), measured_on, panel, page_number, line.strip(), footnotes,
                 current=measured_on == latest,
             ))
     return found, panel
