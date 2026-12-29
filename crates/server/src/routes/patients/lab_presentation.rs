@@ -322,6 +322,48 @@ pub(super) fn unit_key(unit: &str) -> String {
         .map_or(key, |names| names[0].to_string())
 }
 
+#[derive(Default)]
+struct UsedUnits {
+    names: std::collections::BTreeMap<String, String>,
+    low: Option<f64>,
+    high: Option<f64>,
+}
+
+/// The units the results of one patient carry, per analyte.
+#[derive(Default)]
+pub(super) struct UnitsInUse(std::collections::HashMap<String, UsedUnits>);
+
+impl UnitsInUse {
+    pub(super) fn note(&mut self, name: &str, unit: &str, value: Option<f64>) {
+        if unit.trim().is_empty() {
+            return;
+        }
+        let used = self.0.entry(loose_key(name)).or_default();
+        used.names
+            .entry(unit_key(unit))
+            .or_insert_with(|| unit.trim().to_string());
+        if let Some(value) = value {
+            used.low = Some(used.low.map_or(value, |low| low.min(value)));
+            used.high = Some(used.high.map_or(value, |high| high.max(value)));
+        }
+    }
+
+    /// The unit of a value stored without one: only where a single unit is possible and
+    /// the number fits. 114 without a unit is no 114 mmol/l beside 3,29.
+    pub(super) fn unit_of(&self, name: &str, value: Option<f64>) -> Option<String> {
+        let used = self.0.get(&loose_key(name))?;
+        if used.names.len() != 1 {
+            return None;
+        }
+        if let Some(value) = value
+            && !(value >= used.low? / 2.0 && value <= used.high? * 2.0)
+        {
+            return None;
+        }
+        used.names.values().next().cloned()
+    }
+}
+
 /// Grams per litre or moles per litre.
 fn unit_size(unit: &str) -> Option<(bool, f64)> {
     let key = unit_key(unit);
@@ -528,6 +570,20 @@ mod tests {
         for (name, expected) in &cases.names {
             assert_eq!(&loose_key(name), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn a_value_without_a_unit_joins_only_where_it_fits() {
+        let mut units = UnitsInUse::default();
+        units.note("Non-HDL-Cholesterin", "mmol/L", Some(3.29));
+        units.note("Non-HDL-Cholesterin", "mmol/l", Some(2.88));
+        assert_eq!(units.unit_of("Non-HDL-Cholesterin", Some(114.0)), None);
+        assert_eq!(
+            units.unit_of("Non HDL Cholesterin", Some(3.1)).as_deref(),
+            Some("mmol/L")
+        );
+        units.note("Non-HDL-Cholesterin", "mg/dl", Some(120.0));
+        assert_eq!(units.unit_of("Non-HDL-Cholesterin", Some(3.1)), None);
     }
 
     #[test]

@@ -33,6 +33,18 @@ describe("lab matrix", () => {
     expect(rowOf(results, "Kreatinin").cells.has("2026-06-23")).toBe(false);
   });
 
+  it("keeps a value without a unit out of a row whose unit it cannot have", () => {
+    const rows = (values: PatientLabResult[]) => buildLabMatrix(values).panels.flatMap((panel) => panel.rows)
+      .map((row) => row.results.map((item) => item.numeric_result));
+    const inMoles = [
+      result("Non-HDL-Cholesterin", "2023-12-11", 3.29, { unit: "mmol/L" }),
+      result("Non-HDL-Cholesterin", "2025-12-22", 2.88, { unit: "mmol/L" }),
+    ];
+    const bare = (value: number) => result("Non-HDL-Cholesterin", "2024-07-22", value, { unit: null });
+    expect(rows([...inMoles, bare(114)])).toEqual([[2.88, 3.29], [114]]);
+    expect(rows([...inMoles, bare(3.1)])).toEqual([[2.88, 3.1, 3.29]]);
+  });
+
   it("names a value repeated by a later document once and keeps a different one", () => {
     const results = [
       result("Eisen", "2026-06-17", 64), result("eisen ", "2026-06-17", 64), result("Eisen", "2026-06-17", 66),

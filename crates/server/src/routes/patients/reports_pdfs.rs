@@ -1073,6 +1073,14 @@ pub(super) async fn get_patient_lab_results_pdf(
         }
     };
     let measure = |row: &PgRow, key: &str| row.try_get::<Option<f64>, _>(key).ok().flatten();
+    let mut units_in_use = lab_presentation::UnitsInUse::default();
+    for row in &rows {
+        units_in_use.note(
+            &text(row, "analyte_name"),
+            &text(row, "unit"),
+            measure(row, "numeric_result"),
+        );
+    }
     let entries = rows
         .iter()
         .map(|row| {
@@ -1156,6 +1164,17 @@ pub(super) async fn get_patient_lab_results_pdf(
             let was_converted = converted.is_some();
             let (result, unit, reference) =
                 converted.unwrap_or_else(|| (result, printed_unit.clone(), reference));
+            // A value without a unit stands with the others, where it can only be theirs.
+            let unit = if unit.trim().is_empty() {
+                units_in_use.unit_of(&analyte, numeric).unwrap_or(unit)
+            } else {
+                unit
+            };
+            let printed_unit = if printed_unit.trim().is_empty() {
+                unit.clone()
+            } else {
+                printed_unit
+            };
             let result = lab_presentation::result_text(&result, numeric.filter(|_| !was_converted));
             let kind = lab_presentation::analyte_kind(&analyte, &printed_unit, &panel);
             let category = lab_presentation::category(

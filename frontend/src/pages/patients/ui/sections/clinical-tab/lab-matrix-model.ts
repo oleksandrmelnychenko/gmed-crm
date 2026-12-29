@@ -81,7 +81,8 @@ function changeOf(results: readonly PatientLabResult[], dateOf: (result: Patient
 
 /**
  * Another unit is another measurement and gets a row of its own. A value stored
- * without a unit joins the row there is, as long as only one is possible.
+ * without a unit joins the row there is, as long as only one is possible and the
+ * number fits: 114 without a unit is no 114 mmol/l beside 3,29.
  */
 function splitByUnit(results: PatientLabResult[]): PatientLabResult[][] {
   const units = new Map<string, PatientLabResult[]>();
@@ -90,7 +91,15 @@ function splitByUnit(results: PatientLabResult[]): PatientLabResult[][] {
     if (known) known.push(result);
     else units.set(unitOf(result), [result]);
   }
-  return units.size === 2 && units.has("") ? [results] : [...units.values()];
+  const unnamed = units.get("");
+  if (units.size !== 2 || !unnamed) return [...units.values()];
+  const [named] = [...units].filter(([unit]) => unit !== "").map(([, own]) => own);
+  const numbers = named.map((result) => result.numeric_result).filter((value): value is number => typeof value === "number");
+  const [low, high] = [Math.min(...numbers) / 2, Math.max(...numbers) * 2];
+  const fits = (result: PatientLabResult) =>
+    typeof result.numeric_result !== "number" || (result.numeric_result >= low && result.numeric_result <= high);
+  const apart = unnamed.filter((result) => !fits(result));
+  return apart.length > 0 ? [[...named, ...unnamed.filter(fits)], apart] : [results];
 }
 
 /** Analytes down, days of measurement across. */
