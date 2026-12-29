@@ -884,19 +884,67 @@ pub(super) async fn best_effort_extract_document_text_and_store(
     }
 }
 
+/// Papers whose own dates (birth, issue, expiry, signature) must not be taken for a document date.
+pub(super) fn document_date_is_readable(
+    art: &str,
+    category: Option<&str>,
+    mime_type: &str,
+) -> bool {
+    let code = |value: &str| value.trim().to_lowercase();
+    let art = code(art);
+    let category = category.map(code).unwrap_or_default();
+    let mime_type = code(mime_type);
+    let personal_paper = is_identity_document_classification(&art, Some(&category))
+        || is_other_person_document(&art)
+        || is_aml_paper_parts(Some(&category), Some(&art), None)
+        || super::acl::CONSENT_DOCUMENT_CODES.contains(&art.as_str())
+        || category == "consent";
+    !personal_paper
+        && (mime_type.starts_with("application/pdf")
+            || mime_type.starts_with("image/")
+            || mime_type.starts_with("text/plain"))
+}
+
+/// The file is still being read for its date. A reader that never answers must not keep the
+/// form waiting, so an old job no longer counts.
+pub(super) async fn document_date_reading(
+    state: &AppState,
+    document_id: Uuid,
+) -> Result<bool, axum::response::Response> {
+    sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+               SELECT 1 FROM document_auto_naming_jobs job
+               JOIN documents d ON d.id = job.document_id
+               WHERE job.document_id = $1
+                 AND d.document_date IS NULL
+                 AND job.status IN ('queued', 'processing')
+                 AND job.created_at > now() - interval '15 minutes'
+           )"#,
+    )
+    .bind(document_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, %document_id, "load document date reading");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load document")
+    })
+}
+
 pub(super) async fn enqueue_document_auto_naming(
     state: &AppState,
     document_id: Uuid,
     provisional_auto_name: &str,
     requested_by: Uuid,
+    rename: bool,
 ) -> Result<(), axum::response::Response> {
     sqlx::query(
         r#"INSERT INTO document_auto_naming_jobs (
-                document_id, provisional_auto_name, requested_by
-           ) VALUES ($1, $2, $3)
+                document_id, provisional_auto_name, requested_by, rename
+           ) VALUES ($1, $2, $3, $4)
            ON CONFLICT (document_id) DO UPDATE
            SET provisional_auto_name = EXCLUDED.provisional_auto_name,
                requested_by = EXCLUDED.requested_by,
+               rename = EXCLUDED.rename,
                status = 'queued', result = '{}'::jsonb, error_code = NULL,
                worker_id = NULL, locked_at = NULL, completed_at = NULL,
                updated_at = now()"#,
@@ -904,6 +952,7 @@ pub(super) async fn enqueue_document_auto_naming(
     .bind(document_id)
     .bind(provisional_auto_name.trim())
     .bind(requested_by)
+    .bind(rename)
     .execute(&state.db)
     .await
     .map_err(|error| {

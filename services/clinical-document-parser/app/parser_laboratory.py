@@ -624,6 +624,7 @@ def _laboratory_candidates(
     admission_date: str | None = None,
     discharge_date: str | None = None,
     laboratory_name: str | None = None,
+    sheet_date: str | None = None,
 ) -> list[ClinicalCandidate]:
     """Extract one candidate per analyte/date from layout-aware laboratory tables."""
 
@@ -661,7 +662,7 @@ def _laboratory_candidates(
             for page in pages
             if (date := _dated_normwert_table_date(page)) is not None
         ),
-        None,
+        sheet_date,
     )
 
     for page_number, original_page in enumerate(pages, start=1):

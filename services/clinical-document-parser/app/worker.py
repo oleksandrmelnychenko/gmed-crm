@@ -34,7 +34,7 @@ from .extraction_runner import (
     extract_document_isolated,
 )
 from .models import ClinicalCandidate, DraftExtractionMetadata, ParseDraft
-from .naming import DocumentNameSuggestion, suggest_document_name
+from .naming import DocumentNameSuggestion, find_document_date, suggest_document_name
 from .parser import parse_clinical_text
 from .translation import with_german_translation
 
@@ -212,6 +212,9 @@ def fail_job(connection: Any, job_id: str, error: Exception) -> None:
         _require_guarded_update(cursor.rowcount, job_id, "fail")
 
 
+_FINANCIAL_TYPES = frozenset({"Rechnung", "Kostenvoranschlag", "Zahlungsbeleg"})
+
+
 def claim_naming_job(connection: Any) -> dict[str, Any] | None:
     from psycopg.rows import dict_row
 
@@ -260,7 +263,8 @@ def claim_naming_job(connection: Any) -> dict[str, Any] | None:
                 attempts = job.attempts + 1
             FROM next_job
             WHERE job.id = next_job.id
-            RETURNING job.id, job.document_id, job.provisional_auto_name, job.requested_by, job.attempts
+            RETURNING job.id, job.document_id, job.provisional_auto_name, job.requested_by,
+                      job.attempts, job.rename
             """,
             (LEASE_SECONDS, MAX_ATTEMPTS, WORKER_ID),
         )
@@ -294,6 +298,27 @@ def finish_naming_job(
 ) -> None:
     extraction_method = "parser_ocr" if extraction.used_ocr else "parser_native"
     with connection.transaction(), connection.cursor() as cursor:
+        # Somebody may have saved the document while its file was being read.
+        cursor.execute(
+            """
+            SELECT job.rename,
+                   EXISTS (SELECT 1 FROM external_invoices invoice
+                           WHERE invoice.source_document_id = job.document_id)
+            FROM document_auto_naming_jobs job
+            WHERE job.id = %s
+            FOR UPDATE OF job
+            """,
+            (job["id"],),
+        )
+        stored = cursor.fetchone()
+        rename = bool(stored and stored[0])
+        invoice_source = bool(stored and stored[1])
+        # A document someone named or filed keeps its classification: the reading only
+        # fills what is empty, and a clinic's invoice does not become a medical document.
+        filed = (job.get("category") or "").strip().casefold() not in {"", "portal_upload"}
+        financial = invoice_source or suggestion.recognized_type in _FINANCIAL_TYPES
+        classify = rename or (suggestion.is_medical and not financial)
+        medical = suggestion.is_medical and not invoice_source and (rename or not (filed or financial))
         cursor.execute(
             """
             UPDATE documents
@@ -311,57 +336,72 @@ def finish_naming_job(
                 job["document_id"],
             ),
         )
+        # Every parameter names its type: PostgreSQL cannot tell the type of a bare
+        # `%s IS NOT NULL` and refuses the whole statement.
         cursor.execute(
             """
             UPDATE documents
-            SET auto_name = %s,
+            SET auto_name = CASE
+                    WHEN %(rename)s::boolean AND auto_name = %(provisional_name)s::text
+                        THEN %(auto_name)s::text
+                    ELSE auto_name
+                END,
                 art = CASE
-                    WHEN lower(trim(art)) IN (
+                    WHEN %(type)s::text IS NOT NULL AND lower(trim(art)) IN (
                         '', 'report', 'document', 'uploaded_document',
                         'patient_upload', 'patient_medical_upload',
                         'patient_correspondence_upload', 'patient_analysis_upload',
                         'patient_conclusion_upload'
-                    ) THEN %s
+                    ) THEN %(type)s::text
                     ELSE art
                 END,
                 category = CASE
-                    WHEN category IS NULL OR lower(trim(category)) IN (
-                        '', 'medical', 'medical_report', 'lab_analysis',
-                        'portal_upload', 'clinic_correspondence'
-                    ) THEN %s
+                    WHEN %(classify)s::boolean AND (
+                        lower(trim(COALESCE(category, ''))) IN ('', 'portal_upload')
+                        OR (%(rename)s::boolean AND lower(trim(category)) IN (
+                            'medical', 'medical_report', 'lab_analysis', 'clinic_correspondence'
+                        ))
+                    ) THEN %(category)s::text
                     ELSE category
                 END,
-                is_medical = is_medical OR %s,
-                access_category = CASE WHEN %s THEN 'medical' ELSE access_category END,
-                document_date = COALESCE(%s, document_date),
+                is_medical = is_medical OR %(medical)s::boolean,
+                access_category = CASE
+                    WHEN %(medical)s::boolean THEN 'medical'
+                    ELSE access_category
+                END,
+                document_date = COALESCE(document_date, %(document_date)s::date),
                 source_person = CASE
-                    WHEN %s IS NOT NULL AND lower(COALESCE(trim(source_person), '')) IN (
-                        '', 'patient_portal', 'interpreter_upload', 'teamlead_upload'
-                    ) THEN %s
+                    WHEN %(source_person)s::text IS NOT NULL
+                        AND lower(COALESCE(trim(source_person), '')) IN (
+                            '', 'patient_portal', 'interpreter_upload', 'teamlead_upload'
+                        ) THEN %(source_person)s::text
                     ELSE source_person
                 END,
                 source_institution = CASE
-                    WHEN %s IS NOT NULL AND COALESCE(trim(source_institution), '') = '' THEN %s
+                    WHEN %(source_institution)s::text IS NOT NULL
+                        AND COALESCE(trim(source_institution), '') = ''
+                        THEN %(source_institution)s::text
                     ELSE source_institution
                 END
-            WHERE id = %s AND auto_name = %s
+            WHERE id = %(document_id)s
+            RETURNING auto_name = %(auto_name)s::text
             """,
-            (
-                suggestion.auto_name,
-                suggestion.document_type,
-                suggestion.category,
-                suggestion.is_medical,
-                suggestion.is_medical,
-                suggestion.document_date,
-                suggestion.source_person,
-                suggestion.source_person,
-                suggestion.source_institution,
-                suggestion.source_institution,
-                job["document_id"],
-                job["provisional_auto_name"],
-            ),
+            {
+                "rename": rename,
+                "provisional_name": job["provisional_auto_name"],
+                "auto_name": suggestion.auto_name,
+                "type": suggestion.recognized_type,
+                "classify": classify,
+                "category": suggestion.category,
+                "medical": medical,
+                "document_date": suggestion.document_date,
+                "source_person": suggestion.source_person,
+                "source_institution": suggestion.source_institution,
+                "document_id": job["document_id"],
+            },
         )
-        rename_applied = cursor.rowcount == 1
+        renamed = cursor.fetchone()
+        rename_applied = bool(rename and renamed and renamed[0])
         result = json.dumps(
             {
                 "specialty_code": suggestion.specialty_code,
@@ -1022,11 +1062,16 @@ def run() -> None:
                                     raise RuntimeError("Source document is unavailable")
                                 data = _read_sealed_document(str(naming_job["storage_key"]))
                                 extraction_started = time.monotonic()
+                                # Without page layout or OCR confidence the upload-time
+                                # text is weaker, but often enough for a date alone.
+                                quick = not naming_job.get("rename", True) and bool(
+                                    find_document_date(naming_job.get("extracted_text") or "")
+                                )
                                 extracted = extract_document(
                                     data,
                                     naming_job.get("mime_type"),
                                     naming_job.get("extracted_text"),
-                                    prefer_source_file=True,
+                                    prefer_source_file=not quick,
                                 )
                                 log_extraction_metrics(
                                     extracted.metadata, time.monotonic() - extraction_started

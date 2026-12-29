@@ -701,6 +701,20 @@ pub(super) async fn upload_document_with_mode(
         source_institution.as_deref().or(klinik.as_deref()),
         source_provider_name.as_deref(),
     );
+    // Never the day of the upload: it looks like a date somebody checked.
+    let undated = document_date.is_none();
+    let personal_paper = !document_date_is_readable(
+        resolved_art.as_str(),
+        resolved_category.as_deref(),
+        "application/pdf",
+    );
+    let reads_date = undated && !personal_paper;
+    let date_from_file = reads_date
+        && document_date_is_readable(
+            resolved_art.as_str(),
+            resolved_category.as_deref(),
+            mime_type.as_str(),
+        );
     let persist_input = NewStoredDocument {
         medical_specialty: medical_specialty.as_deref(),
         document_id: None,
@@ -726,7 +740,7 @@ pub(super) async fn upload_document_with_mode(
         document_variant: document_variant.as_deref().or(Some("original")),
         document_language: document_language.as_deref(),
         access_category: medical.access_category.as_deref(),
-        document_date: document_date.or_else(|| Some(crate::app_time::today())),
+        document_date: document_date.or_else(|| (!reads_date).then(crate::app_time::today)),
         source_person: if manual_intake {
             source_person.as_deref()
         } else {
@@ -821,32 +835,8 @@ pub(super) async fn upload_document_with_mode(
     }
 
     let should_auto_name = !auto_name_was_supplied || auto_name_generated;
-    let auto_naming_queued = if manual_intake {
-        false
-    } else if patient_id.is_some() && should_auto_name {
-        match enqueue_document_auto_naming(&state, document_id, auto_name.trim(), auth.user_id)
-            .await
-        {
-            Ok(()) => true,
-            Err(response) => {
-                tracing::warn!(
-                    document_id = %document_id,
-                    status = %response.status(),
-                    "falling back to inline document text extraction"
-                );
-                best_effort_extract_document_text_and_store(
-                    &state,
-                    document_id,
-                    Some(original_filename.as_str()),
-                    Some(mime_type.as_str()),
-                    storage_key.as_str(),
-                    auth.user_id,
-                )
-                .await;
-                false
-            }
-        }
-    } else {
+    let rename = !manual_intake && patient_id.is_some() && should_auto_name;
+    if !rename && !manual_intake {
         best_effort_extract_document_text_and_store(
             &state,
             document_id,
@@ -856,8 +846,42 @@ pub(super) async fn upload_document_with_mode(
             auth.user_id,
         )
         .await;
+    }
+    let reading_queued = if rename || date_from_file {
+        match enqueue_document_auto_naming(
+            &state,
+            document_id,
+            auto_name.trim(),
+            auth.user_id,
+            rename,
+        )
+        .await
+        {
+            Ok(()) => true,
+            Err(response) => {
+                tracing::warn!(
+                    document_id = %document_id,
+                    status = %response.status(),
+                    "falling back to inline document text extraction"
+                );
+                if rename {
+                    best_effort_extract_document_text_and_store(
+                        &state,
+                        document_id,
+                        Some(original_filename.as_str()),
+                        Some(mime_type.as_str()),
+                        storage_key.as_str(),
+                        auth.user_id,
+                    )
+                    .await;
+                }
+                false
+            }
+        }
+    } else {
         false
     };
+    let auto_naming_queued = rename && reading_queued;
 
     if medical.enforced {
         state
@@ -1006,6 +1030,7 @@ pub(super) async fn upload_document_with_mode(
         "is_medical": resolved_is_medical,
         "needs_categorization": needs_categorization,
         "classification_suggestion": classification_suggestion,
+        "date_reading": reading_queued && reads_date,
         "auto_naming_status": if auto_naming_queued {
             "queued"
         } else {
@@ -1668,17 +1693,21 @@ pub(super) async fn update_document(
     match commit_result {
         Ok(_) => {
             if let Err(error) = sqlx::query(
-                r#"UPDATE document_auto_naming_jobs
-                   SET status = 'completed',
-                       result = result || jsonb_build_object(
+                // What was saved by hand stays. While the date is still missing the file is
+                // read on, for the date and the empty fields only.
+                r#"UPDATE document_auto_naming_jobs job
+                   SET rename = false,
+                       status = CASE WHEN dated.done THEN 'completed' ELSE job.status END,
+                       result = job.result || jsonb_build_object(
                            'manual_override', true,
                            'manual_override_by', $2,
                            'manual_override_at', now()
                        ),
                        error_code = NULL,
-                       completed_at = now()
-                   WHERE document_id = $1
-                     AND status IN ('queued', 'processing')"#,
+                       completed_at = CASE WHEN dated.done THEN now() END
+                   FROM (SELECT document_date IS NOT NULL AS done FROM documents WHERE id = $1) dated
+                   WHERE job.document_id = $1
+                     AND job.status IN ('queued', 'processing')"#,
             )
             .bind(id)
             .bind(auth.user_id)

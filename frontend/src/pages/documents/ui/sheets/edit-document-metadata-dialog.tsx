@@ -32,6 +32,7 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { formatDocumentSourceLabel } from "@/lib/document-source-labels";
 import type { Lang } from "@/lib/i18n";
 import { localizeDocumentCode } from "@/lib/required-document-labels";
+import { DocumentDateInput } from "@/pages/documents/ui/document-date-input";
 import { documentTypeOptions } from "@/pages/documents/model/document-type-options";
 import { cn } from "@/lib/utils";
 import {
@@ -598,17 +599,14 @@ export function EditDocumentMetadataDialog({
                       </NativeComboboxSelect>
                     </Field>
                     <Field label={metaText.documentDate}>
-                      <Input
-                        type="date"
+                      <DocumentDateInput
                         value={editForm.documentDate}
-                        onChange={(event) =>
-                          setEditForm((current) =>
-                            current
-                              ? { ...current, documentDate: event.target.value }
-                              : current,
-                          )
-                        }
+                        document={detail}
+                        lang={lang}
                         className={shellInputClassName}
+                        onChange={(documentDate) =>
+                          setEditForm((current) => (current ? { ...current, documentDate } : current))
+                        }
                       />
                     </Field>
                     <Field label={metaText.validUntil}>

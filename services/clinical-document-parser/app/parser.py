@@ -259,8 +259,12 @@ def parse_clinical_text(text: str) -> ParseDraft:
     candidates.extend(biomarker_candidates)
     candidates.extend(normwert_candidates)
     candidates.extend(history_candidates)
+    # A page of the same sheet whose header line was not recognized belongs to the
+    # date of the other pages, provided the sheet has only one.
+    sheet_dates = {candidate.normalized.get("measured_on") for candidate in normwert_candidates}
     laboratory_candidates = _laboratory_candidates(
         remaining_layout,
+        sheet_date=next(iter(sheet_dates)) if len(sheet_dates) == 1 else None,
         admission_date=admission_date,
         discharge_date=discharge_date,
         laboratory_name=_laboratory_name(layout),

@@ -806,6 +806,9 @@ pub(super) async fn upload_my_document(
     }
 
     let original_filename = file_name.unwrap_or_else(|| "document".to_string());
+    let reads_date =
+        document_date_is_readable(preset.art, Some(preset.category), "application/pdf");
+    let date_from_file = document_date_is_readable(preset.art, Some(preset.category), &mime_type);
     let persist_input = NewStoredDocument {
         medical_specialty: None,
         document_id: None,
@@ -838,7 +841,7 @@ pub(super) async fn upload_my_document(
                 "internal",
             )
         }),
-        document_date: Some(crate::app_time::today()),
+        document_date: (!reads_date).then(crate::app_time::today),
         source_person: Some("patient_portal"),
         source_institution: None,
         addressee_person: None,
@@ -875,10 +878,28 @@ pub(super) async fn upload_my_document(
             auth.user_id,
         )
         .await;
+        if date_from_file
+            && let Err(response) = enqueue_document_auto_naming(
+                &state,
+                document_id,
+                auto_name.trim(),
+                auth.user_id,
+                false,
+            )
+            .await
+        {
+            tracing::warn!(%document_id, status = %response.status(), "queue document date reading");
+        }
         false
     } else {
-        match enqueue_document_auto_naming(&state, document_id, auto_name.trim(), auth.user_id)
-            .await
+        match enqueue_document_auto_naming(
+            &state,
+            document_id,
+            auto_name.trim(),
+            auth.user_id,
+            true,
+        )
+        .await
         {
             Ok(()) => true,
             Err(response) => {

@@ -52,6 +52,14 @@ class ParserDbRoleTests(unittest.TestCase):
         for key in ("GMED_PARSER_DATABASE_URL", "POSTGRES_PARSER_USER", "POSTGRES_PARSER_PASSWORD"):
             self.assertRegex(deploy, rf"required_keys=\([^)]*\b{key}\b")
 
+    def test_grants_cover_the_document_type_triggers(self) -> None:
+        # documents_canonical_type() and documents_normalize_medical_specialty()
+        # read these on every documents UPDATE; without them nothing read is saved.
+        sql = GRANTS_SQL.read_text(encoding="utf-8")
+        self.assertIn('GRANT SELECT ON ref_document_categories TO :"parser_user";', sql)
+        self.assertIn('GRANT SELECT (code) ON document_types TO :"parser_user";', sql)
+        self.assertIn('GRANT SELECT (spelling, code) ON document_type_spellings TO :"parser_user";', sql)
+
     def test_grants_cover_the_external_invoice_trigger_columns(self) -> None:
         # protect_external_invoice_document_context() reads this column on
         # every documents UPDATE; without it auto-naming fails.

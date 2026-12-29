@@ -489,7 +489,6 @@ export function useDocumentsUploadAndIntake({
             art: uploadForm.art,
             isMedical: uploadForm.isMedical,
             documentDate: uploadForm.documentDate,
-            fallbackDocumentDate: new Date(),
             sourcePerson: uploadForm.sourcePerson,
             sourceInstitution: uploadForm.sourceInstitution,
             legacySource: uploadForm.ursprung,

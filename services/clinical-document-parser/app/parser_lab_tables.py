@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from .models import ClinicalCandidate
+from .naming import labelled_dates
 from .parser_common import (
     Section,
     _candidate,
@@ -42,6 +43,17 @@ LAB_REFERENCE_WORD_LIMIT_RE = re.compile(
 LAB_DATE_RE = re.compile(
     r"(?:Untersuchung|Labor(?:befund)?|Befund|Entnahme)\s+(?:vom|am)\s+(?P<date>\d{1,2}\.\d{1,2}\.(?:\d{4}|\d{2}))(?!\d)",
     re.IGNORECASE,
+)
+
+
+# Matched against lower-case text without diacritics.
+LAB_SAMPLE_DATE_LABEL_RE = re.compile(
+    r"(?:proben?|blut|material)?-?(?:entnahme|abnahme)(?:datum|zeitpunkt)?|sample date|collected(?: on)?|date collected"
+)
+
+
+LAB_RECEIPT_DATE_LABEL_RE = re.compile(
+    r"(?:proben?|material|labor)?-?eingang(?:s?datum)?|received(?: on)?|date received"
 )
 
 
@@ -150,8 +162,21 @@ def _dated_normwert_table_date(page: str) -> str | None:
 
 
 def _laboratory_date(text: str) -> str | None:
+    """The day of the sample; the day it reached the laboratory where none is given.
+
+    A report prints «Probenentnahme: keine Angabe» when the practice did not note
+    the time. Several different days in one file belong to several reports, so
+    none of them is assumed.
+    """
+
     match = LAB_DATE_RE.search(text)
-    return _normalize_german_date(match.group("date")) if match else None
+    if match:
+        return _normalize_german_date(match.group("date"))
+    for labels in (LAB_SAMPLE_DATE_LABEL_RE, LAB_RECEIPT_DATE_LABEL_RE):
+        dates = labelled_dates(text, labels)
+        if dates:
+            return next(iter(dates)).isoformat() if len(dates) == 1 else None
+    return None
 
 
 def _laboratory_name(text: str) -> str | None:

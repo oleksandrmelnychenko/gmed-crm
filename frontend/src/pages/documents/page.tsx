@@ -11,6 +11,10 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
+import {
+  useDocumentDateReading,
+  withReadFields,
+} from "@/pages/documents/model/document-date-reading";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import {
   CircleCheck,
@@ -868,6 +872,16 @@ function StaffDocumentsPage({
       controller.abort();
     };
   }, [activeDocumentDetailId, canViewShares, detailRequestKey]);
+
+  useDocumentDateReading(detail, (fresh) => {
+    if (!detail || detail.id !== fresh.id) return;
+    const before = reviewEditForm(detail);
+    setDetailRecord(fresh);
+    setEditFormRecord((current) =>
+      current ? withReadFields(current, before, reviewEditForm(fresh)) : current,
+    );
+    refresh();
+  });
 
   function openIntakeDocument(id: string) {
     if (!canManage) {

@@ -16,6 +16,7 @@ import type {
   ClinicalDocumentImportCandidate,
 } from "@/pages/patients/data/clinical-document-import";
 import { medicationCandidateReviewDecision } from "@/pages/patients/data/medication-document-import";
+import type { LabFillField } from "../../../data/lab-field-fill";
 import type { LabImportMatch } from "../../../data/lab-import-match";
 import { applyGermanCandidateDraft, germanCandidateDraft } from "../../../data/clinical-document-translation";
 import { ClinicalImportCandidateDetails } from "../clinical-import-constructor-form";
@@ -64,6 +65,8 @@ export function ClinicalImportCandidateCard({
   onRescan,
   onMove,
   onRemove,
+  labFillCounts,
+  onFillLabField,
 }: {
   candidate: ClinicalDocumentImportCandidate;
   documentImport: ClinicalDocumentImport;
@@ -89,6 +92,8 @@ export function ClinicalImportCandidateCard({
   onRescan: () => void;
   onMove: (direction: -1 | 1) => void;
   onRemove: () => void;
+  labFillCounts: Record<LabFillField, number>;
+  onFillLabField: (field: LabFillField) => void;
 }) {
   const candidateSelected = candidate.selected;
   const explicitMedicationDecision = medicationCandidateReviewDecision(candidate);
@@ -97,7 +102,10 @@ export function ClinicalImportCandidateCard({
       ? candidateSelected ? "include" : "exclude"
       : null
   );
-  const reviewReasons = normalizedStringArray(candidate, "review_reasons");
+  const reviewReasons = normalizedStringArray(candidate, "review_reasons").filter(
+    (reason) =>
+      reason !== "laboratory_date_requires_confirmation" || !normalizedString(candidate, "measured_on"),
+  );
   const semanticKey =
     normalizedString(candidate, "semantic_role") ??
     normalizedString(candidate, "assertion");
@@ -254,6 +262,8 @@ export function ClinicalImportCandidateCard({
               tx={tx}
               onFocus={onActivate}
               onPatch={onPatch}
+              fillCounts={labFillCounts}
+              onFill={onFillLabField}
             />
           ) : (
             <textarea

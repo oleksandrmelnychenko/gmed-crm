@@ -76,6 +76,8 @@ export type DocumentItem = {
   medical_specialty_name_de?: string | null;
   medical_specialty_name_ru?: string | null;
   document_date: string | null;
+  /** The file is still being read for the date; only on a single document. */
+  date_reading?: boolean;
   source_person: string | null;
   source_institution: string | null;
   source_provider_id?: string | null;

@@ -1246,6 +1246,10 @@ pub(super) async fn get_document(
     if let Err(resp) = attach_directory_names(&state, std::slice::from_mut(&mut document)).await {
         return resp;
     }
+    match document_date_reading(&state, id).await {
+        Ok(reading) => document["date_reading"] = json!(reading),
+        Err(resp) => return resp,
+    }
     Json(document).into_response()
 }
 

@@ -485,7 +485,10 @@ export function useDocumentsDetailActions({
               document_variant: editForm.documentVariant,
               document_language: editForm.documentLanguage.trim() || null,
               access_category: editForm.accessCategory,
-              document_date: editForm.documentDate || null,
+              // An empty date is not sent while the file is being read: the reading fills it.
+              ...(editForm.documentDate || !detail.date_reading
+                ? { document_date: editForm.documentDate || null }
+                : {}),
               source_person: editForm.sourcePerson.trim() || null,
               source_provider_id: editForm.sourceProviderId.trim() || null,
               source_institution: editForm.sourceInstitution.trim() || null,

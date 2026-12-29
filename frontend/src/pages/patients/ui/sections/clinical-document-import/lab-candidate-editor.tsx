@@ -1,6 +1,8 @@
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { ClinicalDocumentImportCandidate } from "@/pages/patients/data/clinical-document-import";
+import type { LabFillField } from "../../../data/lab-field-fill";
 import { LabCategorySelect } from "../../lab-category-select";
 import {
   labCandidateDisplay,
@@ -16,6 +18,8 @@ export function LabCandidateEditor({
   tx,
   onFocus,
   onPatch,
+  fillCounts,
+  onFill,
 }: {
   candidate: ClinicalDocumentImportCandidate;
   candidateSelected: boolean;
@@ -24,7 +28,22 @@ export function LabCandidateEditor({
   tx: Bilingual;
   onFocus: () => void;
   onPatch: (patch: Partial<ClinicalDocumentImportCandidate>) => void;
+  fillCounts: Record<LabFillField, number>;
+  onFill: (field: LabFillField) => void;
 }) {
+  const fillButton = (field: LabFillField) =>
+    !snapshotReadOnly && candidate.selected && fillCounts[field] > 0 ? (
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="h-8 w-full text-xs sm:w-auto"
+        data-testid={`lab-fill-${field}`}
+        onClick={() => onFill(field)}
+      >
+        {tx("Применить ко всем", "Für alle übernehmen")} ({fillCounts[field]})
+      </Button>
+    ) : null;
   return (
     <div
       data-clinical-import-candidate-editor
@@ -86,34 +105,40 @@ export function LabCandidateEditor({
           </div>
         );
       })}
-      <label className="space-y-1 sm:col-span-2 xl:col-span-2">
-        <span className="text-[10px] font-semibold text-muted-foreground">{tx("Лаборатория", "Labor")}</span>
-        <Input
-          value={typeof candidate.normalized.laboratory_name === "string" ? candidate.normalized.laboratory_name : ""}
-          disabled={snapshotReadOnly || !candidate.selected}
-          className="h-10 bg-field disabled:text-foreground disabled:opacity-100"
-          maxLength={160}
-          placeholder={tx("Например: SYNLAB Berlin", "Zum Beispiel: SYNLAB Berlin")}
-          onFocus={onFocus}
-          onChange={(event) => {
-            const nextNormalized = { ...candidate.normalized, laboratory_name: event.target.value };
-            onPatch({ normalized: nextNormalized });
-          }}
-        />
-      </label>
-      <label className="space-y-1 sm:col-span-1">
-        <span className="text-[10px] font-semibold text-muted-foreground">{tx("Дата", "Datum")}</span>
-        <Input
-          type="date"
-          value={typeof candidate.normalized.measured_on === "string" ? candidate.normalized.measured_on : ""}
-          disabled={snapshotReadOnly || !candidate.selected}
-          className="h-10 bg-field !text-foreground !opacity-100 [&_[data-slot=picker-sections]]:!text-foreground [&_[data-slot=picker-segment]]:!text-foreground"
-          onChange={(event) => {
-            const nextNormalized = { ...candidate.normalized, measured_on: event.target.value };
-            onPatch({ normalized: nextNormalized });
-          }}
-        />
-      </label>
+      <div className="space-y-1 sm:col-span-2 xl:col-span-2">
+        <label className="block space-y-1">
+          <span className="text-[10px] font-semibold text-muted-foreground">{tx("Лаборатория", "Labor")}</span>
+          <Input
+            value={typeof candidate.normalized.laboratory_name === "string" ? candidate.normalized.laboratory_name : ""}
+            disabled={snapshotReadOnly || !candidate.selected}
+            className="h-10 bg-field disabled:text-foreground disabled:opacity-100"
+            maxLength={160}
+            placeholder={tx("Например: SYNLAB Berlin", "Zum Beispiel: SYNLAB Berlin")}
+            onFocus={onFocus}
+            onChange={(event) => {
+              const nextNormalized = { ...candidate.normalized, laboratory_name: event.target.value };
+              onPatch({ normalized: nextNormalized });
+            }}
+          />
+        </label>
+        {fillButton("laboratory_name")}
+      </div>
+      <div className="space-y-1 sm:col-span-1">
+        <label className="block space-y-1">
+          <span className="text-[10px] font-semibold text-muted-foreground">{tx("Дата", "Datum")}</span>
+          <Input
+            type="date"
+            value={typeof candidate.normalized.measured_on === "string" ? candidate.normalized.measured_on : ""}
+            disabled={snapshotReadOnly || !candidate.selected}
+            className="h-10 bg-field !text-foreground !opacity-100 [&_[data-slot=picker-sections]]:!text-foreground [&_[data-slot=picker-segment]]:!text-foreground"
+            onChange={(event) => {
+              const nextNormalized = { ...candidate.normalized, measured_on: event.target.value };
+              onPatch({ normalized: nextNormalized });
+            }}
+          />
+        </label>
+        {fillButton("measured_on")}
+      </div>
       <label className="space-y-1 sm:col-span-1 xl:col-span-2">
         <span className="text-[10px] font-semibold text-muted-foreground">{tx("Категория", "Kategorie")}</span>
         <LabCategorySelect

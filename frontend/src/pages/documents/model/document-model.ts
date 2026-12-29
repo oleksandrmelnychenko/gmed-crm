@@ -1254,7 +1254,7 @@ export function emptyUploadForm(patientId = ""): UploadFormState {
     documentVariant: "original",
     documentLanguage: "",
     accessCategory: "internal",
-    documentDate: appDateKey(),
+    documentDate: "",
     sourcePerson: "",
     sourceInstitution: "",
     sourceProviderId: "",

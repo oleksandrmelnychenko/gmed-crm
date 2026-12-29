@@ -89,6 +89,7 @@ import {
   type ExistingClinicalImportItems,
   type PreviewState,
 } from "./clinical-document-import/constants-and-helpers";
+import { fillLabField, labFillTargets } from "../../data/lab-field-fill";
 import { matchLabCandidates, type LabImportMatch } from "../../data/lab-import-match";
 import { useLabAliases } from "../../data/lab-categories-store";
 import { ImportCandidatesView } from "./clinical-document-import/import-candidates-view";
@@ -1098,6 +1099,13 @@ export function ClinicalDocumentImportSheet(props: {
           setCandidates((current) => moveCandidate(current, candidate.id, direction))
         }
         onRemove={() => removeCandidate(candidate)}
+        labFillCounts={{
+          measured_on: labFillTargets(candidates, candidate.id, "measured_on").size,
+          laboratory_name: labFillTargets(candidates, candidate.id, "laboratory_name").size,
+        }}
+        onFillLabField={(field) =>
+          setCandidates((current) => fillLabField(current, candidate.id, field))
+        }
       />
     );
   }

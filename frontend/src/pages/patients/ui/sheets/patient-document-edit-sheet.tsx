@@ -30,6 +30,11 @@ import {
   releaseDocumentToPortal,
   updateDocument,
 } from "@/pages/documents/data/document-api";
+import {
+  useDocumentDateReading,
+  withReadFields,
+} from "@/pages/documents/model/document-date-reading";
+import { DocumentDateInput } from "@/pages/documents/ui/document-date-input";
 import { documentTypeOptions } from "@/pages/documents/model/document-type-options";
 import {
   invoicePayerColumnLabel,
@@ -379,6 +384,13 @@ function PatientDocumentEditSheetContent({
       : "";
   const [settledLoadKey, setSettledLoadKey] = useState("");
   const loading = Boolean(loadKey) && settledLoadKey !== loadKey;
+  const [loadedDocument, setLoadedDocument] = useState<DocumentItem | null>(null);
+  useDocumentDateReading(loadedDocument, (fresh) => {
+    const read = formFromDocument(fresh);
+    setForm((current) => (current && initialForm ? withReadFields(current, initialForm, read) : current));
+    setInitialForm(read);
+    setLoadedDocument(fresh);
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const loadFailedRef = useRef(copy.loadFailed);
@@ -405,6 +417,7 @@ function PatientDocumentEditSheetContent({
         const loadedForm = formFromDocument(document);
         setForm(loadedForm);
         setInitialForm(loadedForm);
+        setLoadedDocument(document);
         setPortalMeta({
           patientId: document.patient_id ?? null,
           hasActivePortalRelease: Boolean(document.has_active_portal_release),
@@ -492,7 +505,10 @@ function PatientDocumentEditSheetContent({
       document_variant: form.documentVariant || null,
       document_language: form.documentLanguage || null,
       access_category: form.accessCategory || null,
-      document_date: form.documentDate || null,
+      // An empty date is not sent while the file is being read: the reading fills it.
+      ...(form.documentDate || !loadedDocument?.date_reading
+        ? { document_date: form.documentDate || null }
+        : {}),
       source_person: form.sourcePerson.trim() || null,
       source_provider_id: form.sourceProviderId.trim() || null,
       source_institution: form.sourceInstitution.trim() || null,
@@ -826,14 +842,13 @@ function PatientDocumentEditSheetContent({
                 label={copy.documentDate}
                 htmlFor="patient-document-edit-date"
               >
-                <Input
+                <DocumentDateInput
                   id="patient-document-edit-date"
-                  type="date"
                   value={form.documentDate}
-                  onChange={(event) =>
-                    update("documentDate", event.target.value)
-                  }
+                  document={loadedDocument}
+                  lang={lang}
                   className={inputClass}
+                  onChange={(value) => update("documentDate", value)}
                 />
               </Field>
               <Field

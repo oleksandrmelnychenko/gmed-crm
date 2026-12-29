@@ -1243,7 +1243,8 @@ async fn manual_intake_upload_stays_unlinked_and_skips_text_extraction_until_rev
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(naming_jobs, 0);
+    // The file is read for its date; its name stays.
+    assert_eq!(naming_jobs, 1);
 
     let (status, queue_body) = json_request(
         &app,
@@ -2053,7 +2054,7 @@ async fn patient_document_without_manual_name_is_queued_and_manual_edit_takes_pr
     assert_eq!(update_body["ok"], true);
 
     let overridden = sqlx::query(
-        r#"SELECT status, result
+        r#"SELECT status, result, rename
            FROM document_auto_naming_jobs
            WHERE document_id = $1"#,
     )
@@ -2061,7 +2062,9 @@ async fn patient_document_without_manual_name_is_queued_and_manual_edit_takes_pr
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(overridden.get::<String, _>("status"), "completed");
+    // Without a date the file is still read, but the name given by hand stays.
+    assert_eq!(overridden.get::<String, _>("status"), "queued");
+    assert!(!overridden.get::<bool, _>("rename"));
     assert_eq!(
         overridden.get::<serde_json::Value, _>("result")["manual_override"],
         true
@@ -2072,6 +2075,54 @@ async fn patient_document_without_manual_name_is_queued_and_manual_edit_takes_pr
         .await
         .unwrap();
     assert_eq!(stored_name, manual_name);
+
+    let (status, detail) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents/{document_id}"),
+        &admin_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert!(detail["document_date"].is_null(), "{detail}");
+    assert_eq!(detail["date_reading"], true, "{detail}");
+
+    // A date given by hand ends the reading.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/{document_id}/update"),
+        &admin_bearer,
+        Some(json!({ "document_date": "2020-11-11" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let job: String =
+        sqlx::query_scalar("SELECT status FROM document_auto_naming_jobs WHERE document_id = $1")
+            .bind(document_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(job, "completed");
+
+    // A passport carries only dates of its own: nothing is read from it.
+    let (status, passport) = multipart_upload(
+        &app,
+        "/api/v1/documents/upload",
+        &admin_bearer,
+        &[
+            ("patient_id", patient_id.to_string()),
+            ("auto_name", format!("Pass {tag}")),
+            ("art", "passport".to_string()),
+        ],
+        "pass.txt",
+        "text/plain",
+        b"Geburtsdatum 01.02.1980",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{passport}");
+    assert_eq!(passport["date_reading"], false, "{passport}");
 }
 
 #[tokio::test]
