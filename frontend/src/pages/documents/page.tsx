@@ -1292,7 +1292,6 @@ function StaffDocumentsPage({
               uploadAppointments={uploadIntake.uploadAppointments}
               lang={lang}
               t={t}
-              l={l}
               text={text}
               metaText={metaText}
             />

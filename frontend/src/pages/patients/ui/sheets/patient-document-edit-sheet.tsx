@@ -444,7 +444,10 @@ function PatientDocumentEditSheetContent({
     () => medicalSpecialtyOptions(categories, form?.medicalSpecialty ?? "", lang),
     [categories, form?.medicalSpecialty, lang],
   );
-  const artOptions = useMemo(() => documentTypeOptions(arts, lang), [arts, lang]);
+  const artOptions = useMemo(
+    () => documentTypeOptions(arts, lang, { current: initialForm?.art ?? "" }),
+    [arts, initialForm?.art, lang],
+  );
   const artLabel = (value: string) =>
     localizeDocumentCode(value, (key) => uiText(key, lang));
   const sourceLabel = (value: string) =>

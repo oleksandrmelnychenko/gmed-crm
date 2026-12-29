@@ -12,7 +12,7 @@ import { FilePicker } from "@/components/ui/file-picker";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import type { Lang } from "@/lib/i18n";
-import { localizeDocumentCode } from "@/lib/required-document-labels";
+import { documentTypeOptions } from "@/pages/documents/model/document-type-options";
 import { cn } from "@/lib/utils";
 import {
   documentSelectClassName,
@@ -39,7 +39,6 @@ import {
   pickerCategories,
   uploadedDocumentLanguages,
   useDocumentPageLanguageHelpers,
-  type DocumentsLocalizer,
   type DocumentsPageMetaText,
   type DocumentsPageText,
   type DocumentsPageTranslations,
@@ -90,7 +89,6 @@ export type UploadDocumentSheetProps = {
   uploadAppointments: AppointmentOption[];
   lang: Lang;
   t: DocumentsPageTranslations;
-  l: DocumentsLocalizer;
   text: DocumentsPageText;
   metaText: DocumentsPageMetaText;
 };
@@ -116,7 +114,6 @@ export function UploadDocumentSheet({
   uploadAppointments,
   lang,
   t,
-  l,
   text,
   metaText,
 }: UploadDocumentSheetProps) {
@@ -260,9 +257,9 @@ export function UploadDocumentSheet({
                       className={documentSelectClassName}
                     >
                       <option value="">{t.documents_auto_classification_optional}</option>
-                      {arts.map((art) => (
-                        <option key={art} value={art}>
-                          {localizeDocumentCode(art, l)}
+                      {documentTypeOptions(arts, lang, { current: uploadForm.art }).map((type) => (
+                        <option key={type.value} value={type.value}>
+                          {type.label}
                         </option>
                       ))}
                     </NativeComboboxSelect>

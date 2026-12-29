@@ -463,7 +463,29 @@ pub(super) async fn load_required_patient_document_rules(
         )
     })?;
 
-    parse_required_patient_document_rules(&value)
+    let mut rules = parse_required_patient_document_rules(&value)?;
+    // Documents carry one spelling of their type; a rule may still name another.
+    for rule in &mut rules {
+        let codes: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT canonical_document_type(value) FROM unnest($1::text[]) AS value",
+        )
+        .bind(&rule.art)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "load document type spellings of the required documents");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load required patient document settings",
+            )
+        })?;
+        for code in codes {
+            if !rule.art.contains(&code) {
+                rule.art.push(code);
+            }
+        }
+    }
+    Ok(rules)
 }
 
 pub(crate) async fn load_patient_document_alerts_summary(

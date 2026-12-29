@@ -582,6 +582,10 @@ pub(super) async fn upload_document_with_mode(
     } else {
         art.trim().to_string()
     };
+    let resolved_art = match canonical_document_art(&state, resolved_art).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
     let resolved_category = category
         .as_deref()
         .map(str::trim)
@@ -1194,6 +1198,10 @@ pub(super) async fn update_document(
         )
     } else {
         art
+    };
+    let art = match canonical_document_art(&state, art).await {
+        Ok(value) => value,
+        Err(response) => return response,
     };
     let current_status = current.try_get::<String, _>("status").unwrap_or_default();
     let status = body

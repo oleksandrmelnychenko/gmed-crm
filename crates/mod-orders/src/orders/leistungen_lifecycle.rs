@@ -1210,7 +1210,7 @@ pub(super) async fn resolve_external_document_id_for_leistung(
              AND d.status <> 'archived'
              AND d.file_deleted_at IS NULL
              AND (
-                    lower(COALESCE(d.art, '')) IN ('receipt', 'payment_proof', 'invoice')
+                    lower(COALESCE(d.art, '')) IN ('receipt', 'payment_proof', 'invoice_document')
                  OR lower(COALESCE(d.category, '')) IN ('receipt', 'payment', 'invoice')
                  OR lower(COALESCE(d.auto_name, '')) LIKE ANY($2)
                  OR lower(COALESCE(d.original_filename, '')) LIKE ANY($2)

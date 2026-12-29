@@ -5766,7 +5766,7 @@ async fn required_passport_accepts_the_category_tree_and_the_converted_identity_
     .await;
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["category"], "personal_passport", "{detail}");
-    assert_eq!(detail["art"], "personal_passport", "{detail}");
+    assert_eq!(detail["art"], "passport", "{detail}");
     assert_eq!(detail["needs_categorization"], false, "{detail}");
     assert!(!intake_queue_contains(&app, &admin_bearer, &document_id).await);
     let alerts = required_document_alerts(&app, &admin_bearer, patient_id).await;
@@ -16209,4 +16209,114 @@ async fn office_document_categories_take_access_from_their_group() {
     .await
     .unwrap();
     assert!(audited >= 4);
+}
+
+#[tokio::test]
+async fn a_document_type_is_stored_under_one_spelling() {
+    let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("doc-type-spelling");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let mut letters = Vec::new();
+    for spelling in [
+        "Arztbrief",
+        "medical_arztbrief",
+        "arztbrief",
+        " Врачебное письмо ",
+    ] {
+        letters.push(
+            seed_classified_document(
+                &pool, admin_id, patient_id, "medical", spelling, true, "medical", "internal",
+            )
+            .await,
+        );
+    }
+    let own_type = format!("Attest {tag}");
+    let other = seed_classified_document(
+        &pool,
+        admin_id,
+        patient_id,
+        "administrative",
+        &own_type,
+        false,
+        "internal",
+        "internal",
+    )
+    .await;
+    let specialty = seed_classified_document(
+        &pool,
+        admin_id,
+        patient_id,
+        "medical",
+        "medical_radiology",
+        true,
+        "medical",
+        "internal",
+    )
+    .await;
+    let types: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT art FROM documents WHERE id = ANY($1)")
+            .bind(&letters)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(types, ["arztbrief"]);
+
+    // An old link or bookmark with another spelling finds all of them.
+    let (status, listed) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents?patient_id={patient_id}&art=medical_arztbrief"),
+        &admin_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let listed = listed.to_string();
+    for id in &letters {
+        assert!(listed.contains(&id.to_string()), "{listed}");
+    }
+    assert!(!listed.contains(&other.to_string()), "{listed}");
+
+    let (status, lookups) = json_request(
+        &app,
+        "GET",
+        "/api/v1/documents/meta/categories",
+        &admin_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{lookups}");
+    let arts = lookups["arts"].as_array().unwrap();
+    assert!(arts.iter().any(|art| art == "arztbrief"), "{lookups}");
+    assert!(arts.iter().any(|art| *art == own_type), "{lookups}");
+    for hidden in ["Arztbrief", "medical_arztbrief", "medical_radiology"] {
+        assert!(!arts.iter().any(|art| art == hidden), "{hidden}");
+    }
+    assert_eq!(
+        stored_medical_classification(&pool, specialty).await,
+        (true, Some("medical".to_string()))
+    );
+
+    // The German word chosen for a plain document stores the code and closes it as medical data.
+    let (status, updated) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/{other}/update"),
+        &admin_bearer,
+        Some(json!({ "art": "Radiologischer Befund" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let art: String = sqlx::query_scalar("SELECT art FROM documents WHERE id = $1")
+        .bind(other)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(art, "imaging_report");
+    assert_eq!(
+        stored_medical_classification(&pool, other).await,
+        (true, Some("medical".to_string()))
+    );
 }

@@ -31,6 +31,7 @@ import { Label } from "@/components/ui/label";
 import { HeadingMarker } from "@/components/ui/section-heading";
 import { uiText, type Lang } from "@/lib/i18n";
 import { localizeDocumentCode } from "@/lib/required-document-labels";
+import { documentTypeOptions } from "@/pages/documents/model/document-type-options";
 import { cn } from "@/lib/utils";
 import {
   documentSelectClassName,
@@ -774,13 +775,11 @@ export function DocumentDetailWorkspace({
                         }
                         className={documentSelectClassName}
                       >
-                        {[...new Set([editForm.art, ...arts])]
-                          .filter(Boolean)
-                          .map((art) => (
-                            <option key={art} value={art}>
-                              {localizeDocumentCode(art, l)}
-                            </option>
-                          ))}
+                        {documentTypeOptions(arts, lang, { current: editForm.art }).map((type) => (
+                          <option key={type.value} value={type.value}>
+                            {type.label}
+                          </option>
+                        ))}
                       </NativeComboboxSelect>
                     </Field>
                     <Field label={t.documents_classification_category}>

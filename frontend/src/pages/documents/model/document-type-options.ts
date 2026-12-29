@@ -3,48 +3,58 @@ import { localizeDocumentCode } from "@/lib/required-document-labels";
 
 import { isUnspecificDocumentArt } from "./document-model";
 
+/** The types offered everywhere: the program code where a type has one, otherwise its name. */
 export const DOCUMENT_TYPES = [
-  "Arztbrief",
-  "Entlassungsbrief",
-  "Befund",
+  "arztbrief",
+  "medical_entlassungsbrief",
+  "befund",
   "Befundbericht",
-  "Laborbefund",
-  "Radiologischer Befund",
+  "medical_lab_results",
+  "imaging_report",
   "Histologischer Befund",
-  "Pathologischer Befund",
-  "OP-Bericht",
+  "pathology_report",
+  "medical_operationsbericht",
   "Gutachten",
   "Verordnung",
-  "Überweisung",
-  "Untersuchungsplan",
-  "Medikationsplan",
-  "Rechnung",
+  "medical_ueberweisung",
+  "treatment_plan",
+  "medication_summary",
+  "invoice_document",
   "Kostenvoranschlag",
-  "Zahlungsbeleg",
-  "Versicherungsunterlage",
+  "payment_proof",
+  "insurance_document",
   "Korrespondenz",
-  "Reisepass",
-  "Vertrag",
-  "Einverständniserklärung",
+  "passport",
+  "contract_document",
+  "consent_form",
   "Terminbestätigung",
-  "Übersetzung",
-  "Sonstiges",
+  "translated_document",
+  "other",
 ] as const;
 
 export type DocumentTypeOption = { value: string; label: string };
 
 const SYSTEM_CODE = /^[a-z0-9_]+$/;
+const OFFERED_TYPES: ReadonlySet<string> = new Set(DOCUMENT_TYPES);
 
+/** One option per name. `current` is the document's own type and keeps its value. */
 export function documentTypeOptions(
   arts: readonly string[],
   lang: Lang,
-  { specificOnly = false }: { specificOnly?: boolean } = {},
+  { specificOnly = false, current = "" }: { specificOnly?: boolean; current?: string } = {},
 ): DocumentTypeOption[] {
-  return Array.from(new Set([...DOCUMENT_TYPES, ...arts].filter(Boolean)))
-    .filter((art) => !specificOnly || (!isUnspecificDocumentArt(art) && !SYSTEM_CODE.test(art)))
-    .sort()
-    .map((art) => ({
-      value: art,
-      label: localizeDocumentCode(art, (key) => uiText(key, lang)),
-    }));
+  const byName = new Map<string, DocumentTypeOption>();
+  for (const value of [current, ...DOCUMENT_TYPES, ...arts]) {
+    if (!value.trim()) continue;
+    if (
+      specificOnly &&
+      (isUnspecificDocumentArt(value) || (SYSTEM_CODE.test(value) && !OFFERED_TYPES.has(value)))
+    ) {
+      continue;
+    }
+    const label = localizeDocumentCode(value, (key) => uiText(key, lang));
+    const name = label.trim().toLowerCase();
+    if (!byName.has(name)) byName.set(name, { value, label });
+  }
+  return [...byName.values()].sort((a, b) => a.label.localeCompare(b.label, lang));
 }

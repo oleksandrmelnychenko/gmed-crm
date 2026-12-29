@@ -732,6 +732,7 @@ export const extractedUiDe = {
   "activity_action_release_document_to_patient_portal": "Im Patientenportal freigegeben",
   "activity_action_revoke_document_from_patient_portal": "Freigabe im Patientenportal widerrufen",
   "activity_action_mark_document_signed": "Als unterschrieben markiert",
+  "activity_action_merge_document_type_spelling": "Dokumenttyp vereinheitlicht",
   "activity_action_enforce_medical_document_classification": "Als medizinisch eingestuft",
   "activity_action_create_document_translation_request": "Übersetzung angefordert",
   "activity_action_update_document_translation_request": "Übersetzungsauftrag geändert",

@@ -542,7 +542,7 @@ pub(super) const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.
              AND ($4::uuid IS NULL OR d.appointment_id = $4)
              AND ($5::text IS NULL OR d.status = $5)
              AND ($6::text IS NULL OR d.visibility = $6)
-             AND ($7::text IS NULL OR d.art = $7)
+             AND ($7::text IS NULL OR d.art = canonical_document_type($7))
              AND ($8::text IS NULL OR d.category = $8 OR d.medical_specialty = $8)
              AND ($9::date IS NULL OR d.created_at::date >= $9)
              AND ($10::date IS NULL OR d.created_at::date <= $10)
@@ -1577,6 +1577,13 @@ pub(super) async fn list_document_categories(
             r#"SELECT DISTINCT art
            FROM documents
            WHERE art IS NOT NULL AND art <> ''
+             -- A specialty is a field of its own, not a type.
+             AND NOT EXISTS (
+                 SELECT 1 FROM ref_document_categories specialty
+                 WHERE specialty.id = documents.art
+                   AND specialty.parent_id = 'medical'
+                   AND specialty.level = 'subcategory'
+             )
            ORDER BY art"#,
         )
         .fetch_all(&state.db),

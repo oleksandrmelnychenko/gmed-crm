@@ -732,6 +732,7 @@ export const extractedUiRu = {
   "activity_action_release_document_to_patient_portal": "Открыт в портале пациента",
   "activity_action_revoke_document_from_patient_portal": "Открытие в портале пациента отозвано",
   "activity_action_mark_document_signed": "Отмечен как подписанный",
+  "activity_action_merge_document_type_spelling": "Тип документа приведён к единому",
   "activity_action_enforce_medical_document_classification": "Классифицирован как медицинский",
   "activity_action_create_document_translation_request": "Запрошен перевод",
   "activity_action_update_document_translation_request": "Запрос перевода изменён",

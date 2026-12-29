@@ -32,6 +32,7 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { formatDocumentSourceLabel } from "@/lib/document-source-labels";
 import type { Lang } from "@/lib/i18n";
 import { localizeDocumentCode } from "@/lib/required-document-labels";
+import { documentTypeOptions } from "@/pages/documents/model/document-type-options";
 import { cn } from "@/lib/utils";
 import {
   documentSelectClassName,
@@ -387,13 +388,11 @@ export function EditDocumentMetadataDialog({
                         }
                         className={documentSelectClassName}
                       >
-                        {[...new Set([editForm.art, ...arts])]
-                          .filter(Boolean)
-                          .map((art) => (
-                            <option key={art} value={art}>
-                              {localizeDocumentCode(art, l)}
-                            </option>
-                          ))}
+                        {documentTypeOptions(arts, lang, { current: editForm.art }).map((type) => (
+                          <option key={type.value} value={type.value}>
+                            {type.label}
+                          </option>
+                        ))}
                       </NativeComboboxSelect>
                       {detail?.ursprung === "manual_intake" &&
                       intakeReviewNeedsClassification(editForm.art, editForm.category) ? (

@@ -883,6 +883,26 @@ pub(super) async fn validate_medical_specialty(
     }
 }
 
+/// The one code of a document type for any spelling it is known under (`document_type_spellings`).
+/// The database brings every stored type to it; a write reads it first so that the rules on the
+/// type see what will be stored.
+pub(super) async fn canonical_document_art(
+    state: &AppState,
+    art: String,
+) -> Result<String, axum::response::Response> {
+    sqlx::query_scalar::<_, String>("SELECT canonical_document_type($1)")
+        .bind(&art)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(error = %error, "load document type spelling");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to validate document classification",
+            )
+        })
+}
+
 pub(super) async fn document_classification_is_medical(
     state: &AppState,
     category: Option<&str>,
@@ -898,9 +918,15 @@ pub(super) async fn document_classification_is_medical(
                FROM ref_document_categories
                WHERE is_medical
                  AND lower(id) = ANY($1)
+           ) OR EXISTS(
+               SELECT 1
+               FROM document_types
+               WHERE is_medical
+                 AND code = canonical_document_type($2)
            )"#,
     )
     .bind(&keys)
+    .bind(art)
     .fetch_one(&state.db)
     .await
     .map_err(|error| {
