@@ -1042,13 +1042,47 @@ pub(super) async fn get_patient_lab_results_pdf(
             .map(|value| value.to_string())
             .unwrap_or_default()
     };
+    // The paper follows what the office decided for the screens.
+    let decisions = async {
+        let categories = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT analyte_key, kind, category FROM ref_lab_analyte_categories",
+        )
+        .fetch_all(&state.db)
+        .await?;
+        let units = sqlx::query_as::<_, (String, String)>(
+            "SELECT analyte_key, unit FROM ref_lab_analyte_units",
+        )
+        .fetch_all(&state.db)
+        .await?;
+        Ok::<_, sqlx::Error>((
+            categories
+                .into_iter()
+                .map(|(key, kind, category)| ((key, kind), category))
+                .collect::<std::collections::HashMap<_, _>>(),
+            units
+                .into_iter()
+                .collect::<std::collections::HashMap<_, _>>(),
+        ))
+    }
+    .await;
+    let (categories, chosen_units) = match decisions {
+        Ok(decisions) => decisions,
+        Err(error) => {
+            tracing::error!(error = %error, "load laboratory directory for PDF");
+            return fail();
+        }
+    };
+    let measure = |row: &PgRow, key: &str| row.try_get::<Option<f64>, _>(key).ok().flatten();
     let entries = rows
         .iter()
         .map(|row| {
             let measured_at = row.get::<chrono::DateTime<chrono::Utc>, _>("measured_at");
             let measured_at = measured_at.with_timezone(&chrono_tz::Europe::Berlin);
             let measured_at_precision = text(row, "measured_at_precision");
-            let measured = if measured_at_precision == "date" {
+            // Midnight stands for a sheet that names no time.
+            let measured = if measured_at_precision == "date"
+                || measured_at.time() == chrono::NaiveTime::MIN
+            {
                 measured_at.format("%d.%m.%Y").to_string()
             } else {
                 measured_at.format("%d.%m.%Y %H:%M").to_string()
@@ -1074,6 +1108,65 @@ pub(super) async fn get_patient_lab_results_pdf(
             } else {
                 reference_text
             };
+            let analyte = text(row, "analyte_name");
+            let analyte_key = analyte
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+            let printed_unit = text(row, "unit");
+            let panel = text(row, "panel");
+            let numeric = measure(row, "numeric_result");
+            let converted = chosen_units.get(&analyte_key).and_then(|unit| {
+                let shown = |value: f64| {
+                    lab_presentation::converted(&analyte, value, &printed_unit, unit)
+                        .map(lab_presentation::rounded)
+                };
+                // The same unit in another spelling keeps its printed value.
+                if lab_presentation::unit_key(unit) == lab_presentation::unit_key(&printed_unit) {
+                    return Some((result.clone(), unit.clone(), reference.clone()));
+                }
+                let value = shown(numeric?)?;
+                let bound = |key: &str| {
+                    measure(row, key)
+                        .and_then(shown)
+                        .map(|value| value.to_string())
+                        .unwrap_or_default()
+                };
+                let comparator = text(row, "comparator");
+                let comparator = comparator.trim().trim_start_matches('=');
+                // "< 5,7" and "<= 5,7" are two norms: the limit stays what was printed.
+                let equal = if reference.contains(['=', '≤', '≥']) {
+                    "="
+                } else {
+                    ""
+                };
+                let shown_reference = match (bound("reference_low"), bound("reference_high")) {
+                    (low, high) if low.is_empty() && high.is_empty() => String::new(),
+                    (low, high) if low.is_empty() => format!("<{equal}{high}"),
+                    (low, high) if high.is_empty() => format!(">{equal}{low}"),
+                    (low, high) => format!("{low}-{high}"),
+                };
+                Some((
+                    format!("{comparator}{value}"),
+                    unit.clone(),
+                    shown_reference,
+                ))
+            });
+            let was_converted = converted.is_some();
+            let (result, unit, reference) =
+                converted.unwrap_or_else(|| (result, printed_unit.clone(), reference));
+            let result = lab_presentation::result_text(&result, numeric.filter(|_| !was_converted));
+            let kind = lab_presentation::analyte_kind(&analyte, &printed_unit, &panel);
+            let category = lab_presentation::category(
+                &analyte,
+                &printed_unit,
+                &panel,
+                categories
+                    .get(&(analyte_key.clone(), kind.to_string()))
+                    .map(String::as_str),
+                russian,
+            );
             let flag = text(row, "abnormal_flag");
             let localized_flag = match flag.as_str() {
                 "normal" => tx("Норма", "Normal"),
@@ -1089,14 +1182,22 @@ pub(super) async fn get_patient_lab_results_pdf(
                     .ok()
                     .flatten(),
                 source_document_name: text(row, "source_document_name"),
+                row_key: format!(
+                    "{:03}\u{1}{}\u{1}{}\u{1}{}",
+                    category.order,
+                    category.label,
+                    lab_presentation::loose_key(&analyte),
+                    lab_presentation::unit_key(&unit)
+                ),
+                reference_key: lab_presentation::reference_key(&reference),
                 cells: [
                     measured,
-                    text(row, "panel"),
+                    category.label,
                     text(row, "laboratory_name"),
-                    text(row, "analyte_name"),
+                    analyte,
                     result,
-                    text(row, "unit"),
-                    reference,
+                    unit,
+                    lab_presentation::reference_text(&reference),
                     localized_flag.into(),
                     text(row, "interpretation_note"),
                 ],

@@ -30,6 +30,8 @@ import {
   savePatientVerlauf,
 } from "@/pages/patients/data/patient-clinical";
 import { AnamneseSection } from "@/pages/patients/ui/sections/anamnese-section";
+import { useExaminationTypes } from "@/pages/patients/data/examination-types-store";
+import { examinationTypeName } from "@/pages/patients/model/examination-view";
 import { DiagnosisTreeSection } from "@/pages/patients/ui/sections/diagnosis-tree";
 import {
   PatientClinicalWarningSection,
@@ -425,32 +427,6 @@ export function CaseRecordAllergiesSection() {
   );
 }
 
-const EXAMINATION_KINDS = [
-  "sonography",
-  "lab",
-  "histology",
-  "ecg",
-  "microbiology",
-  "radiology",
-  "exam",
-  "other",
-] as const;
-
-function examinationKindLabel(kind: string, tx: (ru: string, de: string) => string) {
-  const labels: Record<string, [string, string]> = {
-    sonography: ["Сонография", "Sonographie"],
-    lab: ["Лаборатория", "Labor"],
-    histology: ["Гистология", "Histologie"],
-    ecg: ["ЭКГ", "EKG"],
-    microbiology: ["Микробиология", "Mikrobiologie"],
-    radiology: ["Радиология", "Radiologie"],
-    exam: ["Осмотр", "Untersuchung"],
-    other: ["Другое", "Sonstiges"],
-  };
-  const label = labels[kind];
-  return label ? tx(label[0], label[1]) : kind;
-}
-
 type ScopedListSectionProps<T extends EpisodeEntry> = {
   title: string;
   full: readonly T[];
@@ -581,8 +557,10 @@ export function CaseRecordBefundeSection() {
   const { patientId, caseUuid, caseCode, canEdit, lang } = useRecordContext();
   const { t } = useLang();
   const record = usePatientRecord(patientId);
+  const examinationTypes = useExaminationTypes();
   const columns = useMemo<ColumnDef<ClinicalExamination>[]>(() => {
     const label = (ru: string, de: string) => (lang === "de" ? de : ru);
+    const kindName = (item: ClinicalExamination) => (item.kind ? examinationTypeName(item.kind, lang === "de" ? "de" : "ru", examinationTypes) : "");
     return [
       {
         id: "title",
@@ -602,19 +580,19 @@ export function CaseRecordBefundeSection() {
       {
         id: "kind",
         label: label("Вид", "Art"),
-        accessor: (item) => (item.kind ? examinationKindLabel(item.kind, label) : ""),
+        accessor: (item) => kindName(item),
         filterType: "enum",
         filterOptions: () =>
-          EXAMINATION_KINDS.map((kind) => ({
-            value: examinationKindLabel(kind, label),
-            label: examinationKindLabel(kind, label),
+          examinationTypes.map((type) => ({
+            value: label(type.name_ru, type.name_de),
+            label: label(type.name_ru, type.name_de),
           })),
         sortable: true,
         width: 160,
         render: (item) =>
           item.kind ? (
             <span className="inline-flex rounded-full border border-border/60 bg-muted/25 px-2 py-0.5 font-mono text-[10px] font-medium text-foreground">
-              {examinationKindLabel(item.kind, label)}
+              {kindName(item)}
             </span>
           ) : (
             <span className="text-xs text-muted-foreground">—</span>
@@ -676,7 +654,7 @@ export function CaseRecordBefundeSection() {
         ),
       },
     ];
-  }, [lang]);
+  }, [examinationTypes, lang]);
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   if (!patientId) return null;
   if (record.loading) return <RecordLoading />;
@@ -723,11 +701,13 @@ export function CaseRecordBefundeSection() {
               disabled={disabled}
             >
               <option value="">{t.common_not_set}</option>
-              {EXAMINATION_KINDS.map((kind) => (
-                <option key={kind} value={kind}>
-                  {examinationKindLabel(kind, tx)}
-                </option>
-              ))}
+              {examinationTypes
+                .filter((type) => type.selectable || type.id === form.kind)
+                .map((type) => (
+                  <option key={type.id} value={type.id}>
+                    {tx(type.name_ru, type.name_de)}
+                  </option>
+                ))}
             </NativeComboboxSelect>
           </Field>
           <Field label={tx("Дата", "Datum")}>

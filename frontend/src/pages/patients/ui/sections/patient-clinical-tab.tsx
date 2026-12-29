@@ -767,7 +767,6 @@ export function PatientClinicalTab(props: {
         patientId={patientId}
         examinations={examinations}
         visibleExaminations={visibleExaminations}
-        activeSpecializationId={activeSpecializationId}
         providers={providers}
         allDoctors={allDoctors}
         specializations={specializations}

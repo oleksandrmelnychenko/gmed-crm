@@ -6,7 +6,10 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { joinLabAnalytes } from "@/pages/patients/data/lab-categories-store";
+import { joinLabAnalytes, saveLabUnit } from "@/pages/patients/data/lab-categories-store";
+import { labUnitKey } from "../../model/lab-categories";
+import { incompatibleLabUnits, labUnitChoices } from "../../model/lab-units";
+import { similarLabNames } from "../../model/lab-similar-names";
 import { runWithFinally } from "../../model/async-task";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
@@ -30,6 +33,8 @@ export function LabMergeSheet(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onMerged: () => void;
+  /** Already chosen when the dialog opens. */
+  initialNames?: readonly string[];
 }) {
   return (
     <LabMergeSheetContent
@@ -44,17 +49,22 @@ function LabMergeSheetContent({
   open,
   onOpenChange,
   onMerged,
+  initialNames = [],
 }: {
   groups: readonly LabMergeGroup[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onMerged: () => void;
+  initialNames?: readonly string[];
 }) {
   const { lang } = useLang();
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>(() => initialNames.map(groupKey));
   const [target, setTarget] = useState("");
+  const [ownName, setOwnName] = useState("");
+  const [unit, setUnit] = useState("");
+  const [sameThing, setSameThing] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -90,10 +100,17 @@ function LabMergeSheetContent({
     }
     return [...units];
   }, [groupsByKey, selected]);
+  const similar = useMemo(() => similarLabNames(groups), [groups]);
   const effectiveTarget =
-    target && selectedNames.includes(target) ? target : defaultLabMergeTarget(selectedNames);
+    ownName.trim() ? ownName.trim() : target && selectedNames.includes(target) ? target : defaultLabMergeTarget(selectedNames);
+
+  // Written differently, but one unit: nothing to choose.
+  const distinctUnits = [...new Map(selectedUnits.map((entry) => [labUnitKey(entry), entry])).values()];
+  const otherThings = incompatibleLabUnits(effectiveTarget, distinctUnits);
+  const unitChoices = otherThings.length > 0 ? [] : labUnitChoices(effectiveTarget, distinctUnits);
 
   function toggle(name: string) {
+    setSameThing(false);
     const key = groupKey(name);
     setSelected((current) =>
       current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
@@ -102,13 +119,14 @@ function LabMergeSheetContent({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || selectedNames.length < 2 || !effectiveTarget) return;
+    if (busy || selectedNames.length < 2 || !effectiveTarget || (otherThings.length > 0 && !sameThing)) return;
     setBusy(true);
     setError("");
     await runWithFinally(
       async () => {
         try {
           await joinLabAnalytes(selectedNames, effectiveTarget);
+          if (unit && unitChoices.includes(unit)) await saveLabUnit(effectiveTarget, unit);
           onMerged();
           onOpenChange(false);
           toast.success(
@@ -160,7 +178,7 @@ function LabMergeSheetContent({
             type="submit"
             size="sm"
             className="h-8 gap-1.5 rounded-lg"
-            disabled={busy || selectedNames.length < 2}
+            disabled={busy || selectedNames.length < 2 || (otherThings.length > 0 && !sameThing)}
           >
             {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Merge className="size-3.5" />}
             {tx("Объединить", "Zusammenführen")}
@@ -176,6 +194,29 @@ function LabMergeSheetContent({
         aria-label={tx("Найти показатель", "Laborwert suchen")}
         className="h-9 rounded-lg border-border/60 bg-field"
       />
+      {similar.length > 0 && !search.trim() ? (
+        <div className="space-y-1.5" data-testid="lab-similar-names">
+          <p className="text-xs font-semibold text-muted-foreground">{tx("Похожие названия", "Ähnliche Namen")}</p>
+          <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+            {similar.map((names) => (
+              <Button
+                key={names.join("|")}
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-auto min-h-7 max-w-full whitespace-normal py-1 text-left text-xs"
+                disabled={busy}
+                onClick={() => {
+                  setSelected(names.map(groupKey));
+                  setTarget("");
+                }}
+              >
+                {names.join(" + ")}
+              </Button>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <div
         role="group"
         aria-label={tx("Показатели", "Laborwerte")}
@@ -212,10 +253,27 @@ function LabMergeSheetContent({
           );
         })}
       </div>
-      {selectedUnits.length > 1 ? (
-        <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          {tx("Разные единицы", "Unterschiedliche Einheiten")}: {selectedUnits.join(", ")}
-        </p>
+      {otherThings.length > 0 ? (
+        <div role="alert" className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+          <p className="font-semibold">
+            {tx("Похоже, это разные показатели", "Das sind wohl verschiedene Parameter")}: {otherThings.join(", ")}
+          </p>
+          <label className="flex cursor-pointer items-center gap-2 text-foreground">
+            <input type="checkbox" className="size-4 accent-[var(--primary)]" checked={sameThing} disabled={busy} onChange={(event) => setSameThing(event.target.checked)} />
+            {tx("Это один показатель, строки останутся раздельными по единицам", "Es ist ein Parameter, die Zeilen bleiben nach Einheiten getrennt")}
+          </label>
+        </div>
+      ) : null}
+      {selectedNames.length >= 2 && unitChoices.length > 1 ? (
+        <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-border/60 bg-card px-3 py-2.5">
+          <legend className="px-1 text-xs font-medium text-muted-foreground">{tx("Показывать в единице", "Anzeigen in Einheit")}</legend>
+          {["", ...unitChoices].map((entry) => (
+            <label key={entry || "printed"} className="flex cursor-pointer items-center gap-2 text-sm">
+              <input type="radio" name="lab-merge-unit" className="size-4 accent-[var(--primary)]" checked={unit === entry} disabled={busy} onChange={() => setUnit(entry)} />
+              {entry || tx("Как в документе", "Wie im Dokument")}
+            </label>
+          ))}
+        </fieldset>
       ) : null}
       {selectedNames.length >= 2 ? (
         <fieldset className="space-y-1.5 rounded-lg border border-border/60 bg-card px-3 py-2.5">
@@ -228,13 +286,25 @@ function LabMergeSheetContent({
                 type="radio"
                 name="lab-merge-target"
                 className="size-4 accent-[var(--primary)]"
-                checked={effectiveTarget === name}
+                checked={!ownName.trim() && effectiveTarget === name}
                 disabled={busy}
-                onChange={() => setTarget(name)}
+                onChange={() => {
+                  setOwnName("");
+                  setTarget(name);
+                }}
               />
               <span className="truncate text-foreground">{name}</span>
             </label>
           ))}
+          <Input
+            value={ownName}
+            maxLength={200}
+            disabled={busy}
+            onChange={(event) => setOwnName(event.target.value)}
+            placeholder={tx("Другое название", "Anderer Name")}
+            aria-label={tx("Другое название", "Anderer Name")}
+            className="h-8 rounded-lg bg-field"
+          />
         </fieldset>
       ) : null}
     </PatientSheetScaffold>

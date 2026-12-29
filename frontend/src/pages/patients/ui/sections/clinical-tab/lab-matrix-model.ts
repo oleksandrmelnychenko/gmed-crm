@@ -1,11 +1,15 @@
 import { appDateKeyOf } from "@/lib/app-time-zone";
 
 import type { PatientLabResult } from "../../../model/detail-resource-types";
-import { labCategoryOf, labUnitKey, type LabCategoryDecisions } from "../../../model/lab-categories";
+import { inChosenUnit, type LabUnits, type ShownLabResult } from "../../../model/lab-units";
+import { labCategoryOf, labLooseKey, labUnitKey, type LabCategoryDecisions } from "../../../model/lab-categories";
+
+/** A result as the table shows it: in the unit the office chose. */
+export type LabShownResult = ShownLabResult<PatientLabResult>;
 
 export interface LabCell {
   /** What was measured on that day, latest first; equal values are named once. */
-  results: PatientLabResult[];
+  results: LabShownResult[];
 }
 
 export interface LabChange {
@@ -59,6 +63,9 @@ function numberOf(result: PatientLabResult): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+const sameValue = (a: PatientLabResult, b: PatientLabResult) =>
+  keyOf(a.result_text).replace(",", ".") === keyOf(b.result_text).replace(",", ".");
+
 const digitsOf = (value: number) => Math.min(4, String(value).split(".")[1]?.length ?? 0);
 
 function changeOf(results: readonly PatientLabResult[], dateOf: (result: PatientLabResult) => string): LabChange | null {
@@ -88,10 +95,14 @@ function splitByUnit(results: PatientLabResult[]): PatientLabResult[][] {
 
 /** Analytes down, days of measurement across. */
 export function buildLabMatrix(
-  results: readonly PatientLabResult[],
+  stored: readonly PatientLabResult[],
   lang: "ru" | "de" = "de",
   decisions?: LabCategoryDecisions,
+  units: LabUnits = new Map(),
 ): LabMatrix {
+  // The row keeps the stored results: only they are edited.
+  const storedById = new Map(stored.map((result) => [result.id, result]));
+  const results = stored.map((result) => inChosenUnit(result, units));
   const days = new Map<string, string>();
   const dateOf = (result: PatientLabResult) => {
     let day = days.get(result.id);
@@ -105,7 +116,7 @@ export function buildLabMatrix(
   const newest = dates.at(-1);
   const analytes = new Map<string, PatientLabResult[]>();
   for (const result of results) {
-    const key = keyOf(result.analyte_name);
+    const key = labLooseKey(result.analyte_name) || keyOf(result.analyte_name);
     const known = analytes.get(key);
     if (known) known.push(result);
     else analytes.set(key, [result]);
@@ -124,7 +135,7 @@ export function buildLabMatrix(
       const cell = cells.get(day);
       if (!cell) cells.set(day, { results: [result] });
       // A later document often repeats the values of an earlier one.
-      else if (!cell.results.some((other) => keyOf(other.result_text) === keyOf(result.result_text) && unitOf(other) === unitOf(result))) {
+      else if (!cell.results.some((other) => sameValue(other, result) && unitOf(other) === unitOf(result))) {
         cell.results.push(result);
       }
     }
@@ -142,7 +153,7 @@ export function buildLabMatrix(
       key,
       name: latest.analyte_name.trim(),
       latest,
-      results: own,
+      results: own.map((result) => storedById.get(result.id) ?? result),
       cells,
       change: changeOf(own, dateOf),
       isNew: dates.length > 1 && cells.size === 1 && dateOf(latest) === newest,

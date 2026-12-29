@@ -254,6 +254,12 @@ pub async fn portal_clinical_view_with_deps<D: MeClinicalDeps>(
         )
         .fetch_all(&state.db)
         .await?;
+        let lab_units = sqlx::query_scalar::<_, Value>(
+            "SELECT jsonb_build_object('analyte_key', analyte_key, 'unit', unit)
+               FROM ref_lab_analyte_units ORDER BY analyte_key",
+        )
+        .fetch_all(&state.db)
+        .await?;
         // The vaccination status per disease and the section's last change
         // («Für den Patienten»): statuses and dates only, never the lot,
         // the vaccinating site, the note or the proof document.
@@ -274,6 +280,7 @@ pub async fn portal_clinical_view_with_deps<D: MeClinicalDeps>(
             medication_list,
             lab_results,
             lab_categories,
+            lab_units,
             vaccination_overview,
             vaccinations_updated_at,
         ))
@@ -285,6 +292,7 @@ pub async fn portal_clinical_view_with_deps<D: MeClinicalDeps>(
         medication_list,
         lab_results,
         lab_categories,
+        lab_units,
         vaccination_overview,
         vaccinations_updated_at,
     ) = match extras {
@@ -309,6 +317,7 @@ pub async fn portal_clinical_view_with_deps<D: MeClinicalDeps>(
             view["medication_list"] = json!(medication_list);
             view["lab_results"] = json!(lab_results);
             view["lab_categories"] = json!(lab_categories);
+            view["lab_units"] = json!(lab_units);
             view["vaccination_overview"] = json!(vaccination_overview);
             view["vaccination_updated_at"] = json!(vaccinations_updated_at);
             Ok(view)
@@ -393,6 +402,8 @@ const PROCEDURE_FIELDS: &[&str] = &[
 const EXAMINATION_FIELDS: &[&str] = &[
     "id",
     "kind",
+    "kind_name_de",
+    "kind_name_ru",
     "title",
     "performed_on",
     "status",

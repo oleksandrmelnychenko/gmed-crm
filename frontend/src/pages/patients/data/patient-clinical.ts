@@ -32,15 +32,8 @@ export type DiagnosisCertainty = "verdacht" | "bestaetigt" | "zustand_nach";
 export type DiagnosisChronification = "akut" | "chronisch" | "rezidivierend";
 export type MedicationCategory = "dauer" | "besondere" | "selbst";
 export type MedicationStatus = "aktiv" | "pausiert" | "abgesetzt" | "geplant";
-export type ExaminationKind =
-  | "sonography"
-  | "lab"
-  | "histology"
-  | "ecg"
-  | "microbiology"
-  | "radiology"
-  | "exam"
-  | "other";
+/** The id of a type in the directory «Типы обследований». */
+export type ExaminationKind = string;
 export type ExaminationStatus = "final" | "pending";
 
 export type ClinicalWarningKind = "allergie" | "cave";
@@ -184,6 +177,8 @@ export type ClinicalExamination = ClinicalAttribution & {
   id?: string;
   case_id?: string | null;
   kind: ExaminationKind | null;
+  kind_name_de?: string | null;
+  kind_name_ru?: string | null;
   title: string;
   performed_on: string | null;
   status: ExaminationStatus;

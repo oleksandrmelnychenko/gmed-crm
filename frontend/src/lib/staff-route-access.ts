@@ -663,6 +663,14 @@ const STAFF_ROUTE_RULES: RouteRule[] = [
     nav: { section: "crm", labelKey: "nav_documents" },
   },
   {
+    // Medical images are for the CEO alone (owner 2026-12-23): by role, no capability opens them.
+    id: "imaging",
+    match: "exact",
+    path: "/imaging-studies",
+    roles: ROLES_ADMIN,
+    nav: { section: "crm", labelKey: "nav_my_imaging" },
+  },
+  {
     id: "files",
     match: "exact",
     path: "/files",

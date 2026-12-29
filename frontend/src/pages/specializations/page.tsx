@@ -4,6 +4,7 @@ import {
   BriefcaseMedical,
   FlaskConical,
   FolderTree,
+  FileHeart,
   LoaderCircle,
   Pencil,
   Plus,
@@ -52,6 +53,7 @@ import {
 } from "./model/specializations-catalog";
 import { differingLanguageNames } from "./specialization-names";
 import { DocumentCategoriesDirectory } from "./ui/document-categories-directory";
+import { ExaminationTypesDirectory } from "./ui/examination-types-directory";
 import { LabAnalytesDirectory } from "./ui/lab-analytes-directory";
 import { SpecializationSheet } from "./ui/specialization-sheet";
 import { activeBadge } from "./ui/specializations-primitives";
@@ -65,7 +67,7 @@ export function SpecializationsPage() {
   if (!providerPermissions(user).canManageRegistry) return <SpecializationsDirectory />;
   const canSeeLabs = hasCapability(user, "patients.medical.edit");
   const wanted = params.get("tab");
-  const tab = wanted === "categories" || (wanted === "labs" && canSeeLabs) ? wanted : "specializations";
+  const tab = wanted === "categories" || ((wanted === "labs" || wanted === "examinations") && canSeeLabs) ? wanted : "specializations";
   const tabs = (
     <Tabs
       value={tab}
@@ -88,10 +90,17 @@ export function SpecializationsPage() {
             {lang === "ru" ? "Категории анализов" : "Laborkategorien"}
           </TabsTrigger>
         ) : null}
+        {canSeeLabs ? (
+          <TabsTrigger value="examinations" className="h-9 min-w-0 px-3 text-xs sm:h-8">
+            <FileHeart />
+            {lang === "ru" ? "Типы обследований" : "Befundarten"}
+          </TabsTrigger>
+        ) : null}
       </TabsList>
     </Tabs>
   );
   if (tab === "labs") return <LabAnalytesDirectory tabs={tabs} />;
+  if (tab === "examinations") return <ExaminationTypesDirectory tabs={tabs} />;
   return tab === "categories" ? (
     <DocumentCategoriesDirectory tabs={tabs} />
   ) : (

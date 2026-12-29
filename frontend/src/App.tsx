@@ -181,6 +181,12 @@ const DocumentsPage = lazy(() =>
   })),
 );
 
+const ImagingPage = lazy(() =>
+  import("@/pages/imaging").then((module) => ({
+    default: module.ImagingPage,
+  })),
+);
+
 const FilesPage = lazy(() =>
   import("@/pages/files").then((module) => ({
     default: module.FilesPage,
@@ -646,6 +652,7 @@ const appRoutes = createRoutesFromElements(
         element={<StaffRouteRedirect to="/specializations" />}
       />
       <Route path="documents/:documentId" element={<DocumentsPage />} />
+      <Route path="imaging-studies" element={<ImagingPage />} />
       <Route path="files" element={<FilesPage />} />
       <Route path="specializations" element={<SpecializationsPage />} />
       <Route path="concierge" element={<StaffRouteRedirect to="/task-manager" />} />

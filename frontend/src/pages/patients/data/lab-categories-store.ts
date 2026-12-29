@@ -9,22 +9,26 @@ import {
   type LabCategoryDecisions,
   type LabCategoryId,
 } from "../model/lab-categories";
+import { labUnits, type LabUnits } from "../model/lab-units";
 import { labAliases, type LabAlias, type LabAliases } from "../model/lab-names";
 
 // The decisions hold for every patient, so the open screens share one copy: a
 // change in one card is a change in the table, the import and the directory.
 let current: LabCategoryDecisions = labCategoryDecisions([]);
 let currentAliases: LabAliases = labAliases([]);
+let currentUnits: LabUnits = labUnits([]);
 const listeners = new Set<() => void>();
 
 export interface LabDirectory {
   categories?: LabCategoryDecision[] | null;
   aliases?: LabAlias[] | null;
+  units?: { analyte_key: string; unit: string }[] | null;
 }
 
 export function receiveLabDirectory(directory: LabDirectory) {
   if (directory.categories) current = labCategoryDecisions(directory.categories);
   if (directory.aliases) currentAliases = labAliases(directory.aliases);
+  if (directory.units) currentUnits = labUnits(directory.units);
   for (const listener of listeners) listener();
 }
 
@@ -41,6 +45,20 @@ export function useLabCategories(): LabCategoryDecisions {
 
 export function useLabAliases(): LabAliases {
   return useSyncExternalStore(subscribe, () => currentAliases, () => currentAliases);
+}
+
+export function useLabUnits(): LabUnits {
+  return useSyncExternalStore(subscribe, () => currentUnits, () => currentUnits);
+}
+
+/** The unit an analyte is shown in from now on, in every card. `null`: as the documents print it. */
+export async function saveLabUnit(analyteName: string, unit: string | null) {
+  const directory = await apiFetch<LabDirectory>("/lab-analytes/unit", {
+    method: "PUT",
+    body: JSON.stringify({ analyte_name: analyteName, unit }),
+  });
+  clearApiCache("/patients");
+  receiveLabDirectory(directory);
 }
 
 async function changeLabNames(method: "POST" | "DELETE", body: object) {

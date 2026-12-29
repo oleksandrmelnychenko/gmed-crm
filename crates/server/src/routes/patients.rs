@@ -15,7 +15,7 @@ use axum::{
     extract::{Extension, Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
 };
 use chrono::Datelike;
 use gmed_domain::access::capabilities::Capability;
@@ -38,7 +38,9 @@ mod clinical_narrative;
 mod clinical_warnings;
 mod clinical_writes;
 mod documents_recheck;
+mod examination_types;
 mod lab_categories;
+mod lab_presentation;
 mod lab_results;
 mod lab_results_parsing;
 mod legal_portal;
@@ -61,6 +63,7 @@ use clinical_narrative::*;
 use clinical_warnings::*;
 use clinical_writes::*;
 use documents_recheck::*;
+use examination_types::*;
 use lab_categories::*;
 use lab_results::*;
 use lab_results_parsing::*;
@@ -153,9 +156,18 @@ pub fn router() -> Router<AppState> {
             get(list_patient_lab_results).post(create_patient_lab_result),
         )
         .route(
+            "/examination-types",
+            get(list_examination_types).post(create_examination_type),
+        )
+        .route(
+            "/examination-types/{id}",
+            put(update_examination_type).delete(delete_examination_type),
+        )
+        .route(
             "/lab-analytes",
             get(list_lab_analytes).put(set_lab_category),
         )
+        .route("/lab-analytes/unit", put(set_lab_unit))
         .route(
             "/lab-analytes/names",
             post(join_lab_analytes).delete(split_lab_analyte),

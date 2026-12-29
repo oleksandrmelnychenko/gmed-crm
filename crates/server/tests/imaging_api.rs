@@ -232,6 +232,39 @@ async fn imaging_is_stored_once_and_follows_the_clinical_record_access_rules() {
     assert_eq!(list["items"][0]["modalities"], json!(["CT"]));
     assert_eq!(list["items"][0]["patient_visible"], false);
 
+    // The list behind the menu item: patients with images, a search finds the others too.
+    let other_id = seed_patient(&pool, admin_id, &format!("{tag}-none")).await;
+    let ids = |body: &Value| -> Vec<String> {
+        body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (status, all) = send_json(&app, "GET", "/api/v1/imaging/patients", &ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert!(!ids(&all).contains(&other_id.to_string()), "{all}");
+    let number: String = sqlx::query_scalar("SELECT patient_id FROM patients WHERE id = $1")
+        .bind(other_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (status, found) = send_json(
+        &app,
+        "GET",
+        &format!("/api/v1/imaging/patients?search={number}"),
+        &ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert!(ids(&found).contains(&other_id.to_string()), "{found}");
+    let outsider = bearer(outsider_id, "patient_manager");
+    let (status, refused) =
+        send_json(&app, "GET", "/api/v1/imaging/patients", &outsider, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+
     let detail_path = format!("{base}/studies/{study_id}");
     let (status, detail) = send_json(&app, "GET", &detail_path, &ceo, None).await;
     assert_eq!(status, StatusCode::OK, "{detail}");

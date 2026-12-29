@@ -67,6 +67,11 @@ export function labAnalyteKey(name: string): string {
   return name.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+/** The same name whatever way it is printed: "Hb A1c", "HbA1c", "HbA1c:". Mirrors SQL `lab_analyte_loose_key`. */
+export function labLooseKey(name: string): string {
+  return name.toLowerCase().replace(/[\s.,;:()[\]{}"'`´_/\\*|=<>+√✓✔→–—-]+/g, "");
+}
+
 export function labCategoryDecisions(list: readonly LabCategoryDecision[] | null | undefined): LabCategoryDecisions {
   return new Map((list ?? [])
     .filter((entry) => Object.hasOwn(CATEGORIES, entry.category))
@@ -206,7 +211,7 @@ const SAME_SIZE: Record<string, string> = Object.fromEntries([
   ["nmol/l", "pmol/ml"],
   ["µmol/l", "nmol/ml"],
   ["miu/l", "µiu/ml", "mu/l", "µu/ml"],
-  ["iu/l", "miu/ml"],
+  ["u/l", "iu/l", "miu/ml", "mu/ml"],
   ["pg", "pg/ery"],
   ["mmol/mol", "mmol/molhb"],
 ].flatMap(([key, ...others]) => others.map((other) => [other, key])));
@@ -215,6 +220,8 @@ const SAME_SIZE: Record<string, string> = Object.fromEntries([
 export function labUnitKey(unit: string | null | undefined): string {
   let key = (unit ?? "").replace(/[\s.,×^*]/g, "").toLowerCase().replace(/\u03bc/g, "\u00b5").replace(/¹/g, "1").replace(/²/g, "2").replace(/³/g, "3").replace(/⁶/g, "6").replace(/⁹/g, "9");
   for (const [pattern, latin] of CYRILLIC_UNITS) key = key.replace(pattern, latin);
+  // Scans read the litre as a capital I, a one or a bar: "U/I" is "U/l".
+  key = key.replace(/\/[i1|]$/, "/l").replace(/^tsnd\//, "tsd/");
   key = key.replace(/^u(?=g|mol|l|ui|iu)/, "\u00b5").replace(/ui\//, "iu/").replace(/\/ul$/, "/\u00b5l");
   return SAME_SIZE[key] ?? key;
 }

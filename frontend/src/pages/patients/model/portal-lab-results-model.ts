@@ -1,7 +1,7 @@
 import { appDateKeyOf } from "@/lib/app-time-zone";
 import type { PortalLang } from "@/lib/portal-i18n";
 
-import { labCategoryOf, labUnitKey, type LabCategoryDecisions } from "./lab-categories";
+import { labCategoryOf, labLooseKey, labUnitKey, type LabCategoryDecisions } from "./lab-categories";
 
 export type PortalLabResult = {
   id: string;
@@ -252,7 +252,7 @@ export type PortalLabAnalyteSeries = {
 };
 
 export function analyteSeriesKey(analyteName: string, unit: string | null | undefined): string {
-  return `${analyteName.trim().toLocaleLowerCase()}::${labUnitKey(unit)}`;
+  return `${labLooseKey(analyteName) || analyteName.trim().toLocaleLowerCase()}::${labUnitKey(unit)}`;
 }
 
 /**

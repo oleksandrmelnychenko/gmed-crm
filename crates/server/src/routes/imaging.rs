@@ -102,6 +102,7 @@ pub fn router() -> Router<AppState> {
             "/patients/{patient_id}/imaging/studies/{study_id}/decompress",
             post(decompress_study),
         )
+        .route("/imaging/patients", get(list_imaging_patients))
         .route("/me/imaging/studies", get(list_portal))
         .route("/me/imaging/studies/{study_id}", get(detail_portal))
         .route("/imaging/instances/{instance_id}/file", get(instance_file))
@@ -1076,6 +1077,61 @@ struct ListQuery {
     /// The studies in the trash instead of the kept ones.
     #[serde(default)]
     trash: bool,
+}
+
+#[derive(Default, Deserialize)]
+struct ImagingPatientsQuery {
+    search: Option<String>,
+}
+
+/// The patients behind the images. A search also finds patients without images, so
+/// that a disc can be filed from here.
+async fn list_imaging_patients(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Query(query): Query<ImagingPatientsQuery>,
+) -> Result<Json<Value>, Response> {
+    auth.require_exact_role(&[Role::Ceo])?;
+    let search = query
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        });
+    let items: Vec<Value> = sqlx::query_scalar(
+        r#"SELECT jsonb_build_object(
+                      'id', p.id,
+                      'patient_id', p.patient_id,
+                      'name', btrim(concat_ws(' ', p.first_name, p.last_name)),
+                      'birth_date', p.birth_date,
+                      'study_count', images.studies,
+                      'last_study_date', images.latest)
+             FROM patients p
+             LEFT JOIN LATERAL (
+                 SELECT COUNT(*) AS studies,
+                        MAX(COALESCE(s.study_date, (s.created_at AT TIME ZONE 'Europe/Berlin')::date)) AS latest
+                 FROM imaging_studies s
+                 WHERE s.patient_id = p.id AND s.deleted_at IS NULL
+             ) images ON true
+            WHERE p.lifecycle_status <> 'deleted'
+              AND (images.studies > 0 OR $1::text IS NOT NULL)
+              AND ($1::text IS NULL
+                   OR concat_ws(' ', p.first_name, p.last_name, p.first_name, p.patient_id)
+                      ILIKE '%' || $1 || '%')
+            ORDER BY images.studies > 0 DESC, images.latest DESC NULLS LAST,
+                     p.last_name, p.first_name, p.id
+            LIMIT 200"#,
+    )
+    .bind(search)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| internal(error, "list patients with images"))?;
+    Ok(Json(json!({ "items": items })))
 }
 
 async fn list_staff(

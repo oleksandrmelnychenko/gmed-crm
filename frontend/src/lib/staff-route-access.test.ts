@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import appSource from "../App.tsx?raw";
+
 import {
   ALL_STAFF_ROLES,
   canAccessLeadPortalRoute,
@@ -323,6 +325,7 @@ describe("staff route access by capability", () => {
         "teamlead_interpreter",
         "interpreter",
       ],
+      "/imaging-studies": ["ceo"],
       "/files": [
         "ceo",
         "ceo_assistant",
@@ -366,7 +369,8 @@ describe("staff route access by capability", () => {
 
   it("derives navigation from the same rules", () => {
     const ceo = nav("ceo");
-    expect(ceo.indexOf("/files")).toBe(ceo.indexOf("/documents") + 1);
+    expect(ceo.indexOf("/imaging-studies")).toBe(ceo.indexOf("/documents") + 1);
+    expect(ceo.indexOf("/files")).toBe(ceo.indexOf("/imaging-studies") + 1);
 
     const concierge = nav("concierge");
     expect(concierge).toContain("/leads");
@@ -675,5 +679,13 @@ describe("translation glossary route access", () => {
     for (const role of ["billing", "sales", "concierge", "patient"] as const) {
       expect(canAccessStaffRoute(role, "/admin/translation-glossary"), role).toBe(false);
     }
+  });
+});
+
+describe("route addresses", () => {
+  it("gives every address to one page only", () => {
+    const paths = [...appSource.matchAll(/<Route\s+path="([^"]+)"/g)].map((match) => match[1]);
+    expect(paths.length).toBeGreaterThan(50);
+    expect(paths.filter((path, index) => paths.indexOf(path) !== index)).toEqual([]);
   });
 });

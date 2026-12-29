@@ -21,6 +21,8 @@ import { Banner, CountBadge, EmptyCell, PageHeader, TabLoader, TabShell, tokens 
 import { apiFetch, clearApiCache } from "@/lib/api";
 import { portalText, usePortalLang, type PortalLang } from "@/lib/portal-i18n";
 import { cn } from "@/lib/utils";
+import { formatLabReference, formatLabResult } from "./model/lab-format";
+import { inChosenUnit, labUnits, type LabUnits } from "./model/lab-units";
 import {
   analyteSeriesKey,
   buildLabAnalyteSeries,
@@ -47,6 +49,7 @@ import { PortalLabChart } from "./ui/portal-lab-chart";
 type ClinicalLabsPayload = {
   lab_results?: PortalLabResult[];
   lab_categories?: LabCategoryDecision[];
+  lab_units?: { analyte_key: string; unit: string }[];
 };
 
 const AUTO_COLLAPSE_THRESHOLD = 24;
@@ -235,7 +238,7 @@ const PortalLabMobileRow = memo(function PortalLabMobileRow({
             ) : null}
             {item.reference_text ? (
               <span className="font-mono tabular-nums">
-                {colReferenceLabel}: {item.reference_text}
+                {colReferenceLabel}: {formatLabReference(item.reference_text, portalLang)}
               </span>
             ) : null}
             {item.laboratory_name ? (
@@ -250,7 +253,7 @@ const PortalLabMobileRow = memo(function PortalLabMobileRow({
               labFlagClass(item.abnormal_flag),
             )}
           >
-            {item.result_text}
+            {formatLabResult(item, portalLang)}
             {item.unit ? ` ${item.unit}` : ""}
             {labFlagArrow(item.abnormal_flag)}
           </span>
@@ -330,12 +333,12 @@ const PortalLabDesktopRow = memo(function PortalLabDesktopRow({
             labFlagClass(item.abnormal_flag),
           )}
         >
-          {item.result_text}
+          {formatLabResult(item, portalLang)}
           {item.unit ? ` ${item.unit}` : ""}
           {labFlagArrow(item.abnormal_flag)}
         </td>
         <td className={cn(LAB_BODY_CELL_CLASS, "font-mono tabular-nums text-muted-foreground [overflow-wrap:anywhere]")}>
-          {item.reference_text?.trim() || "—"}
+          {formatLabReference(item.reference_text, portalLang) || "—"}
         </td>
         <td className={cn(LAB_BODY_CELL_CLASS, "whitespace-nowrap tabular-nums text-muted-foreground")}>
           {formatLabDate(item.measured_at)}
@@ -388,6 +391,7 @@ export function PatientLabResultsPage() {
 
   const [search, setSearch] = useState("");
   const [decisions, setDecisions] = useState<LabCategoryDecisions>(() => labCategoryDecisions([]));
+  const [units, setUnits] = useState<LabUnits>(() => labUnits([]));
   const [sortMode, setSortMode] = useState<LabSortMode>("category");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [abnormalOnly, setAbnormalOnly] = useState(false);
@@ -406,6 +410,7 @@ export function PatientLabResultsPage() {
         if (!cancelled) {
           setLabs(payload.lab_results ?? []);
           setDecisions(labCategoryDecisions(payload.lab_categories));
+          setUnits(labUnits(payload.lab_units));
           setError("");
         }
       })
@@ -422,7 +427,7 @@ export function PatientLabResultsPage() {
     };
   }, [copy.loadError, version]);
 
-  const allLabs = useMemo(() => labs ?? [], [labs]);
+  const allLabs = useMemo(() => (labs ?? []).map((item) => inChosenUnit(item, units)), [labs, units]);
 
   const allGroups = useMemo(
     () => buildLabCategoryGroups(allLabs, portalLang, decisions),
@@ -643,7 +648,7 @@ export function PatientLabResultsPage() {
       title={item.laboratory_name?.trim() || undefined}
       className={cn("font-mono font-semibold tabular-nums", labFlagClass(item.abnormal_flag))}
     >
-      {item.result_text}
+      {formatLabResult(item, portalLang)}
       {labFlagArrow(item.abnormal_flag)}
     </span>
   ) : <span className="text-muted-foreground">—</span>;
@@ -669,7 +674,7 @@ export function PatientLabResultsPage() {
                   </p>
                   {row.referenceText ? (
                     <p className="mt-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
-                      {copy.colReference}: {row.referenceText}
+                      {copy.colReference}: {formatLabReference(row.referenceText, portalLang)}
                     </p>
                   ) : null}
                 </div>
@@ -720,7 +725,7 @@ export function PatientLabResultsPage() {
                       {nameOf(row.analyteName)}
                       {row.unit ? <span className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground">{row.unit}</span> : null}
                     </th>
-                    <td className={cn(LAB_BODY_CELL_CLASS, "font-mono tabular-nums text-muted-foreground")}>{row.referenceText ?? "—"}</td>
+                    <td className={cn(LAB_BODY_CELL_CLASS, "font-mono tabular-nums text-muted-foreground")}>{formatLabReference(row.referenceText, portalLang) || "—"}</td>
                     {matrix.dates.map((date) => (
                       <td key={date} className={cn(LAB_BODY_CELL_CLASS, "whitespace-nowrap text-right")}>{matrixValue(row.cells.get(date))}</td>
                     ))}

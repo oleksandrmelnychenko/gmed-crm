@@ -419,6 +419,8 @@ def _normalized_lab_unit(value: str) -> str | None:
             "mmoll": "mmol/l",
             "u/i": "U/l",
             "u/": "U/l",
+            "tsnd/μl": "Tsd./μl",
+            "tsnd/µl": "Tsd./µl",
             "mu/l": "mU/l",
             "mu/i": "mU/l",
             "iu/": "IU/l",

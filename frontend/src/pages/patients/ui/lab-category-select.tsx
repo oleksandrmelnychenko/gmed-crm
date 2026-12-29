@@ -52,7 +52,7 @@ export function LabCategorySelect({ analyteName: documentName, unit, panel, disa
       className={cn("h-9 w-full min-w-0", className)}
       onChange={(event) => void change(event.target.value)}
     >
-      {known ? null : <option value="">{category.label ?? tx("Без категории", "Ohne Kategorie")}</option>}
+      {known ? null : <option value="">{tx("Без категории", "Ohne Kategorie")}</option>}
       {LAB_CATEGORY_IDS.map((key) => <option key={key} value={key}>{labCategoryName(key, lang)}</option>)}
     </NativeComboboxSelect>
   );

@@ -53,7 +53,7 @@ pub(super) async fn list_patient_lab_results(
         )
     })?;
     Ok(Json(
-        json!({ "items": items, "count": count, "categories": directory.0, "aliases": directory.1 }),
+        json!({ "items": items, "count": count, "categories": directory.categories, "aliases": directory.aliases, "units": directory.units }),
     ))
 }
 

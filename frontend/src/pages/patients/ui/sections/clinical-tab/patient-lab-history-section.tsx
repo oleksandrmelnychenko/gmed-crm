@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from "react";
-import { FlaskConical, Merge, Droplet } from "lucide-react";
+import { FlaskConical, Merge, Droplet, X } from "lucide-react";
 
 import { DataTable } from "@/components/data-table/data-table";
 import type { ColumnDef } from "@/components/data-table/types";
@@ -12,12 +12,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { toast } from "@/components/ui/toast";
 import { CountBadge } from "@/components/ui-shell";
 import { cn } from "@/lib/utils";
 import { formatAppDate } from "@/lib/app-time-zone";
+import { formatLabReference, formatLabResult } from "../../../model/lab-format";
 import { formatCount } from "@/lib/i18n/plural";
 import type { PatientLabResult } from "../../../model/detail-resource-types";
 import {
@@ -28,7 +30,9 @@ import {
 import { ClinicalRecordSource } from "../clinical-record-source";
 import { LabResultsPdfAction } from "../lab-results-pdf-action";
 
-import { useLabCategories } from "../../../data/lab-categories-store";
+import { saveLabUnit, splitLabAnalyte, useLabCategories, useLabUnits } from "../../../data/lab-categories-store";
+import { labAnalyteKey } from "../../../model/lab-categories";
+import { labUnitChoices } from "../../../model/lab-units";
 import { LabCategorySelect } from "../../lab-category-select";
 
 import { Field } from "./clinical-primitives";
@@ -108,7 +112,7 @@ function PatientLabHistoryTable({
                 && "text-rose-700",
             )}
           >
-            {row.result_text}
+            {formatLabResult(row, uiLang(tx))}
           </span>
         ),
       },
@@ -127,7 +131,7 @@ function PatientLabHistoryTable({
         cellClassName: "whitespace-normal",
         render: (row) => (
           <div className="min-w-0 space-y-1 text-muted-foreground">
-            <span className="block font-medium text-foreground/80">{row.reference_text || "—"}</span>
+            <span className="block font-medium text-foreground/80">{formatLabReference(row.reference_text, uiLang(tx)) || "—"}</span>
             {row.interpretation_note ? (
               <button
                 type="button"
@@ -230,6 +234,46 @@ function PatientLabHistoryTable({
   );
 }
 
+/** The unit an analyte is shown in, for all patients; its documents keep what they print. */
+function LabUnitSelect({ name, rows, chosen, tx }: {
+  name: string;
+  rows: readonly PatientLabResult[];
+  chosen: string | undefined;
+  tx: Bilingual;
+}) {
+  const [busy, setBusy] = useState(false);
+  const choices = labUnitChoices(name, [
+    chosen,
+    ...rows.filter((row) => labAnalyteKey(row.analyte_name) === labAnalyteKey(name)).map((row) => row.unit),
+  ]);
+  if (choices.length < 2 && !chosen) return null;
+  async function change(unit: string) {
+    setBusy(true);
+    try {
+      await saveLabUnit(name, unit || null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <span className="flex items-center gap-2">
+      {tx("Единица", "Einheit")}
+      <NativeComboboxSelect
+        value={chosen ?? ""}
+        disabled={busy}
+        aria-label={`${tx("Единица", "Einheit")}: ${name}`}
+        className="w-44 max-w-full px-2 font-medium md:h-7 md:rounded-md md:py-0 md:text-xs"
+        onChange={(event) => void change(event.target.value)}
+      >
+        <option value="">{tx("Как в документе", "Wie im Dokument")}</option>
+        {choices.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+      </NativeComboboxSelect>
+    </span>
+  );
+}
+
 export function PatientLabHistorySection({
   patientId,
   labResults,
@@ -260,9 +304,25 @@ export function PatientLabHistorySection({
   const [labResultEditor, setLabResultEditor] = useState<PatientLabResult | null>(null);
   const [labResultDeleteTarget, setLabResultDeleteTarget] = useState<PatientLabResult | null>(null);
   const [labMergeOpen, setLabMergeOpen] = useState(false);
+  const [selectedRows, setSelectedRows] = useState<ReadonlyMap<string, string>>(new Map());
+  const selectedNames = [...new Set(selectedRows.values())];
+  const [splitting, setSplitting] = useState(false);
+
+  async function splitName(name: string) {
+    setSplitting(true);
+    try {
+      await splitLabAnalyte(name);
+      onReload();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"));
+    } finally {
+      setSplitting(false);
+    }
+  }
   const [search, setSearch] = useState("");
   const [abnormalOnly, setAbnormalOnly] = useState(false);
   const decisions = useLabCategories();
+  const units = useLabUnits();
   const [category, setCategory] = useState<string | null>(null);
   const [closedPanels, setClosedPanels] = useState<ReadonlySet<string>>(new Set());
 
@@ -276,7 +336,7 @@ export function PatientLabHistorySection({
   );
 
   const matrix = useMemo(() => {
-    const whole = buildLabMatrix(filteredLabResults, uiLang(tx), decisions);
+    const whole = buildLabMatrix(filteredLabResults, uiLang(tx), decisions, units);
     const query = search.trim().toLocaleLowerCase();
     if (!query && !abnormalOnly && !category) return whole;
     const panels = whole.panels
@@ -288,10 +348,10 @@ export function PatientLabHistorySection({
       }))
       .filter((panel) => panel.rows.length > 0);
     return { ...whole, panels, rowCount: panels.reduce((sum, panel) => sum + panel.rows.length, 0) };
-  }, [abnormalOnly, category, decisions, filteredLabResults, search, tx]);
+  }, [abnormalOnly, category, decisions, filteredLabResults, search, tx, units]);
   const categories = useMemo(
-    () => buildLabMatrix(filteredLabResults, uiLang(tx), decisions).panels,
-    [decisions, filteredLabResults, tx],
+    () => buildLabMatrix(filteredLabResults, uiLang(tx), decisions, units).panels,
+    [decisions, filteredLabResults, tx, units],
   );
   const mergeGroups = useMemo(() => groupPatientLabResults(labResults).map(({ name, rows }) => ({
     name,
@@ -317,6 +377,13 @@ export function PatientLabHistorySection({
   }
 
   if (!canManage && labResults.length === 0) return null;
+
+  /** What the documents call this analyte besides its name here. */
+  const joinedNames = (rows: readonly PatientLabResult[]) => [...new Set(
+    rows
+      .filter((row) => row.document_analyte_name && labAnalyteKey(row.document_analyte_name) !== labAnalyteKey(row.analyte_name))
+      .map((row) => String(row.document_analyte_name).trim()),
+  )];
 
   return (
     <>
@@ -449,6 +516,20 @@ export function PatientLabHistorySection({
           </div>
         ) : null}
 
+        {canManage && selectedRows.size > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border/50 bg-primary/5 px-3 py-2 text-sm" data-testid="lab-selection">
+            <span className="font-semibold text-foreground">{tx("Выбрано", "Ausgewählt")}: {selectedRows.size}</span>
+            <span className="min-w-0 flex-1 basis-40 truncate text-muted-foreground" title={selectedNames.join(" · ")}>{selectedNames.join(" · ")}</span>
+            <Button type="button" size="sm" className="h-8 gap-1.5 rounded-lg" disabled={selectedNames.length < 2} onClick={() => setLabMergeOpen(true)}>
+              <Merge className="size-3.5" />
+              {tx("Объединить", "Zusammenführen")}
+            </Button>
+            <Button type="button" size="sm" variant="outline" className="h-8 rounded-lg" onClick={() => setSelectedRows(new Map())}>
+              {tx("Снять выбор", "Auswahl aufheben")}
+            </Button>
+          </div>
+        ) : null}
+
         {matrix.rowCount === 0 ? (
           <div className="m-3 rounded-xl border border-dashed border-border/60 bg-muted/25 px-4 py-6 text-sm text-muted-foreground">
             {labResults.length === 0
@@ -461,12 +542,34 @@ export function PatientLabHistorySection({
             tx={tx}
             closedPanels={closedPanels}
             onClosedPanelsChange={setClosedPanels}
+            selected={canManage ? new Set(selectedRows.keys()) : undefined}
+            onToggleSelected={(row) => setSelectedRows((current) => {
+              const next = new Map(current);
+              if (!next.delete(row.key)) next.set(row.key, row.name);
+              return next;
+            })}
             renderDetails={(row) => (
               <>
               {canManage ? (
                 <div className="flex flex-wrap items-center gap-2 px-1.5 pt-1 pb-2 text-xs font-semibold text-muted-foreground">
                   {tx("Категория", "Kategorie")}
                   <LabCategorySelect analyteName={row.latest.analyte_name} unit={row.latest.unit} panel={row.latest.panel} className="w-56 max-w-full px-2 font-medium md:h-7 md:rounded-md md:py-0 md:text-xs" />
+                  <LabUnitSelect name={row.latest.analyte_name} rows={labResults} chosen={units.get(labAnalyteKey(row.latest.analyte_name))} tx={tx} />
+                  {joinedNames(row.results).map((name) => (
+                    <span key={name} className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-card py-0.5 pr-1 pl-2 font-normal text-foreground">
+                      {name}
+                      <button
+                        type="button"
+                        disabled={splitting}
+                        className="rounded-full p-0.5 text-muted-foreground hover:text-destructive"
+                        aria-label={`${tx("Отделить", "Trennen")}: ${name}`}
+                        title={tx("Отделить", "Trennen")}
+                        onClick={() => void splitName(name)}
+                      >
+                        <X className="size-3" aria-hidden="true" />
+                      </button>
+                    </span>
+                  ))}
                 </div>
               ) : null}
               <PatientLabHistoryTable
@@ -509,7 +612,11 @@ export function PatientLabHistorySection({
                 groups={mergeGroups}
                 open={labMergeOpen}
                 onOpenChange={setLabMergeOpen}
-                onMerged={onReload}
+                initialNames={selectedNames}
+                onMerged={() => {
+                  setSelectedRows(new Map());
+                  onReload();
+                }}
               />
             </Suspense>
           ) : null}

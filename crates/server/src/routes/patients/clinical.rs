@@ -673,7 +673,7 @@ pub(super) async fn get_patient_clinical(
     })?;
 
     let exam_rows = sqlx::query(
-        r#"SELECT e.id, e.case_id, e.kind, e.title, e.performed_on, e.status, e.result, e.note, e.red_flags,
+        r#"SELECT e.id, e.case_id, e.kind, kind.name_de AS kind_name_de, kind.name_ru AS kind_name_ru, e.title, e.performed_on, e.status, e.result, e.note, e.red_flags,
                   e.source_document_id, e.source_import_id, e.source_candidate_id,
                   COALESCE(ed.original_filename, ed.auto_name) AS source_document_name,
                   e.provider_id, p.name AS provider_name,
@@ -681,6 +681,7 @@ pub(super) async fn get_patient_clinical(
                   COALESCE(es.specialization_ids, ARRAY[]::uuid[]) AS specialization_ids,
                   COALESCE(es.specializations, '[]'::jsonb) AS specializations
            FROM patient_examinations e
+           LEFT JOIN ref_examination_types kind ON kind.id = e.kind
            LEFT JOIN providers p ON p.id = e.provider_id
            LEFT JOIN provider_doctors dr ON dr.id = e.doctor_id
            LEFT JOIN documents ed ON ed.id = e.source_document_id
@@ -821,6 +822,8 @@ pub(super) async fn get_patient_clinical(
                 "id": row.get::<Uuid, _>("id"),
                 "case_id": row.get::<Option<Uuid>, _>("case_id"),
                 "kind": row.get::<Option<String>, _>("kind"),
+                "kind_name_de": row.get::<Option<String>, _>("kind_name_de"),
+                "kind_name_ru": row.get::<Option<String>, _>("kind_name_ru"),
                 "title": row.get::<String, _>("title"),
                 "performed_on": row.get::<Option<String>, _>("performed_on"),
                 "status": row.get::<String, _>("status"),

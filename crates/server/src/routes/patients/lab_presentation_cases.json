@@ -1,0 +1,4391 @@
+{
+ "categories": [
+  [
+   "1 Cholesterin, Gesamt",
+   "mg/dl",
+   "Eiweiß-Elektrophorese",
+   "lipids"
+  ],
+  [
+   "25-OH-Vitamin D",
+   "ng/ml",
+   "Labor",
+   "vitamins"
+  ],
+  [
+   "25-OH-Vitamin D",
+   "ng/ml",
+   "Sonstiges",
+   "vitamins"
+  ],
+  [
+   "AP (Alkalische Phosphatase)",
+   "U/l",
+   "Eiweiß-Elektrophorese",
+   "liver"
+  ],
+  [
+   "AP (Alkalische Phosphatase)",
+   "U/l",
+   "Labor",
+   "liver"
+  ],
+  [
+   "AP (Alkalische Phosphatase)",
+   "U/l",
+   "√",
+   "liver"
+  ],
+  [
+   "Active Vitamin B12",
+   "pmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "vitamins"
+  ],
+  [
+   "Ak g. Gewebstransglutaminase I",
+   "U/ml",
+   "Labor",
+   "antibodies"
+  ],
+  [
+   "Ak g. Gliadin (GAF-3X, IgA EIA)",
+   "U/ml",
+   "Labor",
+   "antibodies"
+  ],
+  [
+   "Ak g. Gliadin (GAF-3X, IgG EIA)",
+   "U/m",
+   "Labor",
+   "antibodies"
+  ],
+  [
+   "Alanine AminoTransferase ALT",
+   "U/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "liver"
+  ],
+  [
+   "Alanine AminoTransferase ALT",
+   "U/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "liver"
+  ],
+  [
+   "Albumin",
+   "%",
+   "Labor",
+   "protein"
+  ],
+  [
+   "Albumin",
+   "g/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "protein"
+  ],
+  [
+   "Albumin",
+   "g/l",
+   "Labor",
+   "protein"
+  ],
+  [
+   "Albumin",
+   "μmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "protein"
+  ],
+  [
+   "Alkaline Phosphatase ALP",
+   "U/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "liver"
+  ],
+  [
+   "Alkaline Phosphatase ALP",
+   "U/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "liver"
+  ],
+  [
+   "Anti-HCV",
+   "",
+   "Инфекции",
+   "infection"
+  ],
+  [
+   "Apolipoprotein A1",
+   "g/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Apolipoprotein B",
+   "g/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Apolipoprotein ratio",
+   "",
+   "Ultimate Longevity Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "BNP",
+   "pg/mL",
+   "Eigenlabor Herzparameter",
+   "heart"
+  ],
+  [
+   "BNP",
+   "pg/mL",
+   "Labor",
+   "heart"
+  ],
+  [
+   "Basophile",
+   "%",
+   "GROSSES BLUTBILD",
+   "diffRelative"
+  ],
+  [
+   "Basophils (BAS #)",
+   "10^9/L",
+   "Full Blood Count - Venous",
+   "diffAbsolute"
+  ],
+  [
+   "Basophils (BAS %)",
+   "%",
+   "Full Blood Count - Venous",
+   "diffRelative"
+  ],
+  [
+   "Bilirubin",
+   "mg/dl",
+   "Hämatologie",
+   "liver"
+  ],
+  [
+   "Bilirubin",
+   "mg/dl",
+   "Klinische Chemie",
+   "liver"
+  ],
+  [
+   "Bilirubin",
+   "mg/dl",
+   "Labor",
+   "liver"
+  ],
+  [
+   "Bilirubin Total",
+   "μmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "liver"
+  ],
+  [
+   "Bilirubin total",
+   "μmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "liver"
+  ],
+  [
+   "Blutzucker (basal)",
+   "mg/dl",
+   "Klinische Chemie",
+   "diabetes"
+  ],
+  [
+   "C-Reactive Protein CRP",
+   "mg/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "inflammation"
+  ],
+  [
+   "C-Reactive Protein CRP",
+   "mg/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "inflammation"
+  ],
+  [
+   "CEA",
+   "",
+   "Labor",
+   "tumour"
+  ],
+  [
+   "CEA",
+   "",
+   "Sonstiges",
+   "tumour"
+  ],
+  [
+   "CHE (Cholinesterase)",
+   "U/l",
+   "Eiweiß-Elektrophorese",
+   "liver"
+  ],
+  [
+   "CHE (Cholinesterase)",
+   "U/l",
+   "Labor",
+   "liver"
+  ],
+  [
+   "CHE (Cholinesterase)",
+   "U/l",
+   "√",
+   "liver"
+  ],
+  [
+   "CK (Creatinkinase)",
+   "U/l",
+   "Eiweiß-Elektrophorese",
+   "heart"
+  ],
+  [
+   "CK (Creatinkinase)",
+   "U/l",
+   "Labor",
+   "heart"
+  ],
+  [
+   "CK-MB",
+   "ng/mL",
+   "Eigenlabor Herzparameter",
+   "heart"
+  ],
+  [
+   "CK-MB",
+   "ng/mL",
+   "Labor",
+   "heart"
+  ],
+  [
+   "CRP hs",
+   "mg/l",
+   "Labor",
+   "inflammation"
+  ],
+  [
+   "Calcium",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "electrolytes"
+  ],
+  [
+   "Calcium",
+   "mmol/l",
+   "Hämatologie",
+   "electrolytes"
+  ],
+  [
+   "Calcium",
+   "mmol/l",
+   "Labor",
+   "electrolytes"
+  ],
+  [
+   "Chloride",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "electrolytes"
+  ],
+  [
+   "Cholesterin gesamt",
+   "mg/dl",
+   "Липидный профиль",
+   "lipids"
+  ],
+  [
+   "Cholesterin, Gesamt",
+   "mg/dl",
+   "Eiweiß-Elektrophorese",
+   "lipids"
+  ],
+  [
+   "Cholesterin, Gesamt",
+   "mg/dl",
+   "Labor",
+   "lipids"
+  ],
+  [
+   "Cholesterol",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Cholesterol",
+   "mmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Corrected Calcium",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "electrolytes"
+  ],
+  [
+   "Cortisol",
+   "nmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Cortisol",
+   "μg/dL",
+   "Ultimate Performance Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Creatinine",
+   "umol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "kidney"
+  ],
+  [
+   "Creatinine",
+   "umol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "kidney"
+  ],
+  [
+   "Cystatin C",
+   "mg/l",
+   "Labor",
+   "kidney"
+  ],
+  [
+   "D-Dimer",
+   "ng/mL",
+   "Eigenlabor Herzparameter",
+   "clotting"
+  ],
+  [
+   "D-Dimer",
+   "ng/mL",
+   "Labor",
+   "clotting"
+  ],
+  [
+   "D-димер",
+   "mg/l FEU",
+   "Коагулограмма",
+   "clotting"
+  ],
+  [
+   "DHEA",
+   "umol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "DHEA",
+   "μg/dL",
+   "Ultimate Performance Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "DHEA (Dehydroepiandrosteron",
+   "mg/l",
+   "Labor",
+   "hormones"
+  ],
+  [
+   "Diamino-Oxidase (DAO)",
+   "U/ml",
+   "Labor",
+   null
+  ],
+  [
+   "Eisen",
+   "μg/dl",
+   "Hämatologie",
+   "iron"
+  ],
+  [
+   "Eisen",
+   "μg/dl",
+   "Labor",
+   "iron"
+  ],
+  [
+   "Eiweiß, Gesamt",
+   "g/l",
+   "Hämatologie",
+   "protein"
+  ],
+  [
+   "Eiweiß, Gesamt",
+   "g/l",
+   "Labor",
+   "protein"
+  ],
+  [
+   "Eosinophile",
+   "%",
+   "GROSSES BLUTBILD",
+   "diffRelative"
+  ],
+  [
+   "Eosinophils (EOS #)",
+   "10^9/L",
+   "Full Blood Count - Venous",
+   "diffAbsolute"
+  ],
+  [
+   "Eosinophils (EOS %)",
+   "%",
+   "Full Blood Count - Venous",
+   "diffRelative"
+  ],
+  [
+   "Erythrocytes (RBC)",
+   "10^12/L",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Erythrozyten",
+   "/pl",
+   "GROSSES BLUTBILD",
+   "blood"
+  ],
+  [
+   "Erythrozyten",
+   "Mio./μl",
+   "Blutbild",
+   "blood"
+  ],
+  [
+   "Erythrozyten",
+   "Mio./μl",
+   "Labor",
+   "blood"
+  ],
+  [
+   "Erythrozytenverteilungsbreite",
+   "%",
+   "Labor",
+   "blood"
+  ],
+  [
+   "Erythrozytenverteilungsbreite",
+   "%",
+   "Sonstiges",
+   "blood"
+  ],
+  [
+   "FAI",
+   "",
+   "Labor",
+   "hormones"
+  ],
+  [
+   "FPSA",
+   "ng/ml",
+   "Labor",
+   "tumour"
+  ],
+  [
+   "FPSA",
+   "ng/ml",
+   "Sonstiges",
+   "tumour"
+  ],
+  [
+   "FSH",
+   "mIU/mL",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "FSH",
+   "mIU/mL",
+   "Ultimate Performance Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "FT3",
+   "pmol/l",
+   "Labor",
+   "thyroid"
+  ],
+  [
+   "FT3",
+   "pmol/l",
+   "Schilddrüse",
+   "thyroid"
+  ],
+  [
+   "FT4",
+   "pmol/l",
+   "Labor",
+   "thyroid"
+  ],
+  [
+   "FT4",
+   "pmol/l",
+   "Schilddrüse",
+   "thyroid"
+  ],
+  [
+   "Ferritin",
+   "ng/mL",
+   "Ultimate Performance Blood Test (Venous)",
+   "iron"
+  ],
+  [
+   "Ferritin",
+   "ng/ml",
+   "Labor",
+   "iron"
+  ],
+  [
+   "Ferritin",
+   "ng/ml",
+   "Sonstiges",
+   "iron"
+  ],
+  [
+   "Ferritin",
+   "ug/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "iron"
+  ],
+  [
+   "Folic Acid",
+   "ng/mL",
+   "Ultimate Performance Blood Test (Venous)",
+   "vitamins"
+  ],
+  [
+   "Folic Acid",
+   "ug/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "vitamins"
+  ],
+  [
+   "Folsäure",
+   "ng/ml",
+   "Labor",
+   "vitamins"
+  ],
+  [
+   "Free Androgen Index - FAI",
+   "%",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Free Androgen Index - FAI",
+   "%",
+   "Ultimate Performance Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Free T3",
+   "pg/ml",
+   "Ultimate Performance Blood Test (Venous)",
+   "thyroid"
+  ],
+  [
+   "Free T3",
+   "pmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "thyroid"
+  ],
+  [
+   "Free T4",
+   "ng/dL",
+   "Ultimate Performance Blood Test (Venous)",
+   "thyroid"
+  ],
+  [
+   "Free T4",
+   "pmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "thyroid"
+  ],
+  [
+   "Free Testosterone % Calculation",
+   "%",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Free Testosterone Calculation (IM)",
+   "pmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "GFR (CKD-EPI, Levey 2009)",
+   "ml/min",
+   "Klinische Chemie",
+   "kidney"
+  ],
+  [
+   "GFR (CKD-EPI-Formel)",
+   "ml/min/1.73m2",
+   "Hämatologie",
+   "kidney"
+  ],
+  [
+   "GFR (CKD-EPI-Formel)",
+   "ml/min/1.73m2",
+   "Labor",
+   "kidney"
+  ],
+  [
+   "GFR (MDRD, Levey 2005)",
+   "ml/min",
+   "Klinische Chemie",
+   "kidney"
+  ],
+  [
+   "GGT",
+   "U/I",
+   "Klinische Chemie",
+   "liver"
+  ],
+  [
+   "GOT (ASAT)",
+   "U/l",
+   "Eiweiß-Elektrophorese",
+   "liver"
+  ],
+  [
+   "GOT (ASAT)",
+   "U/l",
+   "Labor",
+   "liver"
+  ],
+  [
+   "GOT (AST)",
+   "U/I",
+   "Klinische Chemie",
+   "liver"
+  ],
+  [
+   "GPT (ALAT)",
+   "U/l",
+   "Eiweiß-Elektrophorese",
+   "liver"
+  ],
+  [
+   "GPT (ALAT)",
+   "U/l",
+   "Labor",
+   "liver"
+  ],
+  [
+   "GPT (ALT)",
+   "U/I",
+   "Klinische Chemie",
+   "liver"
+  ],
+  [
+   "Gamma-Glutamyltransferase GGT",
+   "U/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "liver"
+  ],
+  [
+   "Gamma-Glutamyltransferase GGT",
+   "U/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "liver"
+  ],
+  [
+   "Globulin Calculation",
+   "g/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "protein"
+  ],
+  [
+   "Globulin Calculation",
+   "g/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "protein"
+  ],
+  [
+   "Glucose venös (Plasma)",
+   "mg/dl",
+   "Diabetologie",
+   "diabetes"
+  ],
+  [
+   "Glucose venös (Plasma)",
+   "mg/dl",
+   "Labor",
+   "diabetes"
+  ],
+  [
+   "Glukose (nüchtern)",
+   "mg/dl",
+   "Биохимия",
+   "diabetes"
+  ],
+  [
+   "HBE (MCH)",
+   "pg",
+   "GROSSES BLUTBILD",
+   "blood"
+  ],
+  [
+   "HBsAg",
+   "",
+   "Инфекции",
+   "infection"
+  ],
+  [
+   "HDL",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "HDL",
+   "mmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "HDL-Cholesterin",
+   "mg/dl",
+   "Eiweiß-Elektrophorese",
+   "lipids"
+  ],
+  [
+   "HDL-Cholesterin",
+   "mg/dl",
+   "Labor",
+   "lipids"
+  ],
+  [
+   "Haematocrit (HCT)",
+   "L/L",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Haemoglobin (HGB)",
+   "g/L",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Harnstoff",
+   "mg/dl",
+   "Hämatologie",
+   "kidney"
+  ],
+  [
+   "Harnstoff",
+   "mg/dl",
+   "Labor",
+   "kidney"
+  ],
+  [
+   "Harnsäure",
+   "mg/dl",
+   "Hämatologie",
+   "kidney"
+  ],
+  [
+   "Harnsäure",
+   "mg/dl",
+   "Labor",
+   "kidney"
+  ],
+  [
+   "Hb A1c",
+   "%",
+   "Klinische Chemie",
+   "diabetes"
+  ],
+  [
+   "Hb A1c (absolut)",
+   "mmol/mol Hb",
+   "Klinische Chemie",
+   "diabetes"
+  ],
+  [
+   "HbA1c",
+   "%",
+   "Биохимия",
+   "diabetes"
+  ],
+  [
+   "HbA1c",
+   "mmol/mol",
+   "Ultimate Longevity Blood Test (Venous)",
+   "diabetes"
+  ],
+  [
+   "HbA1c %",
+   "%",
+   "Ultimate Longevity Blood Test (Venous)",
+   "diabetes"
+  ],
+  [
+   "HbA1c %",
+   "%",
+   "Ultimate Performance Blood Test (Venous)",
+   "diabetes"
+  ],
+  [
+   "HbA1c (IFCC)",
+   "mmol/mol Hb",
+   "Labor",
+   "diabetes"
+  ],
+  [
+   "HbA1c (IFCC)",
+   "mmol/mol Hb",
+   "Sonstiges",
+   "diabetes"
+  ],
+  [
+   "HbA1c (NGSP)",
+   "%",
+   "Eiweiß-Elektrophorese",
+   "diabetes"
+  ],
+  [
+   "HbA1c (NGSP)",
+   "%",
+   "Labor",
+   "diabetes"
+  ],
+  [
+   "Helicobacter pylori (антиген в кале)",
+   "",
+   "Инфекции",
+   "infection"
+  ],
+  [
+   "Homocystein",
+   "μmol/L",
+   "Labor",
+   "heart"
+  ],
+  [
+   "Homocysteine",
+   "μmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "heart"
+  ],
+  [
+   "Hämatokrit",
+   "%",
+   "Blutbild",
+   "blood"
+  ],
+  [
+   "Hämatokrit",
+   "%",
+   "GROSSES BLUTBILD",
+   "blood"
+  ],
+  [
+   "Hämatokrit",
+   "%",
+   "Labor",
+   "blood"
+  ],
+  [
+   "Hämoglobin",
+   "g/dl",
+   "Blutbild",
+   "blood"
+  ],
+  [
+   "Hämoglobin",
+   "g/dl",
+   "GROSSES BLUTBILD",
+   "blood"
+  ],
+  [
+   "Hämoglobin",
+   "g/dl",
+   "Labor",
+   "blood"
+  ],
+  [
+   "Hämoglobin",
+   "g/dl",
+   "Общий анализ крови",
+   "blood"
+  ],
+  [
+   "INR (internat. normal. ratio)",
+   "",
+   "Gerinnung",
+   "clotting"
+  ],
+  [
+   "INR (internat. normal. ratio)",
+   "",
+   "Labor",
+   "clotting"
+  ],
+  [
+   "Immunglobulin A",
+   "g/l",
+   "Eiweiß-Elektrophorese",
+   "antibodies"
+  ],
+  [
+   "Immunglobulin A",
+   "g/l",
+   "Labor",
+   "antibodies"
+  ],
+  [
+   "Immunglobulin A",
+   "g/l",
+   "√",
+   "antibodies"
+  ],
+  [
+   "Immunglobulin G",
+   "g/l",
+   "Eiweiß-Elektrophorese",
+   "antibodies"
+  ],
+  [
+   "Immunglobulin G",
+   "g/l",
+   "Labor",
+   "antibodies"
+  ],
+  [
+   "Immunglobulin G",
+   "g/l",
+   "√",
+   "antibodies"
+  ],
+  [
+   "Immunglobulin M",
+   "g/l",
+   "Eiweiß-Elektrophorese",
+   "antibodies"
+  ],
+  [
+   "Immunglobulin M",
+   "g/l",
+   "Labor",
+   "antibodies"
+  ],
+  [
+   "Immunglobulin M",
+   "g/l",
+   "√",
+   "antibodies"
+  ],
+  [
+   "Interleukin 6",
+   "ng/l",
+   "Sonstiges",
+   "inflammation"
+  ],
+  [
+   "Kalium",
+   "mmol/l",
+   "Hämatologie",
+   "electrolytes"
+  ],
+  [
+   "Kalium",
+   "mmol/l",
+   "Klinische Chemie",
+   "electrolytes"
+  ],
+  [
+   "Kalium",
+   "mmol/l",
+   "Labor",
+   "electrolytes"
+  ],
+  [
+   "Kreatinin",
+   "mg/dl",
+   "Hämatologie",
+   "kidney"
+  ],
+  [
+   "Kreatinin",
+   "mg/dl",
+   "Labor",
+   "kidney"
+  ],
+  [
+   "Kreatinin (S)",
+   "mg/dl",
+   "Klinische Chemie",
+   "kidney"
+  ],
+  [
+   "LDH (Lactat-Dehydrogenase)",
+   "U/l",
+   "Eiweiß-Elektrophorese",
+   "liver"
+  ],
+  [
+   "LDH (Lactat-Dehydrogenase)",
+   "U/l",
+   "Labor",
+   "liver"
+  ],
+  [
+   "LDH (Lactat-Dehydrogenase)",
+   "U/l",
+   "√",
+   "liver"
+  ],
+  [
+   "LDL-Cholesterin",
+   "",
+   "Eiweiß-Elektrophorese",
+   "lipids"
+  ],
+  [
+   "LDL-Cholesterin",
+   "",
+   "Labor",
+   "lipids"
+  ],
+  [
+   "Leukocytes (WBC)",
+   "10^9/L",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Leukozyten",
+   "/nl",
+   "GROSSES BLUTBILD",
+   "blood"
+  ],
+  [
+   "Leukozyten",
+   "Tsd./μl",
+   "Blutbild",
+   "blood"
+  ],
+  [
+   "Leukozyten",
+   "Tsd./μl",
+   "Labor",
+   "blood"
+  ],
+  [
+   "Lipase",
+   "U/I",
+   "Klinische Chemie",
+   "pancreas"
+  ],
+  [
+   "Lipase",
+   "U/l",
+   "Sonstiges",
+   "pancreas"
+  ],
+  [
+   "Lipoprotein (A)",
+   "g/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Low Density Lipoproteins",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Low Density Lipoproteins",
+   "mmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Lp (a)",
+   "nmol/l",
+   "Hormone",
+   "lipids"
+  ],
+  [
+   "Luteinizing Hormone",
+   "mIU/ml",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Luteinizing Hormone",
+   "mIU/ml",
+   "Ultimate Performance Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Lymphocyte (LYM #)",
+   "10^9/L",
+   "Full Blood Count - Venous",
+   "diffAbsolute"
+  ],
+  [
+   "Lymphocyte (LYM %)",
+   "%",
+   "Full Blood Count - Venous",
+   "diffRelative"
+  ],
+  [
+   "Lymphozyten",
+   "%",
+   "Blutbild",
+   "diffRelative"
+  ],
+  [
+   "Lymphozyten",
+   "%",
+   "GROSSES BLUTBILD",
+   "diffRelative"
+  ],
+  [
+   "Lymphozyten",
+   "%",
+   "Labor",
+   "diffRelative"
+  ],
+  [
+   "Lymphozyten",
+   "Tsd./μl",
+   "Blutbild",
+   "diffAbsolute"
+  ],
+  [
+   "Lymphozyten",
+   "Tsd./μl",
+   "Differential Blutbild absolut",
+   "diffAbsolute"
+  ],
+  [
+   "Lymphozyten",
+   "Tsd./μl",
+   "Labor",
+   "diffAbsolute"
+  ],
+  [
+   "MCH (HbE)",
+   "pg/Ery",
+   "Blutbild",
+   "blood"
+  ],
+  [
+   "MCH (HbE)",
+   "pg/Ery",
+   "Labor",
+   "blood"
+  ],
+  [
+   "MCHC",
+   "g/dl",
+   "Blutbild",
+   "blood"
+  ],
+  [
+   "MCHC",
+   "g/dl",
+   "GROSSES BLUTBILD",
+   "blood"
+  ],
+  [
+   "MCHC",
+   "g/dl",
+   "Labor",
+   "blood"
+  ],
+  [
+   "MCV",
+   "fl",
+   "Blutbild",
+   "blood"
+  ],
+  [
+   "MCV",
+   "fl",
+   "GROSSES BLUTBILD",
+   "blood"
+  ],
+  [
+   "MCV",
+   "fl",
+   "Labor",
+   "blood"
+  ],
+  [
+   "MCV",
+   "fl",
+   "Общий анализ крови",
+   "blood"
+  ],
+  [
+   "Magnesium",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "electrolytes"
+  ],
+  [
+   "Magnesium",
+   "mmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "electrolytes"
+  ],
+  [
+   "Magnesium",
+   "mmol/l",
+   "Hämatologie",
+   "electrolytes"
+  ],
+  [
+   "Magnesium",
+   "mmol/l",
+   "Labor",
+   "electrolytes"
+  ],
+  [
+   "Magnesium intraerythrozytär",
+   "mmol/l",
+   "Labor",
+   "electrolytes"
+  ],
+  [
+   "Mean Corpuscular Haemoglobin (MCH)",
+   "pg",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Mean Corpuscular Haemoglobin Concentration (MCHC)",
+   "g/L",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Mean Corpuscular Volume (MCV)",
+   "fL",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Mean Platelet Volume (MPV)",
+   "fL",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Monocyte (MON #)",
+   "10^9/L",
+   "Full Blood Count - Venous",
+   "diffAbsolute"
+  ],
+  [
+   "Monocyte (MON %)",
+   "%",
+   "Full Blood Count - Venous",
+   "diffRelative"
+  ],
+  [
+   "Monozyten",
+   "%",
+   "Differential Blutbild absolut",
+   "diffRelative"
+  ],
+  [
+   "Monozyten",
+   "%",
+   "Differenzial Blutbild relativ",
+   "diffRelative"
+  ],
+  [
+   "Monozyten",
+   "%",
+   "GROSSES BLUTBILD",
+   "diffRelative"
+  ],
+  [
+   "Monozyten",
+   "%",
+   "Labor",
+   "diffRelative"
+  ],
+  [
+   "Monozyten",
+   "Tsd./μl",
+   "Differential Blutbild absolut",
+   "diffAbsolute"
+  ],
+  [
+   "Monozyten",
+   "Tsd./μl",
+   "Labor",
+   "diffAbsolute"
+  ],
+  [
+   "Myoglobin",
+   "ng/mL",
+   "Eigenlabor Herzparameter",
+   "heart"
+  ],
+  [
+   "Myoglobin",
+   "ng/mL",
+   "Labor",
+   "heart"
+  ],
+  [
+   "Natrium",
+   "mmol/l",
+   "Hämatologie",
+   "electrolytes"
+  ],
+  [
+   "Natrium",
+   "mmol/l",
+   "Klinische Chemie",
+   "electrolytes"
+  ],
+  [
+   "Natrium",
+   "mmol/l",
+   "Labor",
+   "electrolytes"
+  ],
+  [
+   "Neutrophil (NEU #)",
+   "10^9/L",
+   "Full Blood Count - Venous",
+   "diffAbsolute"
+  ],
+  [
+   "Neutrophil (NEU %)",
+   "%",
+   "Full Blood Count - Venous",
+   "diffRelative"
+  ],
+  [
+   "Non HDL Cholesterol Calculation",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Non HDL Cholesterol Calculation",
+   "mmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Non HDL-Cholesterin",
+   "",
+   "Labor",
+   "lipids"
+  ],
+  [
+   "Oestradiol",
+   "pmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Oestradiol",
+   "pmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "PTT (part. Thromboplastinzeit)",
+   "sec",
+   "Gerinnung",
+   "clotting"
+  ],
+  [
+   "PTT (part. Thromboplastinzeit)",
+   "sec",
+   "Labor",
+   "clotting"
+  ],
+  [
+   "Parathormon",
+   "pg/mL",
+   "Labor",
+   "hormones"
+  ],
+  [
+   "Parathormon",
+   "pg/mL",
+   "Sonstiges",
+   "hormones"
+  ],
+  [
+   "Phosphat, anorganisch",
+   "mg/dl",
+   "Hämatologie",
+   "electrolytes"
+  ],
+  [
+   "Phosphat, anorganisch",
+   "mg/dl",
+   "Labor",
+   "electrolytes"
+  ],
+  [
+   "Platelet Distribution Width (PDW)",
+   "fL",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Platelet Large Cell Count (P-LCC)",
+   "10^9/L",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Platelet Large Cell Ratio (P-LCR)",
+   "%",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Platelets (PLT)",
+   "10^9/L",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Potassium",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "electrolytes"
+  ],
+  [
+   "Procalcitonin (PCT)",
+   "%",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Prolactin",
+   "mIU/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Prolactin",
+   "ng/mL",
+   "Ultimate Performance Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Prothrombinzeit (Quick)",
+   "%",
+   "Gerinnung",
+   "clotting"
+  ],
+  [
+   "Prothrombinzeit (Quick)",
+   "%",
+   "Labor",
+   "clotting"
+  ],
+  [
+   "QPSA",
+   "%",
+   "Labor",
+   "tumour"
+  ],
+  [
+   "RDW (Ery)",
+   "%",
+   "GROSSES BLUTBILD",
+   "blood"
+  ],
+  [
+   "Red Cell Distribution Width (RDW-CV)",
+   "%",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "Red Cell Distribution Width SD (RDW-SD)",
+   "fL",
+   "Full Blood Count - Venous",
+   "blood"
+  ],
+  [
+   "SHBG",
+   "nmol/l",
+   "Hormone",
+   "hormones"
+  ],
+  [
+   "Segmentkernige",
+   "%",
+   "GROSSES BLUTBILD",
+   "blood"
+  ],
+  [
+   "Selen (Se, AAS)",
+   "μg/l",
+   "Sonstiges",
+   "electrolytes"
+  ],
+  [
+   "Selen i.B. (Se, AAS)",
+   "μg/l",
+   "Labor",
+   "electrolytes"
+  ],
+  [
+   "Serotonin (HPLC)",
+   "μg/l",
+   "Labor",
+   "hormones"
+  ],
+  [
+   "Serum Iron",
+   "μmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "iron"
+  ],
+  [
+   "Serum Iron",
+   "μmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "iron"
+  ],
+  [
+   "Sex Hormone Binding Globulin (SHBG)",
+   "nmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Sex Hormone Binding Globulin (SHBG)",
+   "nmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Sodium",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "electrolytes"
+  ],
+  [
+   "TPSA",
+   "ng/ml",
+   "Labor",
+   "tumour"
+  ],
+  [
+   "TPSA",
+   "ng/ml",
+   "Sonstiges",
+   "tumour"
+  ],
+  [
+   "TSH",
+   "uUI/ml",
+   "Labor",
+   "thyroid"
+  ],
+  [
+   "TSH",
+   "uUI/ml",
+   "Schilddrüse",
+   "thyroid"
+  ],
+  [
+   "TSH",
+   "μIU/mL",
+   "Ultimate Longevity Blood Test (Venous)",
+   "thyroid"
+  ],
+  [
+   "TSH",
+   "μIU/mL",
+   "Ultimate Performance Blood Test (Venous)",
+   "thyroid"
+  ],
+  [
+   "TSH basal",
+   "µU/ml",
+   "Klinische Chemie",
+   "thyroid"
+  ],
+  [
+   "Testosteron",
+   "μg/l",
+   "Labor",
+   "hormones"
+  ],
+  [
+   "Testosteron gesamt",
+   "ng/dl",
+   "Hormone",
+   "hormones"
+  ],
+  [
+   "Testosterone",
+   "nmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Testosterone",
+   "nmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Testosterone : Free Testosterone Ratio",
+   "ratio",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Testosterone to Cortisol Ratio Calculation",
+   "ratio",
+   "Ultimate Longevity Blood Test (Venous)",
+   "hormones"
+  ],
+  [
+   "Thrombozyten",
+   "Tsd./μl",
+   "Blutbild",
+   "blood"
+  ],
+  [
+   "Thrombozyten",
+   "Tsd./μl",
+   "Labor",
+   "blood"
+  ],
+  [
+   "Thrombozyten",
+   "Tsnd/µl",
+   "GROSSES BLUTBILD",
+   "blood"
+  ],
+  [
+   "Thyroglobulin Antibodies - TgAb",
+   "kU/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "thyroid"
+  ],
+  [
+   "Thyroid Peroxidase Antibodies - TPO Ab",
+   "IU/ml",
+   "Ultimate Longevity Blood Test (Venous)",
+   "thyroid"
+  ],
+  [
+   "Total Cholesterol/HDL Ratio Calculation",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Total Cholesterol/HDL Ratio Calculation",
+   "mmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Total Creatine Kinase CK",
+   "U/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "heart"
+  ],
+  [
+   "Total Creatine Kinase CK",
+   "U/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "heart"
+  ],
+  [
+   "Total Protein",
+   "g/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "protein"
+  ],
+  [
+   "Total protein",
+   "g/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "protein"
+  ],
+  [
+   "Transferrin",
+   "g/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "iron"
+  ],
+  [
+   "Transferrin",
+   "g/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "iron"
+  ],
+  [
+   "Transferrin",
+   "mg/dl",
+   "Sonstiges",
+   "iron"
+  ],
+  [
+   "Transferrin-Sättigung",
+   "%",
+   "Sonstiges",
+   "iron"
+  ],
+  [
+   "Triglyceride",
+   "mg/dl",
+   "Eiweiß-Elektrophorese",
+   "lipids"
+  ],
+  [
+   "Triglyceride",
+   "mg/dl",
+   "Labor",
+   "lipids"
+  ],
+  [
+   "Triglycerides",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Triglycerides",
+   "mmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "lipids"
+  ],
+  [
+   "Troponin",
+   "ng/mL",
+   "Eigenlabor Herzparameter",
+   "heart"
+  ],
+  [
+   "Troponin",
+   "ng/mL",
+   "Labor",
+   "heart"
+  ],
+  [
+   "Unreife Granulozyten",
+   "%",
+   "GROSSES BLUTBILD",
+   "diffRelative"
+  ],
+  [
+   "Urea",
+   "mmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "kidney"
+  ],
+  [
+   "Urea",
+   "mmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "kidney"
+  ],
+  [
+   "Uric Acid",
+   "μmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "kidney"
+  ],
+  [
+   "Uric Acid",
+   "μmol/L",
+   "Ultimate Performance Blood Test (Venous)",
+   "kidney"
+  ],
+  [
+   "V 25-OH-Vitamin D",
+   "ng/ml",
+   "Vitamine",
+   "vitamins"
+  ],
+  [
+   "V HbA1c (NGSP)",
+   "%",
+   "Sonstiges",
+   "diabetes"
+  ],
+  [
+   "Vitamin B12",
+   "pg/mL",
+   "Sonstiges",
+   "vitamins"
+  ],
+  [
+   "Vitamin B12",
+   "pg/ml",
+   "Ultimate Longevity Blood Test (Venous)",
+   "vitamins"
+  ],
+  [
+   "Vitamin B12",
+   "pg/ml",
+   "Ultimate Performance Blood Test (Venous)",
+   "vitamins"
+  ],
+  [
+   "Vitamin B12",
+   "pmol/l",
+   "Labor",
+   "vitamins"
+  ],
+  [
+   "Vitamin B6 (HPLC)",
+   "μg/l",
+   "Labor",
+   "vitamins"
+  ],
+  [
+   "Vitamin D",
+   "nmol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "vitamins"
+  ],
+  [
+   "Vitamin H (Biotin)",
+   "ng/l",
+   "Labor",
+   "vitamins"
+  ],
+  [
+   "Zinc",
+   "umol/L",
+   "Ultimate Longevity Blood Test (Venous)",
+   "electrolytes"
+  ],
+  [
+   "Zink (Zn, AAS)",
+   "μg/dl",
+   "Sonstiges",
+   "electrolytes"
+  ],
+  [
+   "Zink i.B. (Zn, AAS)",
+   "μg/dl",
+   "Differential Blutbild absolut",
+   "electrolytes"
+  ],
+  [
+   "alpha-1-Globulin",
+   "%",
+   "Eiweiß-Elektrophorese",
+   "protein"
+  ],
+  [
+   "alpha-1-Globulin",
+   "%",
+   "Labor",
+   "protein"
+  ],
+  [
+   "alpha-2-Globulin",
+   "%",
+   "Eiweiß-Elektrophorese",
+   "protein"
+  ],
+  [
+   "alpha-2-Globulin",
+   "%",
+   "Labor",
+   "protein"
+  ],
+  [
+   "basophile Granulozyten",
+   "%",
+   "Labor",
+   "diffRelative"
+  ],
+  [
+   "basophile Granulozyten",
+   "Tsd./μl",
+   "Differential Blutbild absolut",
+   "diffAbsolute"
+  ],
+  [
+   "basophile Granulozyten",
+   "Tsd./μl",
+   "Labor",
+   "diffAbsolute"
+  ],
+  [
+   "beta-1-Globulin",
+   "%",
+   "Eiweiß-Elektrophorese",
+   "protein"
+  ],
+  [
+   "beta-1-Globulin",
+   "%",
+   "Labor",
+   "protein"
+  ],
+  [
+   "beta-2-Globulin",
+   "%",
+   "Eiweiß-Elektrophorese",
+   "protein"
+  ],
+  [
+   "beta-2-Globulin",
+   "%",
+   "Labor",
+   "protein"
+  ],
+  [
+   "eGFR",
+   "mL/min/1.73m2",
+   "Ultimate Performance Blood Test (Venous)",
+   "kidney"
+  ],
+  [
+   "eGFR (CKD EPI 2009)",
+   "mL/min/1.73m2",
+   "Ultimate Longevity Blood Test (Venous)",
+   "kidney"
+  ],
+  [
+   "eosinophile Granulozyten",
+   "%",
+   "Labor",
+   "diffRelative"
+  ],
+  [
+   "eosinophile Granulozyten",
+   "Tsd./μl",
+   "Differential Blutbild absolut",
+   "diffAbsolute"
+  ],
+  [
+   "eosinophile Granulozyten",
+   "Tsd./μl",
+   "Labor",
+   "diffAbsolute"
+  ],
+  [
+   "gamma-GT",
+   "U/l",
+   "Eiweiß-Elektrophorese",
+   "liver"
+  ],
+  [
+   "gamma-GT",
+   "U/l",
+   "Labor",
+   "liver"
+  ],
+  [
+   "gamma-GT",
+   "U/l",
+   "√",
+   "liver"
+  ],
+  [
+   "gamma-Globulin",
+   "%",
+   "Eiweiß-Elektrophorese",
+   "protein"
+  ],
+  [
+   "gamma-Globulin",
+   "%",
+   "Labor",
+   "protein"
+  ],
+  [
+   "neutrophile Granulozyten",
+   "%",
+   "Differential Blutbild absolut",
+   "diffRelative"
+  ],
+  [
+   "neutrophile Granulozyten",
+   "%",
+   "Differenzial Blutbild relativ",
+   "diffRelative"
+  ],
+  [
+   "neutrophile Granulozyten",
+   "%",
+   "Labor",
+   "diffRelative"
+  ],
+  [
+   "neutrophile Granulozyten",
+   "Tsd./μl",
+   "Differential Blutbild absolut",
+   "diffAbsolute"
+  ],
+  [
+   "neutrophile Granulozyten",
+   "Tsd./μl",
+   "Labor",
+   "diffAbsolute"
+  ],
+  [
+   "АЛТ",
+   "U/l",
+   "Биохимия",
+   "liver"
+  ],
+  [
+   "АЛТ",
+   "Ед/л",
+   "Биохимия",
+   "liver"
+  ],
+  [
+   "АСТ",
+   "U/l",
+   "Биохимия",
+   "liver"
+  ],
+  [
+   "АСТ",
+   "Ед/л",
+   "Биохимия",
+   "liver"
+  ],
+  [
+   "АЧТВ",
+   "sec",
+   "Коагулограмма",
+   "clotting"
+  ],
+  [
+   "Билирубин общий",
+   "mg/dl",
+   "Биохимия",
+   "liver"
+  ],
+  [
+   "Билирубин общий",
+   "мкмоль/л",
+   "Биохимия",
+   "liver"
+  ],
+  [
+   "Витамин B12",
+   "pg/ml",
+   "",
+   "vitamins"
+  ],
+  [
+   "Витамин D (25-OH)",
+   "ng/ml",
+   "",
+   "vitamins"
+  ],
+  [
+   "ГГТ",
+   "U/l",
+   "Биохимия",
+   "liver"
+  ],
+  [
+   "Гематокрит",
+   "%",
+   "Общий анализ крови",
+   "blood"
+  ],
+  [
+   "Гемоглобин",
+   "g/dl",
+   "Общий анализ крови",
+   "blood"
+  ],
+  [
+   "Гемоглобин",
+   "г/л",
+   "Общий анализ крови",
+   "blood"
+  ],
+  [
+   "Глюкоза",
+   "mg/dl",
+   "Биохимия",
+   "diabetes"
+  ],
+  [
+   "Глюкоза",
+   "ммоль/л",
+   "Биохимия",
+   "diabetes"
+  ],
+  [
+   "Калий",
+   "mmol/l",
+   "Биохимия",
+   "electrolytes"
+  ],
+  [
+   "Креатинин",
+   "mg/dl",
+   "Биохимия",
+   "kidney"
+  ],
+  [
+   "Креатинин",
+   "мкмоль/л",
+   "Биохимия",
+   "kidney"
+  ],
+  [
+   "ЛПВП",
+   "mg/dl",
+   "Липидный профиль",
+   "lipids"
+  ],
+  [
+   "ЛПНП",
+   "mg/dl",
+   "Липидный профиль",
+   "lipids"
+  ],
+  [
+   "Лейкоциты",
+   "Tsd/µl",
+   "Общий анализ крови",
+   "blood"
+  ],
+  [
+   "Лейкоциты",
+   "×10⁹/л",
+   "Общий анализ крови",
+   "blood"
+  ],
+  [
+   "МНО (INR)",
+   "",
+   "Коагулограмма",
+   "clotting"
+  ],
+  [
+   "Моча: pH",
+   "",
+   "Общий анализ мочи",
+   "urine"
+  ],
+  [
+   "Моча: белок",
+   "",
+   "Общий анализ мочи",
+   "urine"
+  ],
+  [
+   "Моча: глюкоза",
+   "",
+   "Общий анализ мочи",
+   "urine"
+  ],
+  [
+   "Моча: лейкоциты",
+   "",
+   "Общий анализ мочи",
+   "urine"
+  ],
+  [
+   "Моча: нитриты",
+   "",
+   "Общий анализ мочи",
+   "urine"
+  ],
+  [
+   "Моча: удельный вес",
+   "",
+   "Общий анализ мочи",
+   "urine"
+  ],
+  [
+   "Моча: цвет",
+   "",
+   "Общий анализ мочи",
+   "urine"
+  ],
+  [
+   "Мочевая кислота",
+   "mg/dl",
+   "Биохимия",
+   "kidney"
+  ],
+  [
+   "Мочевина",
+   "ммоль/л",
+   "Биохимия",
+   "kidney"
+  ],
+  [
+   "Натрий",
+   "mmol/l",
+   "Биохимия",
+   "electrolytes"
+  ],
+  [
+   "Общий белок",
+   "г/л",
+   "Биохимия",
+   "protein"
+  ],
+  [
+   "Общий холестерин",
+   "mg/dl",
+   "Липидный профиль",
+   "lipids"
+  ],
+  [
+   "ПСА общий",
+   "ng/ml",
+   "Онкомаркеры",
+   "tumour"
+  ],
+  [
+   "Протромбин по Квику",
+   "%",
+   "Коагулограмма",
+   "clotting"
+  ],
+  [
+   "С-реактивный белок",
+   "mg/dl",
+   "Воспаление",
+   "inflammation"
+  ],
+  [
+   "СОЭ",
+   "mm/h",
+   "Общий анализ крови",
+   "inflammation"
+  ],
+  [
+   "СОЭ",
+   "мм/ч",
+   "Общий анализ крови",
+   "inflammation"
+  ],
+  [
+   "Свободный T4",
+   "ng/dl",
+   "Щитовидная железа",
+   "thyroid"
+  ],
+  [
+   "Скорость клубочковой фильтрации (CKD-EPI, расчётная)",
+   "ml/min/1,73m²",
+   "Биохимия",
+   null
+  ],
+  [
+   "ТТГ",
+   "mU/l",
+   "Щитовидная железа",
+   "thyroid"
+  ],
+  [
+   "Триглицериды",
+   "mg/dl",
+   "Липидный профиль",
+   "lipids"
+  ],
+  [
+   "Тромбоциты",
+   "Tsd/µl",
+   "Общий анализ крови",
+   "blood"
+  ],
+  [
+   "Тромбоциты",
+   "×10⁹/л",
+   "Общий анализ крови",
+   "blood"
+  ],
+  [
+   "Ферритин",
+   "ng/ml",
+   "Обмен железа",
+   "iron"
+  ],
+  [
+   "Фибриноген",
+   "g/l",
+   "Коагулограмма",
+   "clotting"
+  ],
+  [
+   "Эритроциты",
+   "Mio/µl",
+   "Общий анализ крови",
+   "blood"
+  ],
+  [
+   "Эритроциты",
+   "×10¹²/л",
+   "Общий анализ крови",
+   "blood"
+  ],
+  [
+   "√ FT3",
+   "pmol/l",
+   "Schilddrüse",
+   "thyroid"
+  ],
+  [
+   "Hb A1c",
+   "%",
+   "",
+   "diabetes"
+  ],
+  [
+   "Thyrosin",
+   "mg/l",
+   "",
+   null
+  ],
+  [
+   "Thyreoglobulin",
+   "ng/ml",
+   "",
+   "thyroid"
+  ],
+  [
+   "ТТГ",
+   "mU/l",
+   "",
+   "thyroid"
+  ],
+  [
+   "Лимфоциты",
+   "%",
+   "",
+   "diffRelative"
+  ],
+  [
+   "Нейтрофилы",
+   "×10⁹/л",
+   "",
+   "diffAbsolute"
+  ],
+  [
+   "Procalcitonin",
+   "ng/ml",
+   "",
+   "inflammation"
+  ],
+  [
+   "Leukozyten i.U.",
+   "/µl",
+   "",
+   "urine"
+  ],
+  [
+   "Unbekannt",
+   "g/l",
+   "",
+   null
+  ],
+  [
+   "Unbekannt",
+   "g/l",
+   "Schilddrüse",
+   "thyroid"
+  ],
+  [
+   "Unbekannt",
+   "g/l",
+   "Sonstiges",
+   null
+  ],
+  [
+   "Unbekannt",
+   "g/l",
+   "Omega-3-Fettsäuren i.Ery.",
+   null
+  ],
+  [
+   "Unbekannt",
+   "g/l",
+   "Klinische Chemie",
+   null
+  ],
+  [
+   "Leukozyten",
+   "",
+   "Urinstatus",
+   "urine"
+  ]
+ ],
+ "units": [
+  [
+   "%",
+   "%"
+  ],
+  [
+   "/nl",
+   "109/l"
+  ],
+  [
+   "/pl",
+   "1012/l"
+  ],
+  [
+   "10^12/L",
+   "1012/l"
+  ],
+  [
+   "10^9/L",
+   "109/l"
+  ],
+  [
+   "IU/ml",
+   "iu/ml"
+  ],
+  [
+   "L/L",
+   "l/l"
+  ],
+  [
+   "Mio./μl",
+   "1012/l"
+  ],
+  [
+   "Mio/µl",
+   "1012/l"
+  ],
+  [
+   "Tsd./μl",
+   "109/l"
+  ],
+  [
+   "Tsd/µl",
+   "109/l"
+  ],
+  [
+   "Tsnd/µl",
+   "109/l"
+  ],
+  [
+   "U/I",
+   "u/l"
+  ],
+  [
+   "U/L",
+   "u/l"
+  ],
+  [
+   "U/l",
+   "u/l"
+  ],
+  [
+   "U/m",
+   "u/m"
+  ],
+  [
+   "U/ml",
+   "u/ml"
+  ],
+  [
+   "fL",
+   "fl"
+  ],
+  [
+   "fl",
+   "fl"
+  ],
+  [
+   "g/L",
+   "g/l"
+  ],
+  [
+   "g/dl",
+   "g/dl"
+  ],
+  [
+   "g/l",
+   "g/l"
+  ],
+  [
+   "kU/L",
+   "ku/l"
+  ],
+  [
+   "mIU/L",
+   "miu/l"
+  ],
+  [
+   "mIU/mL",
+   "u/l"
+  ],
+  [
+   "mIU/ml",
+   "u/l"
+  ],
+  [
+   "mL/min/1.73m2",
+   "ml/min/173m2"
+  ],
+  [
+   "mU/l",
+   "miu/l"
+  ],
+  [
+   "mg/L",
+   "mg/l"
+  ],
+  [
+   "mg/dl",
+   "mg/dl"
+  ],
+  [
+   "mg/l",
+   "mg/l"
+  ],
+  [
+   "mg/l FEU",
+   "mg/lfeu"
+  ],
+  [
+   "ml/min",
+   "ml/min"
+  ],
+  [
+   "ml/min/1,73m²",
+   "ml/min/173m2"
+  ],
+  [
+   "ml/min/1.73m2",
+   "ml/min/173m2"
+  ],
+  [
+   "mm/h",
+   "mm/h"
+  ],
+  [
+   "mmol/L",
+   "mmol/l"
+  ],
+  [
+   "mmol/l",
+   "mmol/l"
+  ],
+  [
+   "mmol/mol",
+   "mmol/mol"
+  ],
+  [
+   "mmol/mol Hb",
+   "mmol/mol"
+  ],
+  [
+   "ng/dL",
+   "ng/dl"
+  ],
+  [
+   "ng/dl",
+   "ng/dl"
+  ],
+  [
+   "ng/l",
+   "ng/l"
+  ],
+  [
+   "ng/mL",
+   "µg/l"
+  ],
+  [
+   "ng/ml",
+   "µg/l"
+  ],
+  [
+   "nmol/L",
+   "nmol/l"
+  ],
+  [
+   "nmol/l",
+   "nmol/l"
+  ],
+  [
+   "pg",
+   "pg"
+  ],
+  [
+   "pg/Ery",
+   "pg"
+  ],
+  [
+   "pg/mL",
+   "ng/l"
+  ],
+  [
+   "pg/ml",
+   "ng/l"
+  ],
+  [
+   "pmol/L",
+   "pmol/l"
+  ],
+  [
+   "pmol/l",
+   "pmol/l"
+  ],
+  [
+   "ratio",
+   "ratio"
+  ],
+  [
+   "sec",
+   "sec"
+  ],
+  [
+   "uUI/ml",
+   "miu/l"
+  ],
+  [
+   "ug/L",
+   "µg/l"
+  ],
+  [
+   "umol/L",
+   "µmol/l"
+  ],
+  [
+   "µU/ml",
+   "miu/l"
+  ],
+  [
+   "×10¹²/л",
+   "1012/l"
+  ],
+  [
+   "×10⁹/л",
+   "109/l"
+  ],
+  [
+   "μIU/mL",
+   "miu/l"
+  ],
+  [
+   "μg/dL",
+   "µg/dl"
+  ],
+  [
+   "μg/dl",
+   "µg/dl"
+  ],
+  [
+   "μg/l",
+   "µg/l"
+  ],
+  [
+   "μmol/L",
+   "µmol/l"
+  ],
+  [
+   "Ед/л",
+   "u/l"
+  ],
+  [
+   "г/л",
+   "g/l"
+  ],
+  [
+   "мкмоль/л",
+   "µmol/l"
+  ],
+  [
+   "мм/ч",
+   "mm/h"
+  ],
+  [
+   "ммоль/л",
+   "mmol/l"
+  ],
+  [
+   "U/I",
+   "u/l"
+  ],
+  [
+   "U/1",
+   "u/l"
+  ],
+  [
+   "IU/L",
+   "u/l"
+  ],
+  [
+   "mIU/ml",
+   "u/l"
+  ],
+  [
+   "Mrd./l",
+   "mrd/l"
+  ],
+  [
+   "10^3/µL",
+   "109/l"
+  ],
+  [
+   "uIU/mL",
+   "miu/l"
+  ],
+  [
+   "ug/dl",
+   "µg/dl"
+  ],
+  [
+   "ml/min/1,73m²",
+   "ml/min/173m2"
+  ],
+  [
+   "ммоль/л",
+   "mmol/l"
+  ],
+  [
+   "Tsnd/µl",
+   "109/l"
+  ]
+ ],
+ "conversions": [
+  [
+   "Glukose",
+   100,
+   "mg/dl",
+   "mmol/l",
+   5.55
+  ],
+  [
+   "Glukose (nüchtern)",
+   6.4,
+   "ммоль/л",
+   "mg/dl",
+   115
+  ],
+  [
+   "Gesamtcholesterin",
+   209,
+   "mg/dl",
+   "mmol/l",
+   5.41
+  ],
+  [
+   "LDL-Cholesterin",
+   3.1,
+   "mmol/l",
+   "mg/dl",
+   120
+  ],
+  [
+   "Triglyceride",
+   150,
+   "mg/dl",
+   "mmol/l",
+   1.69
+  ],
+  [
+   "Kreatinin",
+   0.9,
+   "mg/dl",
+   "µmol/l",
+   79.6
+  ],
+  [
+   "Harnsäure",
+   6.3,
+   "mg/dl",
+   "µmol/l",
+   375
+  ],
+  [
+   "Harnstoff",
+   36,
+   "mg/dl",
+   "mmol/l",
+   5.99
+  ],
+  [
+   "Hämoglobin",
+   15.1,
+   "g/dl",
+   "g/L",
+   151
+  ],
+  [
+   "HbA1c",
+   6.5,
+   "%",
+   "mmol/mol",
+   47.5
+  ],
+  [
+   "HbA1c",
+   47.4,
+   "mmol/mol Hb",
+   "%",
+   6.49
+  ],
+  [
+   "Vitamin D (25-OH)",
+   36.8,
+   "ng/ml",
+   "nmol/l",
+   91.9
+  ],
+  [
+   "Vitamin B12",
+   350,
+   "pg/ml",
+   "pmol/l",
+   258
+  ],
+  [
+   "Freies T4",
+   1.2,
+   "ng/dl",
+   "pmol/l",
+   15.4
+  ],
+  [
+   "Eisen",
+   112,
+   "µg/dl",
+   "µmol/l",
+   20.1
+  ],
+  [
+   "MCHC",
+   33.3,
+   "g/dl",
+   "pg",
+   null
+  ],
+  [
+   "Albumin",
+   55,
+   "%",
+   "g/l",
+   null
+  ],
+  [
+   "Prolaktin",
+   10,
+   "ng/ml",
+   "nmol/l",
+   null
+  ],
+  [
+   "GOT (ASAT)",
+   19,
+   "U/I",
+   "U/l",
+   19
+  ]
+ ],
+ "references": [
+  [
+   "0 - 0.1",
+   "0–0,1"
+  ],
+  [
+   "0 - 0.15",
+   "0–0,15"
+  ],
+  [
+   "0 - 0.3",
+   "0–0,3"
+  ],
+  [
+   "0 - 0.4",
+   "0–0,4"
+  ],
+  [
+   "0 - 0.5",
+   "0–0,5"
+  ],
+  [
+   "0 - 1.714",
+   "0–1.714"
+  ],
+  [
+   "0 - 10",
+   "0–10"
+  ],
+  [
+   "0 - 13.8",
+   "0–13,8"
+  ],
+  [
+   "0 - 146",
+   "0–146"
+  ],
+  [
+   "0 - 171",
+   "0–171"
+  ],
+  [
+   "0 - 2",
+   "0–2"
+  ],
+  [
+   "0 - 3.37",
+   "0–3,37"
+  ],
+  [
+   "0 - 45",
+   "0–45"
+  ],
+  [
+   "0 - 5",
+   "0–5"
+  ],
+  [
+   "0 - 5.17",
+   "0–5,17"
+  ],
+  [
+   "0 - 5.7",
+   "0–5,7"
+  ],
+  [
+   "0 - 55",
+   "0–55"
+  ],
+  [
+   "0 - 6",
+   "0–6"
+  ],
+  [
+   "0 - 73",
+   "0–73"
+  ],
+  [
+   "0,27–4,20",
+   "0,27–4,20"
+  ],
+  [
+   "0,70–1,20",
+   "0,70–1,20"
+  ],
+  [
+   "0,85–1,15",
+   "0,85–1,15"
+  ],
+  [
+   "0,9–1,7",
+   "0,9–1,7"
+  ],
+  [
+   "0.01 - 0.08",
+   "0,01–0,08"
+  ],
+  [
+   "0.03 - 0.44",
+   "0,03–0,44"
+  ],
+  [
+   "0.15 - 0.4",
+   "0,15–0,4"
+  ],
+  [
+   "0.2 - 0.8",
+   "0,2–0,8"
+  ],
+  [
+   "0.2 - 1.0",
+   "0,2–1,0"
+  ],
+  [
+   "0.20-1.20",
+   "0,20–1,20"
+  ],
+  [
+   "0.25 - 5",
+   "0,25–5"
+  ],
+  [
+   "0.26 - 0.87",
+   "0,26–0,87"
+  ],
+  [
+   "0.27 - 4.2",
+   "0,27–4,2"
+  ],
+  [
+   "0.35 - 0.48",
+   "0,35–0,48"
+  ],
+  [
+   "0.35-4.94",
+   "0,35–4,94"
+  ],
+  [
+   "0.39 - 0.52",
+   "0,39–0,52"
+  ],
+  [
+   "0.4 - 2.3",
+   "0,4–2,3"
+  ],
+  [
+   "0.46 - 1.74",
+   "0,46–1,74"
+  ],
+  [
+   "0.5 - 7",
+   "0,5–7"
+  ],
+  [
+   "0.55 - 4.78",
+   "0,55–4,78"
+  ],
+  [
+   "0.62 - 1.11",
+   "0,62–1,11"
+  ],
+  [
+   "0.7 - 1.1",
+   "0,7–1,1"
+  ],
+  [
+   "0.7 - 4",
+   "0,7–4"
+  ],
+  [
+   "0.70-1.30",
+   "0,70–1,30"
+  ],
+  [
+   "0.73 - 1.06",
+   "0,73–1,06"
+  ],
+  [
+   "0.77 - 1.81",
+   "0,77–1,81"
+  ],
+  [
+   "0.79 - 1.69",
+   "0,79–1,69"
+  ],
+  [
+   "0.93 - 1.71",
+   "0,93–1,71"
+  ],
+  [
+   "0.94 - 15.44",
+   "0,94–15,44"
+  ],
+  [
+   "1 - 3",
+   "1–3"
+  ],
+  [
+   "1,010–1,025",
+   "1,010–1,025"
+  ],
+  [
+   "1,8–3,5",
+   "1,8–3,5"
+  ],
+  [
+   "1.1 - 3.2",
+   "1,1–3,2"
+  ],
+  [
+   "1.5 - 12.4",
+   "1,5–12,4"
+  ],
+  [
+   "1.5 - 4",
+   "1,5–4"
+  ],
+  [
+   "1.6 - 7",
+   "1,6–7"
+  ],
+  [
+   "1.65 - 2.65",
+   "1,65–2,65"
+  ],
+  [
+   "1.68 - 5.92",
+   "1,68–5,92"
+  ],
+  [
+   "1.7 - 8.6",
+   "1,7–8,6"
+  ],
+  [
+   "1.8 - 6.2",
+   "1,8–6,2"
+  ],
+  [
+   "10 - 49",
+   "10–49"
+  ],
+  [
+   "10.6 - 19.4",
+   "10,6–19,4"
+  ],
+  [
+   "10.71 - 18.35",
+   "10,71–18,35"
+  ],
+  [
+   "11 - 20",
+   "11–20"
+  ],
+  [
+   "11 - 22",
+   "11–22"
+  ],
+  [
+   "11.1 - 18.8",
+   "11,1–18,8"
+  ],
+  [
+   "11.6 - 31.3",
+   "11,6–31,3"
+  ],
+  [
+   "11.6-14.1",
+   "11,6–14,1"
+  ],
+  [
+   "12 - 18",
+   "12–18"
+  ],
+  [
+   "12 - 22",
+   "12–22"
+  ],
+  [
+   "13,5–17,5",
+   "13,5–17,5"
+  ],
+  [
+   "13-60",
+   "13–60"
+  ],
+  [
+   "13.5 - 17.5",
+   "13,5–17,5"
+  ],
+  [
+   "13.5-17.5",
+   "13,5–17,5"
+  ],
+  [
+   "130 - 170",
+   "130–170"
+  ],
+  [
+   "130 - 175",
+   "130–175"
+  ],
+  [
+   "130–160",
+   "130–160"
+  ],
+  [
+   "135 - 145",
+   "135–145"
+  ],
+  [
+   "135-145",
+   "135–145"
+  ],
+  [
+   "136 - 145",
+   "136–145"
+  ],
+  [
+   "136–145",
+   "136–145"
+  ],
+  [
+   "14 - 45",
+   "14–45"
+  ],
+  [
+   "14 - 78",
+   "14–78"
+  ],
+  [
+   "140-400",
+   "140–400"
+  ],
+  [
+   "146 - 328",
+   "146–328"
+  ],
+  [
+   "150 - 400",
+   "150–400"
+  ],
+  [
+   "150 - 450",
+   "150–450"
+  ],
+  [
+   "150–370",
+   "150–370"
+  ],
+  [
+   "16 - 45",
+   "16–45"
+  ],
+  [
+   "166.9 - 582.8",
+   "166,9–582,8"
+  ],
+  [
+   "17 - 43",
+   "17–43"
+  ],
+  [
+   "17 - 47",
+   "17–47"
+  ],
+  [
+   "170 - 660",
+   "170–660"
+  ],
+  [
+   "18 - 45",
+   "18–45"
+  ],
+  [
+   "18 - 50",
+   "18–50"
+  ],
+  [
+   "18.0-48.0",
+   "18,0–48,0"
+  ],
+  [
+   "18.3 - 54.1",
+   "18,3–54,1"
+  ],
+  [
+   "180–320",
+   "180–320"
+  ],
+  [
+   "19 - 35",
+   "19–35"
+  ],
+  [
+   "196.48 - 771",
+   "196,48–771"
+  ],
+  [
+   "197 - 771",
+   "197–771"
+  ],
+  [
+   "2 - 21",
+   "2–21"
+  ],
+  [
+   "2 - 3.6",
+   "2–3,6"
+  ],
+  [
+   "2,8–7,2",
+   "2,8–7,2"
+  ],
+  [
+   "2.0 - 7.5",
+   "2,0–7,5"
+  ],
+  [
+   "2.02 - 4.43",
+   "2,02–4,43"
+  ],
+  [
+   "2.1 - 2.55",
+   "2,1–2,55"
+  ],
+  [
+   "2.15 - 2.57",
+   "2,15–2,57"
+  ],
+  [
+   "2.15 - 3.65",
+   "2,15–3,65"
+  ],
+  [
+   "2.2 - 2.6",
+   "2,2–2,6"
+  ],
+  [
+   "2.2 - 2.65",
+   "2,2–2,65"
+  ],
+  [
+   "2.4 - 8.71",
+   "2,4–8,71"
+  ],
+  [
+   "2.5 - 4.5",
+   "2,5–4,5"
+  ],
+  [
+   "2.9 - 4.9",
+   "2,9–4,9"
+  ],
+  [
+   "20 - 250",
+   "20–250"
+  ],
+  [
+   "200 - 360",
+   "200–360"
+  ],
+  [
+   "208 - 428",
+   "208–428"
+  ],
+  [
+   "22 - 322",
+   "22–322"
+  ],
+  [
+   "220 - 547",
+   "220–547"
+  ],
+  [
+   "24 - 104",
+   "24–104"
+  ],
+  [
+   "24.3 - 72.1",
+   "24,3–72,1"
+  ],
+  [
+   "<= 5.7",
+   "≤5,7"
+  ],
+  [
+   "< 5,7",
+   "<5,7"
+  ],
+  [
+   "65 - 100",
+   "65–100"
+  ],
+  [
+   "0.70-1.30",
+   "0,70–1,30"
+  ],
+  [
+   "1.005 - 1.030",
+   "1.005–1.030"
+  ],
+  [
+   "1.100-3.200",
+   "1.100–3.200"
+  ],
+  [
+   "> 60",
+   ">60"
+  ],
+  [
+   "80.0-96.0",
+   "80,0–96,0"
+  ]
+ ],
+ "names": [
+  [
+   "1 Cholesterin, Gesamt",
+   "1cholesteringesamt"
+  ],
+  [
+   "25-OH-Vitamin D",
+   "25ohvitamind"
+  ],
+  [
+   "AP (Alkalische Phosphatase)",
+   "apalkalischephosphatase"
+  ],
+  [
+   "Active Vitamin B12",
+   "activevitaminb12"
+  ],
+  [
+   "Ak g. Gewebstransglutaminase I",
+   "akggewebstransglutaminasei"
+  ],
+  [
+   "Ak g. Gliadin (GAF-3X, IgA EIA)",
+   "akggliadingaf3xigaeia"
+  ],
+  [
+   "Ak g. Gliadin (GAF-3X, IgG EIA)",
+   "akggliadingaf3xiggeia"
+  ],
+  [
+   "Alanine AminoTransferase ALT",
+   "alanineaminotransferasealt"
+  ],
+  [
+   "Albumin",
+   "albumin"
+  ],
+  [
+   "Alkaline Phosphatase ALP",
+   "alkalinephosphatasealp"
+  ],
+  [
+   "Anti-HCV",
+   "antihcv"
+  ],
+  [
+   "Apolipoprotein A1",
+   "apolipoproteina1"
+  ],
+  [
+   "Apolipoprotein B",
+   "apolipoproteinb"
+  ],
+  [
+   "Apolipoprotein ratio",
+   "apolipoproteinratio"
+  ],
+  [
+   "BNP",
+   "bnp"
+  ],
+  [
+   "Basophile",
+   "basophile"
+  ],
+  [
+   "Basophils (BAS #)",
+   "basophilsbas#"
+  ],
+  [
+   "Basophils (BAS %)",
+   "basophilsbas%"
+  ],
+  [
+   "Bilirubin",
+   "bilirubin"
+  ],
+  [
+   "Bilirubin Total",
+   "bilirubintotal"
+  ],
+  [
+   "Bilirubin total",
+   "bilirubintotal"
+  ],
+  [
+   "Blutzucker (basal)",
+   "blutzuckerbasal"
+  ],
+  [
+   "C-Reactive Protein CRP",
+   "creactiveproteincrp"
+  ],
+  [
+   "CEA",
+   "cea"
+  ],
+  [
+   "CHE (Cholinesterase)",
+   "checholinesterase"
+  ],
+  [
+   "CK (Creatinkinase)",
+   "ckcreatinkinase"
+  ],
+  [
+   "CK-MB",
+   "ckmb"
+  ],
+  [
+   "CRP hs",
+   "crphs"
+  ],
+  [
+   "Calcium",
+   "calcium"
+  ],
+  [
+   "Chloride",
+   "chloride"
+  ],
+  [
+   "Cholesterin gesamt",
+   "cholesteringesamt"
+  ],
+  [
+   "Cholesterin, Gesamt",
+   "cholesteringesamt"
+  ],
+  [
+   "Cholesterol",
+   "cholesterol"
+  ],
+  [
+   "Corrected Calcium",
+   "correctedcalcium"
+  ],
+  [
+   "Cortisol",
+   "cortisol"
+  ],
+  [
+   "Creatinine",
+   "creatinine"
+  ],
+  [
+   "Cystatin C",
+   "cystatinc"
+  ],
+  [
+   "D-Dimer",
+   "ddimer"
+  ],
+  [
+   "D-димер",
+   "dдимер"
+  ],
+  [
+   "DHEA",
+   "dhea"
+  ],
+  [
+   "DHEA (Dehydroepiandrosteron",
+   "dheadehydroepiandrosteron"
+  ],
+  [
+   "Diamino-Oxidase (DAO)",
+   "diaminooxidasedao"
+  ],
+  [
+   "Eisen",
+   "eisen"
+  ],
+  [
+   "Eiweiß, Gesamt",
+   "eiweißgesamt"
+  ],
+  [
+   "Eosinophile",
+   "eosinophile"
+  ],
+  [
+   "Eosinophils (EOS #)",
+   "eosinophilseos#"
+  ],
+  [
+   "Eosinophils (EOS %)",
+   "eosinophilseos%"
+  ],
+  [
+   "Erythrocytes (RBC)",
+   "erythrocytesrbc"
+  ],
+  [
+   "Erythrozyten",
+   "erythrozyten"
+  ],
+  [
+   "Erythrozytenverteilungsbreite",
+   "erythrozytenverteilungsbreite"
+  ],
+  [
+   "FAI",
+   "fai"
+  ],
+  [
+   "FPSA",
+   "fpsa"
+  ],
+  [
+   "FSH",
+   "fsh"
+  ],
+  [
+   "FT3",
+   "ft3"
+  ],
+  [
+   "FT4",
+   "ft4"
+  ],
+  [
+   "Ferritin",
+   "ferritin"
+  ],
+  [
+   "Folic Acid",
+   "folicacid"
+  ],
+  [
+   "Folsäure",
+   "folsäure"
+  ],
+  [
+   "Free Androgen Index - FAI",
+   "freeandrogenindexfai"
+  ],
+  [
+   "Free T3",
+   "freet3"
+  ],
+  [
+   "Free T4",
+   "freet4"
+  ],
+  [
+   "Free Testosterone % Calculation",
+   "freetestosterone%calculation"
+  ],
+  [
+   "Free Testosterone Calculation (IM)",
+   "freetestosteronecalculationim"
+  ],
+  [
+   "GFR (CKD-EPI, Levey 2009)",
+   "gfrckdepilevey2009"
+  ],
+  [
+   "GFR (CKD-EPI-Formel)",
+   "gfrckdepiformel"
+  ],
+  [
+   "GFR (MDRD, Levey 2005)",
+   "gfrmdrdlevey2005"
+  ],
+  [
+   "GGT",
+   "ggt"
+  ],
+  [
+   "GOT (ASAT)",
+   "gotasat"
+  ],
+  [
+   "GOT (AST)",
+   "gotast"
+  ],
+  [
+   "GPT (ALAT)",
+   "gptalat"
+  ],
+  [
+   "GPT (ALT)",
+   "gptalt"
+  ],
+  [
+   "Gamma-Glutamyltransferase GGT",
+   "gammaglutamyltransferaseggt"
+  ],
+  [
+   "Globulin Calculation",
+   "globulincalculation"
+  ],
+  [
+   "Glucose venös (Plasma)",
+   "glucosevenösplasma"
+  ],
+  [
+   "Glukose (nüchtern)",
+   "glukosenüchtern"
+  ],
+  [
+   "HBE (MCH)",
+   "hbemch"
+  ],
+  [
+   "HBsAg",
+   "hbsag"
+  ],
+  [
+   "HDL",
+   "hdl"
+  ],
+  [
+   "HDL-Cholesterin",
+   "hdlcholesterin"
+  ],
+  [
+   "Haematocrit (HCT)",
+   "haematocrithct"
+  ],
+  [
+   "Haemoglobin (HGB)",
+   "haemoglobinhgb"
+  ],
+  [
+   "Harnstoff",
+   "harnstoff"
+  ],
+  [
+   "Harnsäure",
+   "harnsäure"
+  ],
+  [
+   "Hb A1c",
+   "hba1c"
+  ],
+  [
+   "Hb A1c (absolut)",
+   "hba1cabsolut"
+  ],
+  [
+   "HbA1c",
+   "hba1c"
+  ],
+  [
+   "HbA1c %",
+   "hba1c%"
+  ],
+  [
+   "HbA1c (IFCC)",
+   "hba1cifcc"
+  ],
+  [
+   "HbA1c (NGSP)",
+   "hba1cngsp"
+  ],
+  [
+   "Helicobacter pylori (антиген в кале)",
+   "helicobacterpyloriантигенвкале"
+  ],
+  [
+   "Homocystein",
+   "homocystein"
+  ],
+  [
+   "Homocysteine",
+   "homocysteine"
+  ],
+  [
+   "Hämatokrit",
+   "hämatokrit"
+  ],
+  [
+   "Hämoglobin",
+   "hämoglobin"
+  ],
+  [
+   "INR (internat. normal. ratio)",
+   "inrinternatnormalratio"
+  ],
+  [
+   "Immunglobulin A",
+   "immunglobulina"
+  ],
+  [
+   "Immunglobulin G",
+   "immunglobuling"
+  ],
+  [
+   "Immunglobulin M",
+   "immunglobulinm"
+  ],
+  [
+   "Interleukin 6",
+   "interleukin6"
+  ],
+  [
+   "Kalium",
+   "kalium"
+  ],
+  [
+   "Kreatinin",
+   "kreatinin"
+  ],
+  [
+   "Kreatinin (S)",
+   "kreatinins"
+  ],
+  [
+   "LDH (Lactat-Dehydrogenase)",
+   "ldhlactatdehydrogenase"
+  ],
+  [
+   "LDL-Cholesterin",
+   "ldlcholesterin"
+  ],
+  [
+   "Leukocytes (WBC)",
+   "leukocyteswbc"
+  ],
+  [
+   "Leukozyten",
+   "leukozyten"
+  ],
+  [
+   "Lipase",
+   "lipase"
+  ],
+  [
+   "Lipoprotein (A)",
+   "lipoproteina"
+  ],
+  [
+   "Low Density Lipoproteins",
+   "lowdensitylipoproteins"
+  ],
+  [
+   "Lp (a)",
+   "lpa"
+  ],
+  [
+   "Luteinizing Hormone",
+   "luteinizinghormone"
+  ],
+  [
+   "Lymphocyte (LYM #)",
+   "lymphocytelym#"
+  ],
+  [
+   "Lymphocyte (LYM %)",
+   "lymphocytelym%"
+  ],
+  [
+   "Lymphozyten",
+   "lymphozyten"
+  ],
+  [
+   "MCH (HbE)",
+   "mchhbe"
+  ],
+  [
+   "MCHC",
+   "mchc"
+  ],
+  [
+   "MCV",
+   "mcv"
+  ],
+  [
+   "Magnesium",
+   "magnesium"
+  ],
+  [
+   "Magnesium intraerythrozytär",
+   "magnesiumintraerythrozytär"
+  ],
+  [
+   "Mean Corpuscular Haemoglobin (MCH)",
+   "meancorpuscularhaemoglobinmch"
+  ],
+  [
+   "Mean Corpuscular Haemoglobin Concentration (MCHC)",
+   "meancorpuscularhaemoglobinconcentrationmchc"
+  ],
+  [
+   "Mean Corpuscular Volume (MCV)",
+   "meancorpuscularvolumemcv"
+  ],
+  [
+   "Mean Platelet Volume (MPV)",
+   "meanplateletvolumempv"
+  ],
+  [
+   "Monocyte (MON #)",
+   "monocytemon#"
+  ],
+  [
+   "Monocyte (MON %)",
+   "monocytemon%"
+  ],
+  [
+   "Monozyten",
+   "monozyten"
+  ],
+  [
+   "Myoglobin",
+   "myoglobin"
+  ],
+  [
+   "Natrium",
+   "natrium"
+  ],
+  [
+   "Neutrophil (NEU #)",
+   "neutrophilneu#"
+  ],
+  [
+   "Neutrophil (NEU %)",
+   "neutrophilneu%"
+  ],
+  [
+   "Non HDL Cholesterol Calculation",
+   "nonhdlcholesterolcalculation"
+  ],
+  [
+   "Non HDL-Cholesterin",
+   "nonhdlcholesterin"
+  ],
+  [
+   "Oestradiol",
+   "oestradiol"
+  ],
+  [
+   "PTT (part. Thromboplastinzeit)",
+   "pttpartthromboplastinzeit"
+  ],
+  [
+   "Parathormon",
+   "parathormon"
+  ],
+  [
+   "Phosphat, anorganisch",
+   "phosphatanorganisch"
+  ],
+  [
+   "Platelet Distribution Width (PDW)",
+   "plateletdistributionwidthpdw"
+  ],
+  [
+   "Platelet Large Cell Count (P-LCC)",
+   "plateletlargecellcountplcc"
+  ],
+  [
+   "Platelet Large Cell Ratio (P-LCR)",
+   "plateletlargecellratioplcr"
+  ],
+  [
+   "Platelets (PLT)",
+   "plateletsplt"
+  ],
+  [
+   "Potassium",
+   "potassium"
+  ],
+  [
+   "Procalcitonin (PCT)",
+   "procalcitoninpct"
+  ],
+  [
+   "Prolactin",
+   "prolactin"
+  ],
+  [
+   "Prothrombinzeit (Quick)",
+   "prothrombinzeitquick"
+  ],
+  [
+   "QPSA",
+   "qpsa"
+  ],
+  [
+   "RDW (Ery)",
+   "rdwery"
+  ],
+  [
+   "Red Cell Distribution Width (RDW-CV)",
+   "redcelldistributionwidthrdwcv"
+  ],
+  [
+   "Red Cell Distribution Width SD (RDW-SD)",
+   "redcelldistributionwidthsdrdwsd"
+  ],
+  [
+   "SHBG",
+   "shbg"
+  ],
+  [
+   "Segmentkernige",
+   "segmentkernige"
+  ],
+  [
+   "Selen (Se, AAS)",
+   "selenseaas"
+  ],
+  [
+   "Selen i.B. (Se, AAS)",
+   "selenibseaas"
+  ],
+  [
+   "Serotonin (HPLC)",
+   "serotoninhplc"
+  ],
+  [
+   "Serum Iron",
+   "serumiron"
+  ],
+  [
+   "Sex Hormone Binding Globulin (SHBG)",
+   "sexhormonebindingglobulinshbg"
+  ],
+  [
+   "Sodium",
+   "sodium"
+  ],
+  [
+   "TPSA",
+   "tpsa"
+  ],
+  [
+   "TSH",
+   "tsh"
+  ],
+  [
+   "TSH basal",
+   "tshbasal"
+  ],
+  [
+   "Testosteron",
+   "testosteron"
+  ],
+  [
+   "Testosteron gesamt",
+   "testosterongesamt"
+  ],
+  [
+   "Testosterone",
+   "testosterone"
+  ],
+  [
+   "Testosterone : Free Testosterone Ratio",
+   "testosteronefreetestosteroneratio"
+  ],
+  [
+   "Testosterone to Cortisol Ratio Calculation",
+   "testosteronetocortisolratiocalculation"
+  ],
+  [
+   "Thrombozyten",
+   "thrombozyten"
+  ],
+  [
+   "Thyroglobulin Antibodies - TgAb",
+   "thyroglobulinantibodiestgab"
+  ],
+  [
+   "Thyroid Peroxidase Antibodies - TPO Ab",
+   "thyroidperoxidaseantibodiestpoab"
+  ],
+  [
+   "Total Cholesterol/HDL Ratio Calculation",
+   "totalcholesterolhdlratiocalculation"
+  ],
+  [
+   "Total Creatine Kinase CK",
+   "totalcreatinekinaseck"
+  ],
+  [
+   "Total Protein",
+   "totalprotein"
+  ],
+  [
+   "Total protein",
+   "totalprotein"
+  ],
+  [
+   "Transferrin",
+   "transferrin"
+  ],
+  [
+   "Transferrin-Sättigung",
+   "transferrinsättigung"
+  ],
+  [
+   "Triglyceride",
+   "triglyceride"
+  ],
+  [
+   "Triglycerides",
+   "triglycerides"
+  ],
+  [
+   "Troponin",
+   "troponin"
+  ],
+  [
+   "Unreife Granulozyten",
+   "unreifegranulozyten"
+  ],
+  [
+   "Urea",
+   "urea"
+  ],
+  [
+   "Uric Acid",
+   "uricacid"
+  ],
+  [
+   "V 25-OH-Vitamin D",
+   "v25ohvitamind"
+  ],
+  [
+   "V HbA1c (NGSP)",
+   "vhba1cngsp"
+  ],
+  [
+   "Vitamin B12",
+   "vitaminb12"
+  ],
+  [
+   "Vitamin B6 (HPLC)",
+   "vitaminb6hplc"
+  ],
+  [
+   "Vitamin D",
+   "vitamind"
+  ],
+  [
+   "Vitamin H (Biotin)",
+   "vitaminhbiotin"
+  ],
+  [
+   "Zinc",
+   "zinc"
+  ],
+  [
+   "Zink (Zn, AAS)",
+   "zinkznaas"
+  ],
+  [
+   "Zink i.B. (Zn, AAS)",
+   "zinkibznaas"
+  ],
+  [
+   "alpha-1-Globulin",
+   "alpha1globulin"
+  ],
+  [
+   "alpha-2-Globulin",
+   "alpha2globulin"
+  ],
+  [
+   "basophile Granulozyten",
+   "basophilegranulozyten"
+  ],
+  [
+   "beta-1-Globulin",
+   "beta1globulin"
+  ],
+  [
+   "beta-2-Globulin",
+   "beta2globulin"
+  ],
+  [
+   "eGFR",
+   "egfr"
+  ],
+  [
+   "eGFR (CKD EPI 2009)",
+   "egfrckdepi2009"
+  ],
+  [
+   "eosinophile Granulozyten",
+   "eosinophilegranulozyten"
+  ],
+  [
+   "gamma-GT",
+   "gammagt"
+  ],
+  [
+   "gamma-Globulin",
+   "gammaglobulin"
+  ],
+  [
+   "neutrophile Granulozyten",
+   "neutrophilegranulozyten"
+  ],
+  [
+   "АЛТ",
+   "алт"
+  ],
+  [
+   "АСТ",
+   "аст"
+  ],
+  [
+   "АЧТВ",
+   "ачтв"
+  ],
+  [
+   "Билирубин общий",
+   "билирубинобщий"
+  ],
+  [
+   "Витамин B12",
+   "витаминb12"
+  ],
+  [
+   "Витамин D (25-OH)",
+   "витаминd25oh"
+  ],
+  [
+   "ГГТ",
+   "ггт"
+  ],
+  [
+   "Гематокрит",
+   "гематокрит"
+  ],
+  [
+   "Гемоглобин",
+   "гемоглобин"
+  ],
+  [
+   "Глюкоза",
+   "глюкоза"
+  ],
+  [
+   "Калий",
+   "калий"
+  ],
+  [
+   "Креатинин",
+   "креатинин"
+  ],
+  [
+   "ЛПВП",
+   "лпвп"
+  ],
+  [
+   "ЛПНП",
+   "лпнп"
+  ],
+  [
+   "Лейкоциты",
+   "лейкоциты"
+  ],
+  [
+   "МНО (INR)",
+   "мноinr"
+  ],
+  [
+   "Моча: pH",
+   "мочаph"
+  ],
+  [
+   "Моча: белок",
+   "мочабелок"
+  ],
+  [
+   "Моча: глюкоза",
+   "мочаглюкоза"
+  ],
+  [
+   "Моча: лейкоциты",
+   "мочалейкоциты"
+  ],
+  [
+   "Моча: нитриты",
+   "мочанитриты"
+  ],
+  [
+   "Моча: удельный вес",
+   "мочаудельныйвес"
+  ],
+  [
+   "Моча: цвет",
+   "мочацвет"
+  ],
+  [
+   "Мочевая кислота",
+   "мочеваякислота"
+  ],
+  [
+   "Мочевина",
+   "мочевина"
+  ],
+  [
+   "Натрий",
+   "натрий"
+  ],
+  [
+   "Общий белок",
+   "общийбелок"
+  ],
+  [
+   "Общий холестерин",
+   "общийхолестерин"
+  ],
+  [
+   "ПСА общий",
+   "псаобщий"
+  ],
+  [
+   "Протромбин по Квику",
+   "протромбинпоквику"
+  ],
+  [
+   "С-реактивный белок",
+   "среактивныйбелок"
+  ],
+  [
+   "СОЭ",
+   "соэ"
+  ],
+  [
+   "Свободный T4",
+   "свободныйt4"
+  ],
+  [
+   "Скорость клубочковой фильтрации (CKD-EPI, расчётная)",
+   "скоростьклубочковойфильтрацииckdepiрасчётная"
+  ],
+  [
+   "ТТГ",
+   "ттг"
+  ],
+  [
+   "Триглицериды",
+   "триглицериды"
+  ],
+  [
+   "Тромбоциты",
+   "тромбоциты"
+  ],
+  [
+   "Ферритин",
+   "ферритин"
+  ],
+  [
+   "Фибриноген",
+   "фибриноген"
+  ],
+  [
+   "Эритроциты",
+   "эритроциты"
+  ],
+  [
+   "√ FT3",
+   "ft3"
+  ],
+  [
+   "Hb-A1c:",
+   "hba1c"
+  ]
+ ]
+}

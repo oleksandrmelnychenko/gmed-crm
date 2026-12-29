@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { ChevronRight, FileHeart } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ChevronRight, FileHeart, Search } from "lucide-react";
 
 import { ParagraphText } from "@/components/paragraph-text";
 import { Badge } from "@/components/ui/badge";
@@ -8,6 +8,7 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
+import { examinationTypeOptions, useExaminationTypes } from "@/pages/patients/data/examination-types-store";
 import {
   savePatientExaminations,
   type AllDoctorOption,
@@ -17,10 +18,17 @@ import {
 import { specializationLabelForItem } from "@/pages/providers/model/specialization-labels";
 import type { ProviderSummary, SpecializationItem } from "@/pages/providers/model/types";
 import { ClinicalRecordSource } from "../clinical-record-source";
-import { mergeFilteredClinicalRecords } from "../clinical-specialization-filter";
 import { ClinicalSpecializationsField } from "../clinical-specializations-field";
 import { ProviderDoctorFields } from "../provider-doctor-fields";
 
+import {
+  examinationChoices,
+  examinationTypeName,
+  keepStoredOrder,
+  organName,
+  viewExaminations,
+  type ExaminationOrder,
+} from "../../../model/examination-view";
 import { ClinicalSection, Field } from "./clinical-primitives";
 import {
   attributionLabel,
@@ -38,7 +46,6 @@ export function PatientExaminationsSection({
   patientId,
   examinations,
   visibleExaminations,
-  activeSpecializationId,
   providers,
   allDoctors,
   specializations,
@@ -50,7 +57,6 @@ export function PatientExaminationsSection({
   patientId: string;
   examinations: ClinicalExamination[];
   visibleExaminations: ClinicalExamination[];
-  activeSpecializationId: string | null;
   providers: ProviderSummary[];
   allDoctors: AllDoctorOption[];
   specializations: SpecializationItem[];
@@ -61,7 +67,51 @@ export function PatientExaminationsSection({
 }) {
   const [expandedExaminations, setExpandedExaminations] = useState<ReadonlySet<string>>(() => new Set());
 
-  const collapsibleExaminationKeys = visibleExaminations
+  const [search, setSearch] = useState("");
+  const [type, setType] = useState<string | null>(null);
+  const [organ, setOrgan] = useState<string | null>(null);
+  const [order, setOrder] = useState<ExaminationOrder>("newest");
+  const types = useExaminationTypes();
+  const choices = useMemo(() => examinationChoices(visibleExaminations, types), [types, visibleExaminations]);
+  const organs = useMemo(
+    () => examinationChoices(type ? viewExaminations(visibleExaminations, { search: "", type, organ: null }, "newest", lang, () => [], types).items : visibleExaminations).organs,
+    [lang, type, types, visibleExaminations],
+  );
+  const view = useMemo(
+    () => viewExaminations(visibleExaminations, { search, type, organ }, order, lang, (item) =>
+      (item.specializations ?? []).map((entry) => specializationLabelForItem(entry, lang)), types),
+    [lang, order, organ, search, type, types, visibleExaminations],
+  );
+  const pills = (
+    label: string,
+    entries: readonly (readonly [string, number])[],
+    active: string | null,
+    nameOf: (id: string) => string,
+    choose: (id: string | null) => void,
+  ) => entries.length > 1 || active ? (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-1.5">
+      <span className="w-14 shrink-0 text-xs font-semibold text-muted-foreground">{label}</span>
+      {entries.map(([id, count]) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={active === id}
+          onClick={() => choose(active === id ? null : id)}
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors pointer-coarse:min-h-10",
+            active === id
+              ? "border-primary bg-primary text-primary-foreground"
+              : "border-border/70 bg-background text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {nameOf(id)}
+          <span className="font-mono text-[11px] tabular-nums opacity-80">{count}</span>
+        </button>
+      ))}
+    </div>
+  ) : null;
+
+  const collapsibleExaminationKeys = view.items
     .filter((item) => Boolean(item.result?.trim()))
     .map(examinationKey);
   const allExaminationsExpanded = collapsibleExaminationKeys.every((key) => expandedExaminations.has(key));
@@ -89,15 +139,59 @@ export function PatientExaminationsSection({
       title={tx("Обследования", "Befunde")}
       sectionClassName="bg-card"
       rowClassName="border-border/40 bg-card"
-      items={visibleExaminations}
+      items={view.items}
+      groups={view.groups}
+      groupOf={view.groupOf}
+      count={
+        <Badge variant="outline" className="rounded-full text-[11px]">
+          {view.items.length === visibleExaminations.length ? view.items.length : `${view.items.length} / ${visibleExaminations.length}`}
+        </Badge>
+      }
+      lead={visibleExaminations.length > 1 ? (
+        <div className="space-y-2 pb-1.5" data-testid="examination-filters">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-48 flex-1">
+              <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                data-readonly="exempt"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder={tx("Поиск по обследованиям", "Befunde durchsuchen")}
+                aria-label={tx("Поиск по обследованиям", "Befunde durchsuchen")}
+                className="h-8 rounded-lg bg-field pl-8"
+              />
+            </div>
+            <NativeComboboxSelect
+              value={order}
+              aria-label={tx("Сортировка", "Sortierung")}
+              className="h-8 w-52 max-w-full"
+              onChange={(event) => setOrder(event.target.value as ExaminationOrder)}
+            >
+              <option value="newest">{tx("Сначала новые", "Neueste zuerst")}</option>
+              <option value="oldest">{tx("Сначала старые", "Älteste zuerst")}</option>
+              <option value="type">{tx("По типу", "Nach Art")}</option>
+              <option value="specialization">{tx("По специализации", "Nach Spezialisierung")}</option>
+              <option value="doctor">{tx("По врачу", "Nach Arzt")}</option>
+              <option value="provider">{tx("По провайдеру", "Nach Provider")}</option>
+            </NativeComboboxSelect>
+          </div>
+          {pills(tx("Тип", "Art"), choices.types, type, (id) => examinationTypeName(id, lang, types), (id) => {
+            setType(id);
+            setOrgan(null);
+          })}
+          {pills(tx("Орган", "Organ"), organs, organ, (id) => organName(id, lang), setOrgan)}
+          {view.items.length === 0 ? (
+            <p className="py-3 text-center text-xs text-muted-foreground">{tx("Ничего не найдено", "Nichts gefunden")}</p>
+          ) : null}
+        </div>
+      ) : undefined}
       blank={blankExamination}
       isValid={(e) => e.title.trim() !== ""}
       canManage={canManage}
       tx={tx}
       onSave={async (next) => {
-        const merged = activeSpecializationId
-          ? mergeFilteredClinicalRecords(examinations, visibleExaminations, next)
-          : next;
+        const merged = keepStoredOrder(examinations, view.items, next);
         await savePatientExaminations(patientId, merged);
         onExaminationsChange(merged);
       }}
@@ -173,6 +267,9 @@ export function PatientExaminationsSection({
                   {formatAppDate(e.performed_on) || e.performed_on}
                 </span>
               ) : null}
+              {e.kind ? (
+                <Badge variant="outline" className="rounded-full text-[10px]">{examinationTypeName(e.kind, lang, types)}</Badge>
+              ) : null}
               <ClinicalRecordSource item={e} tx={tx} className="shrink-0" />
               {e.status === "pending" ? (
                 <Badge variant="outline" className="rounded-full border-amber-300 bg-amber-50 text-[10px] text-amber-700">
@@ -225,14 +322,9 @@ export function PatientExaminationsSection({
                 onChange={(e) => set({ kind: (e.target.value || null) as ClinicalExamination["kind"] })}
               >
                 <option value="">—</option>
-                <option value="sonography">Sonografie</option>
-                <option value="lab">Labor</option>
-                <option value="histology">Histologie</option>
-                <option value="ecg">EKG</option>
-                <option value="microbiology">Mikrobiologie</option>
-                <option value="radiology">Röntgen</option>
-                <option value="exam">{tx("Осмотр", "Untersuchung")}</option>
-                <option value="other">{tx("Другое", "Sonstige")}</option>
+                {examinationTypeOptions(types, draft.kind, lang).map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
               </NativeComboboxSelect>
             </Field>
             <Field label={tx("Статус", "Status")}>

@@ -12,6 +12,7 @@ import { StatusChip, type StatusChipTone } from "@/components/ui/status-chip";
 import { Banner, EmptyCell, PageHeader, TabLoader, TabShell, tokens } from "@/components/ui-shell";
 import { apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKeyOf, appWallClock, parseDateKey } from "@/lib/app-time-zone";
+import { inChosenUnit, labUnits } from "./model/lab-units";
 import { formatCount, type PluralWords } from "@/lib/i18n/plural";
 import { portalText, usePortalLang, type PortalLang } from "@/lib/portal-i18n";
 import { portalRecommendationDoctor, type PortalRecommendationItem } from "./model/portal-shared";
@@ -59,7 +60,7 @@ type Medication = {
   note?: Text;
 };
 type Procedure = { id: string; label: Text; performed_on: Text; provider_name: Text; doctor_name: Text; doctor_title: Text };
-type Examination = Procedure & { kind: Text; title: Text; status: Text; result: Text };
+type Examination = Procedure & { kind: Text; kind_name_de?: Text; kind_name_ru?: Text; title: Text; status: Text; result: Text };
 type MedicationState = Medication & { category: Text; status: Text; on_hold: boolean; hold_from: Text; hold_until: Text };
 type VaccinationOverviewItem = {
   disease: string; disease_other: Text; status: string; primary_done: number; required_doses: number;
@@ -77,6 +78,7 @@ type MedicalRecord = {
   medication_list?: MedicationState[];
   lab_results?: PortalLabResult[];
   lab_categories?: LabCategoryDecision[];
+  lab_units?: { analyte_key: string; unit: string }[];
   vitals_history?: PortalVitalPoint[];
   vaccination_overview?: VaccinationOverviewItem[];
   vaccination_updated_at?: Text;
@@ -410,7 +412,8 @@ export function PatientMedicalRecordPage() {
   ].filter((group) => group.rows.length > 0);
   const splitAllergies = splitAllergiesByPriority(record?.allergies ?? []);
   const labs = record?.lab_results ?? [];
-  const labGroups = buildLabCategoryGroups(labs, portalLang, labCategoryDecisions(record?.lab_categories));
+  const chosenUnits = labUnits(record?.lab_units);
+  const labGroups = buildLabCategoryGroups(labs.map((item) => inChosenUnit(item, chosenUnits)), portalLang, labCategoryDecisions(record?.lab_categories));
   const abnormalLabCount = labs.filter((item) => isAbnormalLabFlag(item.abnormal_flag)).length;
   const latestLabDate = labs.reduce<string | null>((latest, item) => {
     const key = appDateKeyOf(item.measured_at);
@@ -877,7 +880,7 @@ export function PatientMedicalRecordPage() {
                 title: <span className={rowTitle}>{tr(item.title)}</span>,
                 meta: (
                   <>
-                    {item.kind?.trim() ? <StatusChip>{examinationKindLabel[item.kind] ?? tr(item.kind)}</StatusChip> : null}
+                    {item.kind?.trim() ? <StatusChip>{examinationKindLabel[item.kind] ?? tr((portalLang === "ru" ? item.kind_name_ru : item.kind_name_de) ?? item.kind)}</StatusChip> : null}
                     {item.performed_on ? <span className={rowMeta}>{clinicalDate(item.performed_on)}</span> : null}
                     {doctorLine(item) ? <span className={cn(rowMeta, "sm:ml-auto")}>{doctorLine(item)}</span> : null}
                   </>

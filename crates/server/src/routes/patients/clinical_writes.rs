@@ -891,19 +891,26 @@ pub(super) async fn save_patient_examinations(
         if let Some(case_id) = item_case_id {
             used_cases.insert(case_id);
         }
-        let kind = clinical_one_of(
-            item.kind,
-            &[
-                "sonography",
-                "lab",
-                "histology",
-                "ecg",
-                "microbiology",
-                "radiology",
-                "exam",
-                "other",
-            ],
-        );
+        let kind = clinical_opt_text(item.kind).map(|kind| kind.to_lowercase());
+        // The office maintains the types; an unknown one must not vanish without a word.
+        if let Some(kind) = kind.as_deref() {
+            match sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM ref_examination_types WHERE id = $1)",
+            )
+            .bind(kind)
+            .fetch_one(&mut *tx)
+            .await
+            {
+                Ok(true) => {}
+                Ok(false) => {
+                    return err(StatusCode::UNPROCESSABLE_ENTITY, "Unknown examination type");
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "load examination type");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                }
+            }
+        }
         let status = clinical_one_of(item.status, &["final", "pending"])
             .unwrap_or_else(|| "final".to_string());
         let (provider_id, doctor_id) =

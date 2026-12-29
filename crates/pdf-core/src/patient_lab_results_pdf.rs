@@ -33,6 +33,11 @@ pub struct LabResultEntry {
     pub source_document_name: String,
     pub cells: [String; 9],
     pub flag: LabResultFlag,
+    /// Results with one key share a row, and the keys order the rows; empty: only results
+    /// with the same panel, name, norm and unit share one.
+    pub row_key: String,
+    /// The norm without the way it is written: a row names every different one.
+    pub reference_key: String,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -79,20 +84,39 @@ struct MatrixRow {
     analyte: String,
     reference: String,
     unit: String,
+    reference_keys: Vec<String>,
     values: BTreeMap<NaiveDate, Vec<usize>>,
 }
 
 fn matrix_rows(entries: &[LabResultEntry]) -> Vec<MatrixRow> {
     let mut rows = BTreeMap::new();
     for (index, entry) in entries.iter().enumerate() {
-        let key = [1, 3, 6, 5].map(|column| entry.cells[column].trim().to_owned());
-        let row = rows.entry(key.clone()).or_insert_with(|| MatrixRow {
-            panel: key[0].clone(),
-            analyte: key[1].clone(),
-            reference: key[2].clone(),
-            unit: key[3].clone(),
+        let shown = [1, 3, 6, 5].map(|column| entry.cells[column].trim().to_owned());
+        let key = if entry.row_key.is_empty() {
+            shown.to_vec()
+        } else {
+            vec![entry.row_key.clone()]
+        };
+        let row = rows.entry(key).or_insert_with(|| MatrixRow {
+            panel: shown[0].clone(),
+            analyte: shown[1].clone(),
+            reference: shown[2].clone(),
+            unit: shown[3].clone(),
+            reference_keys: vec![entry.reference_key.clone()],
             ..Default::default()
         });
+        if row.unit.is_empty() {
+            row.unit = shown[3].clone();
+        }
+        // Laboratories have norms of their own: none of them is left out.
+        if !shown[2].is_empty() && !row.reference_keys.contains(&entry.reference_key) {
+            row.reference_keys.push(entry.reference_key.clone());
+            row.reference = [row.reference.as_str(), shown[2].as_str()]
+                .into_iter()
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("; ");
+        }
         row.values
             .entry(entry.measured_date)
             .or_insert_with(Vec::new)
@@ -853,6 +877,8 @@ mod tests {
                 },
             ],
             flag,
+            row_key: String::new(),
+            reference_key: String::new(),
         }
     }
 
@@ -967,6 +993,26 @@ mod tests {
             grouped.values.keys().copied().collect::<Vec<_>>(),
             vec![base.measured_date, base.measured_date.succ_opt().unwrap()]
         );
+    }
+
+    #[test]
+    fn lab_rows_with_one_key_share_a_line_and_name_every_norm() {
+        let mut entries = vec![entry(2, false), entry(3, false), entry(4, false)];
+        for (value, reference, key) in [
+            (0, "80–96", "80–96"),
+            (1, "80,0–96,0", "80–96"),
+            (2, "79–95", "79–95"),
+        ] {
+            entries[value].row_key = "000|mcv|fl".into();
+            entries[value].cells[6] = reference.into();
+            entries[value].reference_key = key.into();
+        }
+        entries[1].cells[5] = String::new();
+        let rows = matrix_rows(&entries);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].reference, "80–96; 79–95");
+        assert_eq!(rows[0].unit, "mg/l");
+        assert_eq!(rows[0].values.len(), 3);
     }
 
     #[test]

@@ -6200,7 +6200,7 @@ async fn names_of_one_lab_test_are_joined_once_for_all_patients() {
         )
         .await
     };
-    let (status, _) = send("POST", join([&short, &long], &other)).await;
+    let (status, _) = send("POST", join([&short, &long], "  ")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // Joined in one card, and it holds for the other patient and for later results.
@@ -6431,4 +6431,161 @@ async fn known_lab_names_in_other_languages_are_one_analyte() {
     .await
     .expect("rules");
     assert_eq!(circles, 0);
+}
+
+#[tokio::test]
+async fn one_lab_test_is_one_name_whatever_the_spelling() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let bearer = auth_header_for(admin_id, "ceo");
+    let name_of = |name: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT lab_analyte_name($1)")
+                .bind(name)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let hba1c = name_of("HbA1c (NGSP)").await;
+    for printed in [
+        "HbA1c",
+        "Hb A1c",
+        "Hb-A1c:",
+        "V HbA1c (NGSP)",
+        "Hb A1c (absolut)",
+    ] {
+        assert_eq!(name_of(printed).await, hba1c, "{printed}");
+    }
+    assert_eq!(
+        name_of("1 Cholesterin, Gesamt").await,
+        name_of("Gesamtcholesterin").await
+    );
+    // Other measurements keep their own names.
+    for other in ["CRP hs", "Vitamin B1", "Active Vitamin B12", "Zink i.B."] {
+        assert_eq!(name_of(other).await, other);
+    }
+
+    // What the office takes out stays out, until it is joined again.
+    let tag = unique_tag("spelling").replace('-', "");
+    let (first, spelled, own) = (
+        format!("{tag} alpha beta"),
+        format!("{tag} alpha-beta"),
+        format!("{tag} Office name"),
+    );
+    let join = json!({ "analyte_names": [first, format!("{tag} gamma")], "target_name": own });
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/lab-analytes/names",
+        &bearer,
+        Some(join),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = |name: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT lab_analyte_name($1)")
+                .bind(name)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(stored(spelled.clone()).await, own);
+    let (status, body) = json_request(
+        &app,
+        "DELETE",
+        "/api/v1/lab-analytes/names",
+        &bearer,
+        Some(json!({ "alias_name": spelled })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored(spelled.clone()).await, spelled);
+    assert_eq!(stored(first.clone()).await, own);
+    let (status, body) = json_request(
+        &app,
+        "DELETE",
+        "/api/v1/lab-analytes/names",
+        &bearer,
+        Some(json!({ "alias_name": spelled })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[tokio::test]
+async fn the_office_maintains_the_examination_types() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let ceo = auth_header_for(admin_id, "ceo");
+    let tag = unique_tag("exam-type");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let path = "/api/v1/examination-types";
+    let (status, list) = json_request(&app, "GET", path, &ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let ids: Vec<&str> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        ids.contains(&"sonography") && ids.contains(&"mri"),
+        "{list}"
+    );
+
+    let draft = json!({ "name_de": format!("Art {tag}"), "name_ru": format!("Тип {tag}"), "words": ["Kapillar", "kapillar"] });
+    let (status, created) = json_request(&app, "POST", path, &ceo, Some(draft.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+    let (status, twice) = json_request(&app, "POST", path, &ceo, Some(draft)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{twice}");
+
+    let examinations = format!("/api/v1/patients/{patient_id}/examinations");
+    let save = |kind: &str| json!({ "items": [{ "title": "Synthetic", "kind": kind, "status": "final" }] });
+    let (status, saved) = json_request(&app, "POST", &examinations, &ceo, Some(save(&id))).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, unknown) =
+        json_request(&app, "POST", &examinations, &ceo, Some(save("nothing"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{unknown}");
+    let kind: Option<String> =
+        sqlx::query_scalar("SELECT kind FROM patient_examinations WHERE patient_id = $1")
+            .bind(patient_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(kind.as_deref(), Some(id.as_str()));
+
+    // In use it can be switched off, not deleted; a shipped one is never deleted.
+    let own = format!("{path}/{id}");
+    let (status, used) = json_request(&app, "DELETE", &own, &ceo, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{used}");
+    let off = json!({ "name_de": format!("Art {tag} 2"), "name_ru": format!("Тип {tag} 2"), "selectable": false });
+    let (status, changed) = json_request(&app, "PUT", &own, &ceo, Some(off)).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let (status, shipped) =
+        json_request(&app, "DELETE", &format!("{path}/sonography"), &ceo, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{shipped}");
+    sqlx::query("DELETE FROM patient_examinations WHERE patient_id = $1")
+        .bind(patient_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, deleted) = json_request(&app, "DELETE", &own, &ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE entity_type = 'examination_type' AND user_id = $1
+            AND action IN ('create_examination_type', 'update_examination_type', 'delete_examination_type')",
+    )
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(audited >= 3);
 }
