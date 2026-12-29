@@ -30,6 +30,7 @@ from .extraction import (
     OcrBlockMetadata,
     PageExtractionMetadata,
 )
+from .page_words import PageWord, PageWords
 from .paddle_runtime import _WORKER_ENV_ALLOWLIST
 
 _EXTRA_ENV_ALLOWLIST = frozenset(
@@ -144,7 +145,18 @@ def _deserialize_result(payload: dict[str, Any]) -> ExtractionResult:
         used_ocr=bool(meta_raw["used_ocr"]),
         pages=tuple(pages),
     )
-    return ExtractionResult(text=str(payload["text"]), metadata=metadata)
+    return ExtractionResult(
+        text=str(payload["text"]),
+        metadata=metadata,
+        page_words=tuple(
+            PageWords(
+                page_number=int(page["page_number"]),
+                words=tuple(PageWord(**word) for word in page["words"]),
+                second=tuple(PageWord(**word) for word in page["second"]),
+            )
+            for page in payload.get("page_words", ())
+        ),
+    )
 
 
 class _IsolatedExtractionRuntime:
@@ -307,6 +319,7 @@ def _serve_stdio() -> int:
                         "result": {
                             "text": result.text,
                             "metadata": asdict(result.metadata),
+                            "page_words": [asdict(page) for page in result.page_words],
                         },
                     },
                     separators=(",", ":"),

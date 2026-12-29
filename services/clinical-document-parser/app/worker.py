@@ -52,6 +52,8 @@ OCR_LOW_CONFIDENCE_WORD_RATIO_THRESHOLD = float(
 LOW_EXTRACTION_QUALITY_THRESHOLD = float(
     os.environ.get("PARSER_LOW_EXTRACTION_QUALITY_THRESHOLD", "0.60")
 )
+# off: not used; shadow: read beside the rules, counts in the log; on: proposed to the reviewer.
+TABLE_READER_MODE = os.environ.get("PARSER_TABLE_READER", "off").lower()
 WORKER_NAME = os.environ.get("PARSER_WORKER_ID", socket.gethostname())
 WORKER_ID = f"{WORKER_NAME}:{os.getpid()}:{uuid.uuid4().hex[:12]}"
 PUBLIC_ERROR_CODE = "CLINICAL_DOCUMENT_PARSER_FAILED"
@@ -935,6 +937,29 @@ def _validate_startup_config() -> None:
         )
 
 
+def parse_with_tables(extraction: ExtractionResult) -> ParseDraft:
+    """Parses a document, with the table reader as far as it is switched on."""
+
+    if TABLE_READER_MODE == "on":
+        return parse_clinical_text(extraction.text, extraction.page_words)
+    draft = parse_clinical_text(extraction.text)
+    if TABLE_READER_MODE == "shadow" and extraction.page_words:
+        try:
+            other = parse_clinical_text(extraction.text, extraction.page_words)
+        except Exception as exc:
+            LOGGER.warning("table reader comparison failed (%s)", type(exc).__name__)
+            return draft
+        rows, table_rows = (
+            [candidate for candidate in parsed.candidates if candidate.target == "lab_result"] for parsed in (draft, other)
+        )
+        # Counts only: no name and no value of a patient reaches the log.
+        LOGGER.info(
+            "table reader comparison: rows=%d selected=%d table_rows=%d table_selected=%d",
+            len(rows), sum(row.selected for row in rows), len(table_rows), sum(row.selected for row in table_rows),
+        )
+    return draft
+
+
 def _touch_heartbeat() -> None:
     try:
         HEARTBEAT_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -1118,7 +1143,7 @@ def run() -> None:
                             log_extraction_metrics(
                                 extraction.metadata, time.monotonic() - extraction_started
                             )
-                            parsed = parse_clinical_text(extraction.text)
+                            parsed = parse_with_tables(extraction)
                             enriched = enrich_draft_with_extraction(
                                 parsed, extraction.metadata, extraction.text
                             )

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import replace
 from io import BytesIO
 import logging
 import math
@@ -60,6 +62,8 @@ OCR_DESKEW_ENABLED = os.environ.get("PARSER_OCR_DESKEW", "true").lower() not in 
     "false",
     "no",
 }
+# The reader of laboratory tables by the places of their words. Off until measured.
+TABLE_READER_ENABLED = os.environ.get("PARSER_TABLE_READER", "off").lower() in {"on", "shadow"}
 OCR_MULTIPASS_ENABLED = os.environ.get("PARSER_OCR_MULTIPASS", "true").lower() not in {
     "0",
     "false",
@@ -142,6 +146,7 @@ try:
         _outcome_from_tesseract_data,
         _words_bbox,
     )
+    from .page_words import PageWord, PageWords
     from .extraction_text import (
         ExtractionMetadata,
         ExtractionResult,
@@ -185,6 +190,8 @@ except ModuleNotFoundError as _exc:
         "extraction_paddle",
         "extraction_tesseract",
         "extraction_text",
+        "app.page_words",
+        "page_words",
     }:
         raise
 
@@ -293,7 +300,9 @@ def _extract_from_file(
     if mime.startswith("image/"):
         outcome = _ocr_image(data, time.monotonic() + OCR_DOCUMENT_TIMEOUT_SECONDS)
         text = _checked_extracted_text(outcome.text)
-        return _make_result(text, 1, (_metadata_for_ocr(1, "image_document", "", outcome),))
+        return _make_result(
+            text, 1, (_metadata_for_ocr(1, "image_document", "", outcome),), _page_words(1, outcome)
+        )
     try:
         text = _checked_extracted_text(data.decode("utf-8").strip())
     except UnicodeDecodeError as exc:
@@ -430,7 +439,7 @@ def _extract_pdf(data: bytes, *, prefer_ocr_for_scan_pdf: bool = False) -> Extra
                 )
                 for index, quality in enumerate(native_qualities)
             )
-            return _make_result(text, len(native_pages), pages)
+            return _make_result(text, len(native_pages), pages, _native_page_words(data, range(len(native_pages))))
 
     return _ocr_weak_pdf_pages(
         data,
@@ -440,6 +449,40 @@ def _extract_pdf(data: bytes, *, prefer_ocr_for_scan_pdf: bool = False) -> Extra
         prefer_ocr_for_scan_pdf=prefer_ocr_for_scan_pdf,
         deadline=deadline,
     )
+
+
+def _native_page_words(data: bytes, numbers: Iterable[int]) -> tuple[PageWords, ...]:
+    """The printed words of pages that carry their text."""
+
+    if not TABLE_READER_ENABLED:
+        return ()
+    import pypdfium2 as pdfium
+
+    from .normwert_layout import _words
+
+    found: list[PageWords] = []
+    try:
+        pdf = pdfium.PdfDocument(data)
+    except Exception:
+        return ()
+    try:
+        for number in numbers:
+            page = pdf[number]
+            try:
+                words = tuple(
+                    PageWord(row["text"], left, top, left + width, top + height)
+                    for row in _words(page) for left, top, width, height in (row["bbox"],)
+                )
+            finally:
+                _close_resource(page)
+            if words:
+                found.append(PageWords(number + 1, words))
+    except Exception:
+        # Places are an addition; the text of the document stands without them.
+        LOGGER.warning("Word places of a native page are unavailable", exc_info=False)
+    finally:
+        _close_resource(pdf)
+    return tuple(found)
 
 
 def _place_normwert_columns(
@@ -539,6 +582,7 @@ def _ocr_weak_pdf_pages(
         return _make_result(text, len(recovered), pages)
 
     extracted_pages: list[str] = []
+    page_words: list[PageWords] = []
     page_metadata: list[PageExtractionMetadata] = []
     extracted_chars = 0
     if deadline is None:
@@ -568,6 +612,7 @@ def _ocr_weak_pdf_pages(
                 extracted_chars += len(native_text)
                 _check_extracted_text_limit(extracted_chars)
                 extracted_pages.append(native_text)
+                page_words.extend(_native_page_words(data, [page_number]))
                 page_metadata.append(
                     PageExtractionMetadata(
                         page_number=page_number + 1,
@@ -621,6 +666,7 @@ def _ocr_weak_pdf_pages(
             )
             if outcome is not None and (prefer_visual_result or _prefer_ocr(native_quality, outcome)):
                 page_text = outcome.text
+                page_words.extend(_page_words(page_number + 1, outcome))
                 page_metadata.append(
                     _metadata_for_ocr(page_number + 1, route_reason, native_text, outcome)
                 )
@@ -669,7 +715,13 @@ def _ocr_weak_pdf_pages(
                 _native_fallback_metadata(index, page_text, "pdf_page_count_disagreement")
             )
     text = _join_pdf_pages(extracted_pages)
-    return _make_result(text, max(page_count, len(extracted_pages)), tuple(page_metadata))
+    return _make_result(text, max(page_count, len(extracted_pages)), tuple(page_metadata), tuple(page_words))
+
+
+def _page_words(page_number: int, outcome: _OcrOutcome) -> tuple[PageWords, ...]:
+    if not TABLE_READER_ENABLED or not outcome.words:
+        return ()
+    return (PageWords(page_number, outcome.words, outcome.second_words),)
 
 
 def _ocr_image(data: bytes, deadline: float) -> _OcrOutcome:
@@ -855,12 +907,86 @@ def _run_ocr_engine(image: object, languages: str, deadline: float) -> _OcrOutco
         try:
             paddle_outcome = _run_paddle(image, deadline)
             if paddle_outcome.text.strip():
-                return paddle_outcome
+                return _with_second_reading(image, paddle_outcome, languages, deadline)
         except Exception as exc:
             # Model import, initialization, download, and inference failures
             # are page-local. Tesseract remains the deterministic fallback.
             LOGGER.warning("Paddle OCR failed; using Tesseract (%s)", type(exc).__name__)
     return _run_tesseract(image, languages, deadline)
+
+
+def _with_second_reading(
+    image: object, outcome: _OcrOutcome, languages: str, deadline: float
+) -> _OcrOutcome:
+    """A laboratory page is read by a second engine too, which confirms every number.
+
+    Print the first engine sees but cannot spell is mostly Cyrillic, and the second
+    engine reads that as well.
+    """
+
+    if not TABLE_READER_ENABLED:
+        return outcome
+    from .table_reader import may_hold_table
+
+    unknown = sum(not word.text for word in outcome.words) > 0.08 * len(outcome.words)
+    if not (unknown or may_hold_table(outcome.words)):
+        return outcome
+    if unknown:
+        # The first language leads: «АЛТ» is read as «ANT» where German does.
+        languages = "+".join(sorted(OCR_RUSSIAN_LANGUAGES.split("+"), key=lambda language: language != "rus"))
+    second = _run_tesseract(image, languages, deadline)
+    from .table_reader import unseen_numbers
+
+    try:
+        numbers = _reread_cells(image, unseen_numbers(outcome.words, second.words), deadline)
+    except (RuntimeError, ValueError, TypeError, KeyError):
+        # The page is read; only the confirmation of some numbers is missing.
+        numbers = ()
+    return replace(outcome, second_words=(*second.words, *numbers))
+
+
+def _reread_cells(
+    image: Any, places: list[tuple[float, float, float, float]], deadline: float
+) -> tuple[PageWord, ...]:
+    """Reads single cells cut from the scan, one below the other on a sheet of their own."""
+
+    remaining = deadline - time.monotonic()
+    if not places or remaining <= 0.5:
+        return ()
+    import pytesseract
+    from PIL import Image
+
+    tall, gap = 48, 26
+    places = places[:300]
+    cells = []
+    for left, top, right, bottom in places:
+        with image.crop((max(0, round(left)), max(0, round(top)), min(image.width, round(right)), min(image.height, round(bottom)))) as cell:
+            if cell.width < 3 or cell.height < 3:
+                cells.append(None)
+                continue
+            cells.append(cell.convert("L").resize((min(600, max(8, round(cell.width * tall / cell.height))), tall), Image.Resampling.LANCZOS))
+    sheet = Image.new("L", (700, (tall + gap) * len(cells) + gap), 255)
+    try:
+        for index, cell in enumerate(cells):
+            if cell is not None:
+                sheet.paste(cell, (40, gap + index * (tall + gap)))
+                cell.close()
+        data = pytesseract.image_to_data(
+            sheet, lang="eng", config="--oem 1 --psm 6 -c tessedit_char_whitelist=0123456789.,<>",
+            output_type=pytesseract.Output.DICT, timeout=min(OCR_PAGE_TIMEOUT_SECONDS, remaining),
+        )
+    finally:
+        sheet.close()
+    found: dict[int, list[str]] = {}
+    for index, raw in enumerate(data["text"]):
+        text = str(raw or "").strip()
+        if text:
+            row = int((data["top"][index] + data["height"][index] / 2 - gap / 2) // (tall + gap))
+            found.setdefault(row, []).append(text)
+    return tuple(
+        PageWord("".join(found[index]).strip(".,"), left, top, right, bottom)
+        for index, (left, top, right, bottom) in enumerate(places) if index in found
+    )
 
 
 def _get_paddle_ocr() -> object:

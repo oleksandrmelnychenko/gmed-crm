@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 import re
 import unicodedata
 from typing import Literal
+
+from .page_words import PageWord, PageWords
 
 OCR_LOW_CONFIDENCE_THRESHOLD = float(
     os.environ.get("PARSER_OCR_LOW_CONFIDENCE_THRESHOLD", "63")
@@ -60,6 +62,7 @@ class ExtractionMetadata:
 class ExtractionResult:
     text: str
     metadata: ExtractionMetadata
+    page_words: tuple[PageWords, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +87,8 @@ class _OcrOutcome:
     rotation: int = 0
     deskew_angle: float = 0.0
     timed_out: bool = False
+    words: tuple[PageWord, ...] = ()
+    second_words: tuple[PageWord, ...] = ()
 
     @property
     def combined_quality(self) -> float:
@@ -264,19 +269,7 @@ def _empty_ocr_outcome(
 def _replace_ocr_geometry(
     outcome: _OcrOutcome, rotation: int, deskew_angle: float
 ) -> _OcrOutcome:
-    return _OcrOutcome(
-        text=outcome.text,
-        confidence=outcome.confidence,
-        low_confidence_word_ratio=outcome.low_confidence_word_ratio,
-        languages=outcome.languages,
-        engine=outcome.engine,
-        word_count=outcome.word_count,
-        blocks=outcome.blocks,
-        text_quality=outcome.text_quality,
-        rotation=rotation,
-        deskew_angle=deskew_angle,
-        timed_out=outcome.timed_out,
-    )
+    return replace(outcome, rotation=rotation, deskew_angle=deskew_angle)
 
 
 def _should_try_cyrillic_fallback(outcome: _OcrOutcome) -> bool:
@@ -492,6 +485,7 @@ def _make_result(
     text: str,
     page_count: int,
     pages: tuple[PageExtractionMetadata, ...],
+    page_words: tuple[PageWords, ...] = (),
 ) -> ExtractionResult:
     return ExtractionResult(
         text=text,
@@ -501,4 +495,5 @@ def _make_result(
             used_ocr=any(page.source == "ocr" for page in pages),
             pages=pages,
         ),
+        page_words=page_words,
     )

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import math
 import re
 from statistics import median
 from typing import Any
 
+from .page_words import PageWord
 from .extraction_text import (
     OCR_LOW_CONFIDENCE_THRESHOLD,
     OcrBlockMetadata,
@@ -56,18 +58,8 @@ def _rescale_ocr_blocks(outcome: _OcrOutcome, scale_x: float, scale_y: float) ->
         )
         for block in outcome.blocks
     )
-    return _OcrOutcome(
-        text=outcome.text,
-        confidence=outcome.confidence,
-        low_confidence_word_ratio=outcome.low_confidence_word_ratio,
-        languages=outcome.languages,
-        engine=outcome.engine,
-        word_count=outcome.word_count,
-        blocks=blocks,
-        text_quality=outcome.text_quality,
-        rotation=outcome.rotation,
-        deskew_angle=outcome.deskew_angle,
-        timed_out=outcome.timed_out,
+    return replace(
+        outcome, blocks=blocks, words=tuple(word.scaled(scale_x, scale_y) for word in outcome.words)
     )
 
 
@@ -100,6 +92,7 @@ def _paddle_image_array(image: object) -> object:
 
 def _outcome_from_paddle_results(results: object) -> _OcrOutcome:
     rows: list[dict[str, Any]] = []
+    words: list[PageWord] = []
     iterable = _as_sequence(results)
     for result in iterable:
         payload = _paddle_result_payload(result)
@@ -110,12 +103,14 @@ def _outcome_from_paddle_results(results: object) -> _OcrOutcome:
             boxes = _as_sequence(payload.get("rec_polys"))
         for index, raw_text in enumerate(texts):
             text = str(raw_text or "").strip()
-            if not text:
-                continue
+            bbox = _paddle_bbox(boxes[index]) if index < len(boxes) else (0, 0, 0, 0)
             confidence = (
                 _normalize_ocr_confidence(scores[index]) if index < len(scores) else None
             )
-            bbox = _paddle_bbox(boxes[index]) if index < len(boxes) else (0, 0, 0, 0)
+            # A place without text is print in letters this model does not know.
+            words.append(PageWord(text, bbox[0], bbox[1], bbox[0] + bbox[2], bbox[1] + bbox[3], confidence))
+            if not text:
+                continue
             rows.append({"text": text, "confidence": confidence, "bbox": bbox})
 
     rows = _sort_paddle_rows(_without_vertical_margin_artifacts(rows))
@@ -172,6 +167,7 @@ def _outcome_from_paddle_results(results: object) -> _OcrOutcome:
         word_count=total_words,
         blocks=tuple(blocks),
         text_quality=quality,
+        words=tuple(words),
     )
 
 

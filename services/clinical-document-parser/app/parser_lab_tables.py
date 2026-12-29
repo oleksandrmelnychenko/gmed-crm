@@ -48,12 +48,12 @@ LAB_DATE_RE = re.compile(
 
 # Matched against lower-case text without diacritics.
 LAB_SAMPLE_DATE_LABEL_RE = re.compile(
-    r"(?:proben?|blut|material)?-?(?:entnahme|abnahme)(?:datum|zeitpunkt)?|sample date|collected(?: on)?|date collected"
+    r"(?:proben?|blut|material)?-?(?:entnahme|abnahme)(?:datum|zeitpunkt)?|sample date|collected(?: on)?|date collected|дата\s+(?:взятия|забора|сбора)(?:\s+\w+)?"
 )
 
 
 LAB_RECEIPT_DATE_LABEL_RE = re.compile(
-    r"(?:proben?|material|labor)?-?eingang(?:s?datum)?|received(?: on)?|date received"
+    r"(?:proben?|material|labor)?-?eingang(?:s?datum)?|received(?: on)?|date received|дата\s+поступления(?:\s+\w+)?"
 )
 
 

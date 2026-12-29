@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 import re
 
 from . import PARSER_VERSION
@@ -22,6 +23,8 @@ from .english_sections import (
 from .biomarker_sheet import biomarker_sheet_candidates
 from .normwert_layout import unread_history_pages
 from .lab_coverage import coverage_warnings
+from .page_words import PageWords
+from .table_reader import better_reading, read_tables
 from .normwert_sheet import normwert_sheet_candidates
 from .parser_common import (
     CONFIDENCE_BASE,
@@ -246,7 +249,9 @@ def _laboratory_rows_in_page_order(candidates: list[ClinicalCandidate]) -> list[
     return [next(rows) if candidate.target == "lab_result" else candidate for candidate in candidates]
 
 
-def parse_clinical_text(text: str) -> ParseDraft:
+def parse_clinical_text(text: str, page_words: Sequence[PageWords] = ()) -> ParseDraft:
+    """``page_words``: the places of the words, where the table reader is switched on."""
+
     layout = _normalize_layout_text(text)
     clean = _normalize_text(layout)
     language = _detect_language(clean)
@@ -375,6 +380,14 @@ def parse_clinical_text(text: str) -> ParseDraft:
             )
         else:
             warnings.append("No supported clinical sections were recognized; manual review is required.")
+    if page_words:
+        laboratory = better_reading(
+            [candidate for candidate in candidates if candidate.target == "lab_result"], read_tables(page_words, layout)
+        )
+        if laboratory:
+            document_type = "laboratory_report" if document_type in {"medical_report"} else document_type
+            warnings = [warning for warning in warnings if not warning.startswith("No supported clinical sections")]
+        candidates = [candidate for candidate in candidates if candidate.target != "lab_result"] + laboratory
     candidates = _laboratory_rows_in_page_order(candidates)
     warnings.extend(coverage_warnings(layout, candidates))
     if language == "en":

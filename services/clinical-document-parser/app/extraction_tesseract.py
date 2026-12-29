@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from typing import Any
 
+from .page_words import PageWord
 from .extraction_text import (
     OCR_LOW_CONFIDENCE_THRESHOLD,
     OcrBlockMetadata,
@@ -74,6 +75,10 @@ def _outcome_from_grid_data(
         low_confidence_word_ratio=low / total if total else None,
         languages=languages, engine="tesseract", word_count=total,
         blocks=tuple(blocks), text_quality=_assess_text_quality(text),
+        words=tuple(
+            PageWord(word["text"], word["left"], word["top"], word["left"] + word["width"], word["top"] + word["height"], word["confidence"])
+            for row in rows for cell in row for word in cell
+        ),
     )
 
 
@@ -167,6 +172,10 @@ def _outcome_from_tesseract_data(data: dict[str, Any], languages: str) -> _OcrOu
         word_count=total_words,
         blocks=tuple(block_metadata),
         text_quality=quality,
+        words=tuple(
+            PageWord(word["text"], word["left"], word["top"], word["left"] + word["width"], word["top"] + word["height"], word["confidence"])
+            for group in word_groups.values() for word in group
+        ),
     )
 
 
