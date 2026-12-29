@@ -123,6 +123,7 @@ type UploadPhase =
 export function ImagingStudiesPanel({
   patientId,
   patientBirthDate,
+  className,
   canManage = false,
   canUpload,
   text,
@@ -131,6 +132,7 @@ export function ImagingStudiesPanel({
   patientId?: string;
   patientBirthDate?: string | null;
   canManage?: boolean;
+  className?: string;
   canUpload: boolean;
   text: ImagingPanelText;
 }) {
@@ -348,7 +350,7 @@ export function ImagingStudiesPanel({
     uploadPhase?.step === "done" && uploadPhase.state.stored + uploadPhase.state.duplicates === 0;
 
   return (
-    <section data-testid="imaging-studies" className="overflow-hidden rounded-xl border border-border/70 bg-card">
+    <section data-testid="imaging-studies" className={cn("overflow-hidden rounded-xl border border-border/70 bg-card", className)}>
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h3 className="min-w-0 break-words text-sm font-semibold tracking-tight text-foreground">

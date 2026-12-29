@@ -51,10 +51,42 @@ struct Entry {
     indent: f32,
     critical: bool,
 }
+#[derive(Default)]
 struct Section {
     title: String,
     entries: Vec<Entry>,
+    tables: Vec<Table>,
 }
+
+/// A table in the manner of the medication plan.
+struct Table {
+    columns: Vec<TableColumn>,
+    rows: Vec<TableRow>,
+}
+struct TableColumn {
+    title: String,
+    width: f32,
+    centered: bool,
+}
+#[derive(Default)]
+struct TableCell {
+    strong: String,
+    text: String,
+}
+#[derive(Default)]
+struct TableRow {
+    /// The heading this row stands under; a new one opens a band.
+    group: String,
+    cells: Vec<TableCell>,
+    /// Where the row comes from, below it over the whole width.
+    source: Vec<String>,
+}
+const TABLE_SIZE: f32 = 8.0;
+const TABLE_LINE: f32 = 3.7;
+const TABLE_SOURCE_SIZE: f32 = 7.0;
+const TABLE_SOURCE_LINE: f32 = 3.2;
+const TABLE_PAD: f32 = 1.4;
+const TABLE_BAND: f32 = 6.2;
 
 fn value(row: &Value, key: &str) -> String {
     match &row[key] {
@@ -338,8 +370,271 @@ fn section(
         sections.push(Section {
             title: context.tx(ru, de).to_owned(),
             entries,
+            ..Section::default()
         });
     }
+}
+
+fn plain(text: impl Into<String>) -> TableCell {
+    TableCell {
+        text: text.into(),
+        ..TableCell::default()
+    }
+}
+
+fn medication_table(context: &ClinicalReportContext, rows: &[Value]) -> Table {
+    let columns = [
+        (
+            "Торговое название / ACT-значение",
+            "Handelsname / ACT-Bedeutung",
+            33.4,
+        ),
+        ("Дозировка", "Stärke", 15.4),
+        ("Форма / применение", "Form / Anwendung", 22.6),
+        ("Утро", "Morgens", 10.8),
+        ("День", "Mittags", 10.8),
+        ("Вечер", "Abends", 10.8),
+        ("Ночь", "Zur Nacht", 10.8),
+        ("Указания / период приёма", "Hinweise / Zeitraum", 31.4),
+        ("Показание", "Grund", 28.0),
+    ]
+    .into_iter()
+    .map(|(ru, de, width)| TableColumn {
+        title: context.tx(ru, de).to_owned(),
+        width,
+        centered: width < 12.0,
+    })
+    .collect();
+    let groups = [
+        ("dauer", "Постоянная терапия", "Dauermedikation"),
+        ("besondere", "В особое время", "Zu besonderen Zeiten"),
+        ("selbst", "Самолечение", "Selbstmedikation"),
+        ("", "Другие препараты", "Weitere Medikamente"),
+    ];
+    let place = |row: &Value| {
+        let category = value(row, "category");
+        groups
+            .iter()
+            .position(|(key, ..)| *key == category)
+            .unwrap_or(groups.len() - 1)
+    };
+    let mut ordered: Vec<&Value> = rows.iter().collect();
+    ordered.sort_by_key(|row| place(row));
+    let rows = ordered
+        .into_iter()
+        .map(|row| {
+            let name = value(row, "handelsname");
+            let agent = value(row, "wirkstoff");
+            let unit = value(row, "einheit");
+            let dose = |key: &str| {
+                let dose = value(row, key);
+                plain(if dose.is_empty() { "–".into() } else { dose })
+            };
+            let form = [
+                dosage_form_label(&value(row, "form"), context.russian),
+                route_label(&value(row, "einnahmeform"), context.russian),
+            ]
+            .into_iter()
+            .filter(|text| !text.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+            let mut notes: Vec<String> = ["hinweis", "sonstige_vermerke"]
+                .into_iter()
+                .map(|key| clean_note(&value(row, key)))
+                .filter(|text| !text.is_empty())
+                .collect();
+            field(&mut notes, context.tx("Единица", "Einheit"), unit);
+            for (key, ru, de) in [
+                ("einnahme_von", "Приём с", "Einnahme ab"),
+                ("einnahme_bis", "Приём до", "Einnahme bis"),
+            ] {
+                field(&mut notes, context.tx(ru, de), date(&value(row, key)));
+            }
+            let (_, ru, de) = groups[place(row)];
+            TableRow {
+                group: context.tx(ru, de).to_owned(),
+                cells: vec![
+                    if name.is_empty() {
+                        TableCell {
+                            strong: agent,
+                            ..TableCell::default()
+                        }
+                    } else {
+                        TableCell {
+                            strong: name,
+                            text: agent,
+                        }
+                    },
+                    plain(value(row, "staerke")),
+                    plain(form),
+                    dose("dose_morgens"),
+                    dose("dose_mittags"),
+                    dose("dose_abends"),
+                    dose("dose_nachts"),
+                    plain(notes.join("\n")),
+                    plain(clean_note(&value(row, "grund"))),
+                ],
+                source: source(context, row),
+            }
+        })
+        .collect();
+    Table { columns, rows }
+}
+
+const VITAL_KEYS: &[&str] = &[
+    "bp_systolic",
+    "bp_diastolic",
+    "heart_rate",
+    "temperature_c",
+    "oxygen_saturation",
+    "respiratory_rate",
+    "weight_kg",
+    "height_cm",
+    "bmi",
+];
+
+/// An import writes the values it read into the note once more; the table shows them already.
+fn repeats_the_values(row: &Value, note: &str) -> bool {
+    const LABELS: &[&str] = &[
+        "rr",
+        "systolisch",
+        "diastolisch",
+        "herzfrequenz",
+        "puls",
+        "temperatur",
+        "c",
+        "spo",
+        "atemfrequenz",
+        "gewicht",
+        "kg",
+        "größe",
+        "cm",
+        "ад",
+        "систолическое",
+        "диастолическое",
+        "пульс",
+        "температура",
+        "частота",
+        "дыхания",
+        "вес",
+        "масса",
+        "кг",
+        "рост",
+        "см",
+    ];
+    let known: Vec<f64> = VITAL_KEYS
+        .iter()
+        .filter_map(|key| value(row, key).parse().ok())
+        .collect();
+    let mut numbers = 0;
+    let only_values = note.split_whitespace().all(|token| {
+        let token = token.trim_matches(|c: char| !c.is_alphanumeric());
+        if let Ok(number) = token.replace(',', ".").parse::<f64>() {
+            numbers += 1;
+            return known.contains(&number);
+        }
+        let word: String = token
+            .chars()
+            .filter(|c| c.is_alphabetic())
+            .collect::<String>()
+            .to_lowercase();
+        word.is_empty() || LABELS.contains(&word.as_str())
+    });
+    numbers > 0 && only_values
+}
+
+fn vitals_tables(context: &ClinicalReportContext, rows: &[Value]) -> Vec<Table> {
+    let pressure = |row: &Value| {
+        let (upper, lower) = (value(row, "bp_systolic"), value(row, "bp_diastolic"));
+        if upper.is_empty() && lower.is_empty() {
+            String::new()
+        } else {
+            let part = |text: String| if text.is_empty() { "–".into() } else { text };
+            format!("{}/{}", part(upper), part(lower))
+        }
+    };
+    let shown = |row: &Value, key: &str| {
+        let text = if key == "bp" {
+            pressure(row)
+        } else {
+            value(row, key)
+        };
+        text.replace('.', ",")
+    };
+    let parameters: Vec<_> = [
+        ("bp", "АД, мм рт. ст.", "Blutdruck, mmHg"),
+        ("heart_rate", "Пульс, /мин", "Puls, /min"),
+        ("temperature_c", "Темп., °C", "Temp., °C"),
+        ("oxygen_saturation", "SpO2, %", "SpO2, %"),
+        ("respiratory_rate", "Дыхание, /мин", "Atmung, /min"),
+        ("weight_kg", "Масса, кг", "Gewicht, kg"),
+        ("height_cm", "Рост, см", "Größe, cm"),
+        ("bmi", "ИМТ, кг/м²", "BMI, kg/m²"),
+        ("waist_cm", "Талия, см", "Taille, cm"),
+        ("glucose_mmol", "Сахар, ммоль/л", "Zucker, mmol/l"),
+        ("steps", "Шаги", "Schritte"),
+        ("sleep_hours", "Сон, ч", "Schlaf, Std."),
+    ]
+    .into_iter()
+    .filter(|(key, ..)| rows.iter().any(|row| !shown(row, key).is_empty()))
+    .collect();
+    const DATE_WIDTH: f32 = 30.0;
+    let mut tables: Vec<Table> = parameters
+        .chunks(8)
+        .map(|part| {
+            let width = (WIDTH - DATE_WIDTH) / part.len().max(6) as f32;
+            let mut columns = vec![TableColumn {
+                title: context.tx("Дата", "Datum").to_owned(),
+                width: WIDTH - width * part.len() as f32,
+                centered: false,
+            }];
+            columns.extend(part.iter().map(|(_, ru, de)| TableColumn {
+                title: context.tx(ru, de).to_owned(),
+                width,
+                centered: true,
+            }));
+            Table {
+                columns,
+                rows: rows
+                    .iter()
+                    .filter(|row| part.iter().any(|(key, ..)| !shown(row, key).is_empty()))
+                    .map(|row| {
+                        let mut cells = vec![TableCell {
+                            strong: recorded_time(row, "measured_at", "measured_at_precision"),
+                            ..TableCell::default()
+                        }];
+                        cells.extend(part.iter().map(|(key, ..)| {
+                            let text = shown(row, key);
+                            plain(if text.is_empty() { "–".into() } else { text })
+                        }));
+                        TableRow {
+                            cells,
+                            ..TableRow::default()
+                        }
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
+    // Note and origin stand once, below the last part that names the day.
+    for row in rows {
+        let day = recorded_time(row, "measured_at", "measured_at_precision");
+        let note = clean_note(&value(row, "notes"));
+        let mut lines = Vec::new();
+        if !repeats_the_values(row, &note) {
+            field(&mut lines, context.tx("Примечание", "Hinweis"), note);
+        }
+        lines.extend(source(context, row));
+        if let Some(target) = tables
+            .iter_mut()
+            .rev()
+            .flat_map(|table| table.rows.iter_mut())
+            .find(|target| target.source.is_empty() && target.cells[0].strong == day)
+        {
+            target.source = lines;
+        }
+    }
+    tables
 }
 
 fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
@@ -783,81 +1078,8 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
             .collect(),
     );
 
-    let mut medications = records(data, "medications")
-        .iter()
-        .map(|row| {
-            let mut lines = fields(
-                context,
-                row,
-                &[
-                    ("wirkstoff", "ACT-значение", "ACT-Bedeutung"),
-                    ("staerke", "Дозировка", "Stärke"),
-                ],
-            );
-            field(
-                &mut lines,
-                context.tx("Форма", "Darreichungsform"),
-                dosage_form_label(&value(row, "form"), context.russian),
-            );
-            field(
-                &mut lines,
-                context.tx("Способ применения", "Anwendung"),
-                route_label(&value(row, "einnahmeform"), context.russian),
-            );
-            lines.extend(fields(
-                context,
-                row,
-                &[
-                    ("einheit", "Единица", "Einheit"),
-                    ("hinweis", "Указания", "Hinweise"),
-                    ("grund", "Показание", "Grund"),
-                    ("sonstige_vermerke", "Примечание", "Weitere Hinweise"),
-                ],
-            ));
-            let doses = [
-                ("dose_morgens", "Утро", "Morgens"),
-                ("dose_mittags", "День", "Mittags"),
-                ("dose_abends", "Вечер", "Abends"),
-                ("dose_nachts", "Ночь", "Zur Nacht"),
-            ]
-            .into_iter()
-            .map(|(key, ru, de)| {
-                let dose = value(row, key);
-                format!(
-                    "{}: {}",
-                    context.tx(ru, de),
-                    if dose.is_empty() { "-" } else { &dose }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(" | ");
-            lines.insert(0, doses);
-            for (key, ru, de) in [
-                ("einnahme_von", "Приём с", "Einnahme ab"),
-                ("einnahme_bis", "Приём до", "Einnahme bis"),
-            ] {
-                field(&mut lines, context.tx(ru, de), date(&value(row, key)));
-            }
-            field(
-                &mut lines,
-                context.tx("Категория", "Kategorie"),
-                code(context, &value(row, "category")),
-            );
-            let name = value(row, "handelsname");
-            Entry {
-                title: if name.is_empty() {
-                    value(row, "wirkstoff")
-                } else {
-                    name
-                },
-                lines,
-                source: source(context, row),
-                indent: 0.0,
-                critical: false,
-            }
-        })
-        .collect::<Vec<_>>();
-    if medications.is_empty() {
+    let mut medications = Vec::new();
+    if records(data, "medications").is_empty() {
         medications.push(Entry {
             lines: vec![
                 context
@@ -878,55 +1100,26 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
         "Aktuelle Medikation",
         medications,
     );
+    if context.includes("medications") && !records(data, "medications").is_empty() {
+        sections.push(Section {
+            title: context
+                .tx("Актуальная медикация", "Aktuelle Medikation")
+                .to_owned(),
+            tables: vec![medication_table(context, records(data, "medications"))],
+            ..Section::default()
+        });
+    }
 
-    section(
-        context,
-        &mut sections,
-        "vitals",
-        "Последние витальные показатели",
-        "Letzte Vitalparameter",
-        records(data, "vitals")
-            .iter()
-            .map(|row| Entry {
-                title: recorded_time(row, "measured_at", "measured_at_precision"),
-                lines: fields(
-                    context,
-                    row,
-                    &[
-                        (
-                            "bp_systolic",
-                            "Систолическое АД, мм рт. ст.",
-                            "Systolischer Blutdruck, mmHg",
-                        ),
-                        (
-                            "bp_diastolic",
-                            "Диастолическое АД, мм рт. ст.",
-                            "Diastolischer Blutdruck, mmHg",
-                        ),
-                        ("heart_rate", "Пульс, /мин", "Puls, /min"),
-                        ("temperature_c", "Температура, °C", "Temperatur, °C"),
-                        ("oxygen_saturation", "SpO2, %", "SpO2, %"),
-                        (
-                            "respiratory_rate",
-                            "Частота дыхания, /мин",
-                            "Atemfrequenz, /min",
-                        ),
-                        ("weight_kg", "Масса, кг", "Gewicht, kg"),
-                        ("height_cm", "Рост, см", "Größe, cm"),
-                        ("bmi", "ИМТ, кг/м²", "BMI, kg/m²"),
-                        ("glucose_mmol", "Сахар, ммоль/л", "Blutzucker, mmol/l"),
-                        ("steps", "Шаги", "Schritte"),
-                        ("sleep_hours", "Сон, ч", "Schlaf, Std."),
-                        ("waist_cm", "Объём талии, см", "Taillenumfang, cm"),
-                        ("notes", "Примечание", "Hinweis"),
-                    ],
-                ),
-                source: source(context, row),
-                indent: 0.0,
-                critical: false,
-            })
-            .collect(),
-    );
+    let vitals = vitals_tables(context, records(data, "vitals"));
+    if context.includes("vitals") && !vitals.is_empty() {
+        sections.push(Section {
+            title: context
+                .tx("Последние витальные показатели", "Letzte Vitalparameter")
+                .to_owned(),
+            tables: vitals,
+            ..Section::default()
+        });
+    }
 
     let vaccination = value(&data["impfstatus"], "status_text");
     if !vaccination.is_empty() {
@@ -1198,7 +1391,13 @@ impl Layout<'_> {
         let first_entry = section
             .entries
             .first()
-            .map_or(0.0, |entry| self.entry_start_height(entry));
+            .map_or(0.0, |entry| self.entry_start_height(entry))
+            .max(
+                section
+                    .tables
+                    .first()
+                    .map_or(0.0, |table| self.table_start_height(table)),
+            );
         self.ensure((12.0 + first_entry).max(30.0))?;
         self.current_section = section.title.clone();
         self.section_heading(&section.title);
@@ -1220,8 +1419,282 @@ impl Layout<'_> {
             }
             self.y -= 3.0;
         }
+        if !section.tables.is_empty() {
+            // The head of a table brings its own air.
+            self.y += 3.5;
+        }
+        for table in &section.tables {
+            self.table(table)?;
+            self.y -= 5.0;
+        }
         self.y -= 2.0;
         Ok(())
+    }
+
+    fn table_header(&mut self, table: &Table) {
+        let titles: Vec<Vec<String>> = table
+            .columns
+            .iter()
+            .map(|column| {
+                let margin = if column.centered { 0.9 } else { 2.4 };
+                self.wrap(&column.title, 6.6, column.width - margin, true)
+            })
+            .collect();
+        let height = titles.iter().map(Vec::len).max().unwrap_or(1) as f32 * 3.0 + 3.0;
+        self.rect(LEFT, self.y - height, WIDTH, height, brand::paper_tint());
+        let mut x = LEFT;
+        for (column, lines) in table.columns.iter().zip(&titles) {
+            for (index, line) in lines.iter().enumerate() {
+                let left = if column.centered {
+                    x + (column.width - self.width(line, 6.6, true)) / 2.0
+                } else {
+                    x + TABLE_PAD
+                };
+                self.text(
+                    left,
+                    self.y - 3.6 - index as f32 * 3.0,
+                    line,
+                    6.6,
+                    true,
+                    true,
+                );
+            }
+            x += column.width;
+        }
+        self.y -= height;
+        self.rect(LEFT, self.y, WIDTH, 0.3, brand::graphite());
+    }
+
+    fn table_band(&mut self, title: &str) {
+        if title.is_empty() {
+            return;
+        }
+        self.rect(
+            LEFT,
+            self.y - TABLE_BAND,
+            WIDTH,
+            TABLE_BAND,
+            brand::paper_tint(),
+        );
+        self.text(LEFT + TABLE_PAD, self.y - 4.2, title, 8.4, true, false);
+        self.y -= TABLE_BAND;
+    }
+
+    /// A word wider than its column is divided with a hyphen.
+    fn cell_lines(&self, text: &str, width: f32, bold: bool) -> Vec<String> {
+        let fits = |text: &str| self.width(text, TABLE_SIZE, bold) <= width;
+        let divided = text
+            .lines()
+            .map(|line| {
+                line.split_whitespace()
+                    .flat_map(|word| {
+                        let mut parts = Vec::new();
+                        let mut part = String::new();
+                        for character in word.chars() {
+                            if !part.is_empty()
+                                && !fits(word)
+                                && !fits(&format!("{part}{character}-"))
+                            {
+                                part.push('-');
+                                parts.push(std::mem::take(&mut part));
+                            }
+                            part.push(character);
+                        }
+                        parts.push(part);
+                        parts
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.wrap(&divided, TABLE_SIZE, width, bold)
+    }
+
+    /// The lines of every cell; `true`: in bold.
+    fn table_cells(&self, table: &Table, row: &TableRow) -> Vec<Vec<(String, bool)>> {
+        table
+            .columns
+            .iter()
+            .zip(&row.cells)
+            .map(|(column, cell)| {
+                let width = column.width - TABLE_PAD * 2.0;
+                let mut lines: Vec<(String, bool)> = self
+                    .cell_lines(&cell.strong, width, true)
+                    .into_iter()
+                    .map(|line| (line, true))
+                    .collect();
+                lines.extend(
+                    self.cell_lines(&cell.text, width, false)
+                        .into_iter()
+                        .map(|line| (line, false)),
+                );
+                lines
+            })
+            .collect()
+    }
+
+    fn table_source(&self, row: &TableRow) -> Vec<String> {
+        row.source
+            .iter()
+            .flat_map(|line| self.wrap(line, TABLE_SOURCE_SIZE, WIDTH - TABLE_PAD * 2.0, false))
+            .collect()
+    }
+
+    fn table_source_height(&self, lines: &[String]) -> f32 {
+        if lines.is_empty() {
+            0.0
+        } else {
+            lines.len() as f32 * TABLE_SOURCE_LINE + 0.8
+        }
+    }
+
+    fn table_row_height(&self, table: &Table, row: &TableRow) -> f32 {
+        let lines = self
+            .table_cells(table, row)
+            .iter()
+            .map(Vec::len)
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let source = self.table_source_height(&self.table_source(row));
+        lines as f32 * TABLE_LINE + source + TABLE_PAD * 2.0
+    }
+
+    fn table_start_height(&self, table: &Table) -> f32 {
+        let first = table
+            .rows
+            .first()
+            .map_or(0.0, |row| self.table_row_height(table, row));
+        (first + TABLE_BAND + 12.0).min(120.0)
+    }
+
+    fn table(&mut self, table: &Table) -> Result<(), &'static str> {
+        self.ensure(self.table_start_height(table))?;
+        self.table_header(table);
+        let mut group = String::new();
+        for (index, row) in table.rows.iter().enumerate() {
+            let band = if row.group == group { 0.0 } else { TABLE_BAND };
+            let height = self.table_row_height(table, row);
+            // A row stays whole as long as a page can hold it.
+            if self.y - band - height < BOTTOM && height < CONTINUATION_TOP - BOTTOM - 40.0 {
+                self.new_page()?;
+                self.table_header(table);
+                self.table_band(&row.group);
+            } else if band > 0.0 {
+                self.ensure(band + 12.0)?;
+                self.table_band(&row.group);
+            }
+            group.clone_from(&row.group);
+            let cells = self.table_cells(table, row);
+            let source = self.table_source(row);
+            let total = cells.iter().map(Vec::len).max().unwrap_or(1).max(1);
+            let mut offset = 0;
+            while offset < total {
+                let room = ((self.y - BOTTOM - TABLE_PAD * 2.0) / TABLE_LINE)
+                    .floor()
+                    .max(0.0) as usize;
+                if room == 0 {
+                    self.new_page()?;
+                    self.table_header(table);
+                    self.table_band(&row.group);
+                    continue;
+                }
+                let take = room.min(total - offset);
+                let mut height = take as f32 * TABLE_LINE + TABLE_PAD * 2.0;
+                let ends = offset + take == total;
+                let source_height = self.table_source_height(&source);
+                let source_fits = ends && self.y - height - source_height >= BOTTOM;
+                if source_fits {
+                    height += source_height;
+                }
+                self.table_row_part(table, &cells, offset, take, height, index);
+                if source_fits {
+                    self.table_source_lines(&source, self.y - height + source_height);
+                }
+                self.y -= height;
+                self.rect(LEFT, self.y, WIDTH, 0.2, brand::hairline());
+                offset += take;
+                if ends && !source_fits {
+                    self.new_page()?;
+                    self.table_source_lines(&source, self.y);
+                    self.y -= source_height + TABLE_PAD;
+                    if index + 1 < table.rows.len() {
+                        self.table_header(table);
+                        self.table_band(&row.group);
+                    }
+                } else if offset < total {
+                    self.new_page()?;
+                    self.table_header(table);
+                    self.table_band(&row.group);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn table_source_lines(&mut self, lines: &[String], top: f32) {
+        for (index, line) in lines.iter().enumerate() {
+            self.text(
+                LEFT + TABLE_PAD,
+                top - 2.0 - index as f32 * TABLE_SOURCE_LINE,
+                line,
+                TABLE_SOURCE_SIZE,
+                false,
+                true,
+            );
+        }
+    }
+
+    fn table_row_part(
+        &mut self,
+        table: &Table,
+        cells: &[Vec<(String, bool)>],
+        offset: usize,
+        take: usize,
+        height: f32,
+        index: usize,
+    ) {
+        if index % 2 == 1 {
+            self.rect(
+                LEFT,
+                self.y - height,
+                WIDTH,
+                height,
+                color(0.985, 0.985, 0.985),
+            );
+        }
+        let body = take as f32 * TABLE_LINE + TABLE_PAD * 2.0;
+        let mut x = LEFT;
+        for (column, lines) in table.columns.iter().zip(cells) {
+            for (line_index, (line, bold)) in lines.iter().skip(offset).take(take).enumerate() {
+                let left = if column.centered {
+                    x + (column.width - self.width(line, TABLE_SIZE, *bold)) / 2.0
+                } else {
+                    x + TABLE_PAD
+                };
+                self.text(
+                    left,
+                    self.y - TABLE_PAD - 2.6 - line_index as f32 * TABLE_LINE,
+                    line,
+                    TABLE_SIZE,
+                    *bold,
+                    false,
+                );
+            }
+            self.rect(x, self.y - body, 0.15, body, brand::hairline());
+            x += column.width;
+        }
+        self.rect(RIGHT, self.y - height, 0.15, height, brand::hairline());
+        if height > body {
+            self.rect(
+                LEFT,
+                self.y - height,
+                0.15,
+                height - body,
+                brand::hairline(),
+            );
+        }
     }
     fn finish(mut self) -> Vec<PdfPage> {
         self.pages.push(PdfPage::new(
@@ -1351,6 +1824,7 @@ mod tests {
             .section(Section {
                 title: "Aktuelle Medikation".into(),
                 entries: vec![entry],
+                ..Section::default()
             })
             .unwrap();
         assert_eq!(layout.pages.len(), 1, "one page break before the heading");
@@ -1365,7 +1839,7 @@ mod tests {
             &build_clinical_report_pdf(&example(false)).unwrap(),
         )
         .unwrap();
-        assert!(report.contains("ACT-Bedeutung:"), "{report}");
+        assert!(report.contains("ACT-Bedeutung"), "{report}");
         assert!(!report.contains("Wirkstoff:"), "{report}");
         let russian =
             pdf_extract::extract_text_from_mem(&build_clinical_report_pdf(&example(true)).unwrap())
@@ -1494,6 +1968,7 @@ mod tests {
             let context = example(russian);
             let bytes = build_clinical_report_pdf(&context).unwrap();
             let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+            let flowing = text.split_whitespace().collect::<Vec<_>>().join(" ");
             for expected in [
                 "Анна",
                 "P-DEMO-0042",
@@ -1513,7 +1988,10 @@ mod tests {
                 "Abgeschlossene Untersuchung - DEMO",
                 "Impfstatus gemäß Akte - DEMO",
             ] {
-                assert!(text.contains(expected), "Missing {expected}");
+                assert!(
+                    text.contains(expected) || flowing.contains(expected),
+                    "Missing {expected}"
+                );
             }
             assert!(
                 text.contains(context.tx("Медицинская сводка", "Medizinische Zusammenfassung"))
@@ -1528,7 +2006,7 @@ mod tests {
                 "Достоверность: Подтверждено",
                 "Diagnosesicherheit: Bestätigt"
             )));
-            assert!(text.contains(context.tx("День: -", "Mittags: -")));
+            assert!(text.contains(context.tx("День", "Mittags")));
             assert!(!text.contains("PRIVATE_INTERNAL_NOTE_NEVER_EXPORT"));
             assert!(!text.contains("Erledigte Empfehlung - NICHT EXPORTIEREN"));
             assert!(!text.contains(context.tx("Основной диагноз:", "Hauptdiagnose:")));
@@ -1715,8 +2193,8 @@ mod tests {
                 !text
                     .contains(context.tx("Оценка врача не внесена", "Keine ärztliche Beurteilung"))
             );
-            assert!(text.contains(context.tx("Форма: Таблетки", "Darreichungsform: Tabletten")));
-            assert!(text.contains(context.tx("Способ применения: Перорально", "Anwendung: Oral")));
+            assert!(text.contains(context.tx("Таблетки", "Tabletten")));
+            assert!(text.contains(context.tx("Перорально", "Oral")));
             assert!(!text.contains("TABL"));
         }
     }
@@ -1754,6 +2232,95 @@ mod tests {
         if let Ok(path) = std::env::var("GMED_CLINICAL_PDF_STRESS_PATH") {
             std::fs::write(path, bytes).unwrap();
         }
+    }
+
+    #[test]
+    fn medications_and_vitals_stand_in_tables() {
+        for russian in [false, true] {
+            let mut context = example(russian);
+            context.included_sections = Some(vec!["medications".into(), "vitals".into()]);
+            context.data["medications"] = json!([
+                {"category": "besondere", "handelsname": "Tadalafil DEMO", "wirkstoff": "Tadalafil", "staerke": "5 mg", "form": "FTBL", "einnahmeform": "Oral", "hinweis": "bei Bedarf", "grund": "Erektionsstörung"},
+                {"category": "dauer", "handelsname": "Ketozolin 2% DEMO", "wirkstoff": "Ketoconazol", "staerke": "2%", "dose_morgens": "1", "hinweis": "für Haarboden und Rücken; erste 5 Tage 1x tgl., danach 1x monatlich (prophylaktisch)", "grund": "Hefepilzinfektion am Haarboden und Rücken", "doctor_name": "Erika Beispiel", "source_document_name": "DERMA-DEMO.pdf"},
+            ]);
+            context.data["vitals"] = json!([{
+                "measured_at": "2025-10-29T00:00:00+01:00", "measured_at_precision": "date",
+                "bp_systolic": 100, "bp_diastolic": 80, "heart_rate": 65, "oxygen_saturation": 98, "weight_kg": 94, "height_cm": 192, "bmi": 25.5,
+                "notes": "RR systolisch: 100, RR diastolisch: 80, Herzfrequenz: 65, SpO2, %: 98, Gewicht, kg: 94, Größe, cm: 192",
+                "source_document_name": "ENDO-DEMO.pdf"
+            }]);
+            let bytes = build_clinical_report_pdf(&context).unwrap();
+            if let Ok(dir) = std::env::var("GMED_CLINICAL_PDF_QA_DIR") {
+                let name = if russian {
+                    "tables-ru.pdf"
+                } else {
+                    "tables-de.pdf"
+                };
+                std::fs::write(std::path::Path::new(&dir).join(name), &bytes).unwrap();
+            }
+            let text = pdf_extract::extract_text_from_mem(&bytes)
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            for expected in [
+                "100/80",
+                "25,5",
+                "Erektionsstörung",
+                "DERMA-DEMO.pdf",
+                "ENDO-DEMO.pdf",
+                context.tx("Постоянная терапия", "Dauermedikation"),
+            ] {
+                assert!(text.contains(expected), "missing {expected}: {text}");
+            }
+            assert!(!text.contains("Herzfrequenz: 65"), "{text}");
+            assert!(text.find("Ketozolin").unwrap() < text.find("Tadalafil").unwrap());
+        }
+    }
+
+    #[test]
+    fn a_vital_note_is_dropped_only_where_it_repeats_the_values() {
+        let row = json!({"bp_systolic": 100, "bp_diastolic": 80, "weight_kg": 94.5});
+        for (note, repeats) in [
+            (
+                "RR systolisch: 100, RR diastolisch: 80, Gewicht, kg: 94,5",
+                true,
+            ),
+            ("АД систолическое: 100, АД диастолическое: 80", true),
+            ("RR systolisch: 120", false),
+            ("RR 100/80 nach Belastung", false),
+            ("", false),
+        ] {
+            assert_eq!(repeats_the_values(&row, note), repeats, "{note}");
+        }
+    }
+
+    #[test]
+    fn long_medication_tables_break_over_pages_without_loss() {
+        let mut context = example(false);
+        context.included_sections = Some(vec!["medications".into()]);
+        context.data["medications"] = Value::Array(
+            (0..45)
+                .map(|index| {
+                    json!({
+                        "category": "dauer", "handelsname": format!("Praep{index:02}"), "wirkstoff": "Stoff",
+                        "source_document_name": format!("Quelle{index:02}.pdf"),
+                        "hinweis": if index == 7 { format!("{}ENDE", "Anweisung ".repeat(400)) } else { "täglich".into() },
+                    })
+                })
+                .collect(),
+        );
+        let bytes = build_clinical_report_pdf(&context).unwrap();
+        if let Ok(dir) = std::env::var("GMED_CLINICAL_PDF_QA_DIR") {
+            std::fs::write(std::path::Path::new(&dir).join("tables-long.pdf"), &bytes).unwrap();
+        }
+        let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+        for index in 0..45 {
+            assert!(text.contains(&format!("Praep{index:02}")));
+            assert!(text.contains(&format!("Quelle{index:02}.pdf")));
+        }
+        assert_eq!(text.matches("Anweisung").count(), 400);
+        assert!(text.contains("ENDE"));
     }
 
     #[test]
