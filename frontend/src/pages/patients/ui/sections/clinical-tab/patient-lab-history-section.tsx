@@ -556,12 +556,12 @@ export function PatientLabHistorySection({
                   <LabCategorySelect analyteName={row.latest.analyte_name} unit={row.latest.unit} panel={row.latest.panel} className="w-56 max-w-full px-2 font-medium md:h-7 md:rounded-md md:py-0 md:text-xs" />
                   <LabUnitSelect name={row.latest.analyte_name} rows={labResults} chosen={units.get(labAnalyteKey(row.latest.analyte_name))} tx={tx} />
                   {joinedNames(row.results).map((name) => (
-                    <span key={name} className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-card py-0.5 pr-1 pl-2 font-normal text-foreground">
+                    <span key={name} className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 py-0.5 pr-1 pl-2 font-normal text-primary">
                       {name}
                       <button
                         type="button"
                         disabled={splitting}
-                        className="rounded-full p-0.5 text-muted-foreground hover:text-destructive"
+                        className="rounded-full p-0.5 text-primary/70 hover:text-destructive"
                         aria-label={`${tx("Отделить", "Trennen")}: ${name}`}
                         title={tx("Отделить", "Trennen")}
                         onClick={() => void splitName(name)}

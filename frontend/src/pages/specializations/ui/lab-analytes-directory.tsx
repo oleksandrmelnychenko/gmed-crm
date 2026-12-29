@@ -160,9 +160,9 @@ export function LabAnalytesDirectory({ tabs }: { tabs: ReactNode }) {
                         {analyte.aliases.length > 0 ? (
                           <span className="mt-1 flex flex-wrap gap-1">
                             {analyte.aliases.map((alias) => (
-                              <span key={alias} className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/40 py-0.5 pr-1 pl-2 text-xs text-foreground">
+                              <span key={alias} className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 py-0.5 pr-1 pl-2 text-xs text-primary">
                                 {alias}
-                                <button type="button" disabled={busy} className="rounded-full p-0.5 text-muted-foreground hover:text-destructive"
+                                <button type="button" disabled={busy} className="rounded-full p-0.5 text-primary/70 hover:text-destructive"
                                   aria-label={`${tx("Отделить", "Trennen")}: ${alias}`} title={tx("Отделить", "Trennen")}
                                   onClick={() => void change(() => splitLabAnalyte(alias))}>
                                   <X className="size-3" aria-hidden="true" />
