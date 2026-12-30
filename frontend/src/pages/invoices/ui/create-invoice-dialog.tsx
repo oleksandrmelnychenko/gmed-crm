@@ -383,7 +383,7 @@ function CreateInvoiceDialogContent({ open, busy, dirty, optionsBusy, error, opt
                   role="tablist"
                   aria-label={de ? "Rechnungsart wählen" : "Тип исходящего счёта"}
                   data-testid="outgoing-invoice-mode-switch"
-                  className="inline-flex h-8 max-w-full items-center rounded-lg border border-border bg-muted/80 p-0.5"
+                  className="inline-flex h-8 max-w-full items-center rounded-lg border border-border bg-muted/80 p-0.5 max-sm:h-auto max-sm:flex-wrap max-sm:justify-center"
                 >
                   {modes.map(({ id, icon: Icon, label }) => (
                     <button

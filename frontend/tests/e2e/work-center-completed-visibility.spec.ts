@@ -102,8 +102,7 @@ for (const lang of ["ru", "de"] as const) {
     const state = await mockTasks(page, lang);
     await openWorkCenter(page, "/task-manager");
     const card = page.locator("article").filter({ has: page.getByRole("heading", { name: "Recent completion", exact: true }) });
-    await card.getByRole("button", { name: lang === "ru" ? "Действия" : "Aktionen", exact: true }).click();
-    await page.getByRole("menuitem", { name: lang === "ru" ? "В архив" : "Archivieren", exact: true }).click();
+    await card.getByRole("button", { name: lang === "ru" ? "В архив" : "Archivieren", exact: true }).click();
     await expect(card).toHaveCount(0);
     expect(state.tasks[1].status).toBe("completed");
     expect(state.tasks[1].completed_at).toBe("2026-09-09T12:00:00Z");
@@ -151,6 +150,8 @@ test("archive status is unavailable for unfinished tasks and assignees without a
   await openWorkCenter(page, "/task-manager");
   for (const title of ["Active task", "Recent completion"]) {
     const card = page.locator("article").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+    await expect(card).toBeVisible();
+    await expect(card.getByRole("button", { name: "В архив", exact: true })).toHaveCount(0);
     await card.getByRole("button", { name: "Действия", exact: true }).click();
     await expect(page.getByRole("menuitem").first()).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "В архив", exact: true })).toHaveCount(0);
