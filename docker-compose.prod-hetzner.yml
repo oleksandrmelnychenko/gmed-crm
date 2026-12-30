@@ -91,6 +91,11 @@ services:
       # main role (security review NEW-1).
       DATABASE_URL: "${GMED_PARSER_DATABASE_URL:?Set GMED_PARSER_DATABASE_URL in release.env}"
       REQUIRE_ENCRYPTED_BLOBS: "${GMED_REQUIRE_ENCRYPTED_BLOBS:-true}"
+      # Reads laboratory tables by the places of their words (owner 2026-12-30);
+      # `off` in release.env switches it back without a new release.
+      PARSER_TABLE_READER: "${GMED_PARSER_TABLE_READER:-on}"
+      # Every number of a scan is read twice; a long document needs the time.
+      PARSER_OCR_DOCUMENT_TIMEOUT_SECONDS: "${GMED_PARSER_OCR_DOCUMENT_TIMEOUT_SECONDS:-480}"
     logging:
       driver: json-file
       options:
