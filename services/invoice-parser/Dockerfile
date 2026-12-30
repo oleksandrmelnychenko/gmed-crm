@@ -29,6 +29,7 @@ COPY services/clinical-document-parser/app/__init__.py \
      services/clinical-document-parser/app/extraction_tesseract.py \
      services/clinical-document-parser/app/extraction_text.py \
      services/clinical-document-parser/app/lab_grid.py \
+     services/clinical-document-parser/app/page_words.py \
      services/clinical-document-parser/app/paddle_runtime.py ./app/
 COPY services/invoice-parser/pyproject.toml ./
 COPY services/invoice-parser/invoice_parser ./invoice_parser

@@ -10,6 +10,7 @@ on:
       - services/clinical-document-parser/app/extraction_tesseract.py
       - services/clinical-document-parser/app/extraction_text.py
       - services/clinical-document-parser/app/lab_grid.py
+      - services/clinical-document-parser/app/page_words.py
       - services/clinical-document-parser/app/paddle_runtime.py
       - .github/workflows/invoice-parser.yml
   push:
@@ -22,6 +23,7 @@ on:
       - services/clinical-document-parser/app/extraction_tesseract.py
       - services/clinical-document-parser/app/extraction_text.py
       - services/clinical-document-parser/app/lab_grid.py
+      - services/clinical-document-parser/app/page_words.py
       - services/clinical-document-parser/app/paddle_runtime.py
       - .github/workflows/invoice-parser.yml
   workflow_dispatch:

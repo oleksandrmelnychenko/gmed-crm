@@ -71,6 +71,13 @@ services:
     ports:
       - "${GMED_METRICS_BIND_ADDR:-127.0.0.1}:9091:9091"
 
+  clinical-document-parser:
+    environment:
+      # Reads laboratory tables by the places of their words (owner 2026-12-30: DEV first).
+      PARSER_TABLE_READER: "on"
+      # Every number of a scan is read twice; a long document needs the time.
+      PARSER_OCR_DOCUMENT_TIMEOUT_SECONDS: "480"
+
   machine-translation:
     environment:
       GMED_MT_API_KEY: "${GMED_MT_API_KEY:?Set the DEV machine translation service key}"
