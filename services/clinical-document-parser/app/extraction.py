@@ -802,6 +802,12 @@ def _ocr_pil_image(image: object, deadline: float, text_hint: str) -> _OcrOutcom
         primary = _run_ocr_engine(deskewed, primary_languages, page_deadline)
         primary = _replace_ocr_geometry(primary, rotation, deskew_angle)
 
+        if TABLE_READER_ENABLED and rotation and _should_retry_preprocessing(primary) and time.monotonic() < page_deadline:
+            # The page was turned on a guess and reads badly: it may have been upright.
+            upright = _run_ocr_engine(prepared, primary_languages, page_deadline)
+            if upright.combined_quality > primary.combined_quality:
+                return _replace_ocr_geometry(upright, 0, 0.0)
+
         if (
             OCR_MULTIPASS_ENABLED
             and primary.engine == "tesseract"
@@ -872,6 +878,30 @@ def _ocr_pil_image(image: object, deadline: float, text_hint: str) -> _OcrOutcom
             _close_resource(resource)
 
 
+def _even_background(image: Any) -> Any:
+    """Shaded rows and grey paper become white: the engines pass over print on a tint."""
+
+    from PIL import Image, ImageChops, ImageFilter
+
+    step = max(4, round(min(image.size) / 200))
+    small = image.resize((max(1, image.width // step), max(1, image.height // step)), Image.Resampling.BOX)
+    # The lightest tone around a place is its paper; letters are thinner than that.
+    tones = small.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(3))
+    counts = tones.histogram()
+    usual = max(range(256), key=lambda tone: counts[tone])
+    # Only bands of another tone need it; an evenly lit page is left as it is.
+    if sum(counts[120 : max(120, usual - 8)]) < 0.04 * tones.width * tones.height:
+        small.close()
+        tones.close()
+        return image.copy()
+    paper = tones.resize(image.size, Image.Resampling.BILINEAR)
+    darker = ImageChops.subtract(paper, image)
+    even = ImageChops.invert(darker)
+    for used in (small, tones, paper, darker):
+        used.close()
+    return even
+
+
 def _prepare_image(image: object) -> object:
     from PIL import Image, ImageOps
 
@@ -881,6 +911,10 @@ def _prepare_image(image: object) -> object:
     finally:
         if transposed is not image:
             transposed.close()
+    if TABLE_READER_ENABLED:
+        even = _even_background(prepared)
+        prepared.close()
+        prepared = even
     try:
         contrasted = ImageOps.autocontrast(prepared, cutoff=1)
     finally:
@@ -903,7 +937,7 @@ def _prepare_image(image: object) -> object:
 def _run_ocr_engine(image: object, languages: str, deadline: float) -> _OcrOutcome:
     # The configured Paddle recognition model is Latin-only. Cyrillic pages
     # retain the existing local Tesseract language route.
-    if OCR_ENGINE == "paddle" and not _languages_include_cyrillic(languages):
+    if OCR_ENGINE == "paddle" and (TABLE_READER_ENABLED or not _languages_include_cyrillic(languages)):
         try:
             paddle_outcome = _run_paddle(image, deadline)
             if paddle_outcome.text.strip():
@@ -931,7 +965,7 @@ def _with_second_reading(
     unknown = sum(not word.text for word in outcome.words) > 0.08 * len(outcome.words)
     if not (unknown or may_hold_table(outcome.words)):
         return outcome
-    if unknown:
+    if unknown or _CYRILLIC_PATTERN.search(outcome.text):
         # The first language leads: «АЛТ» is read as «ANT» where German does.
         languages = "+".join(sorted(OCR_RUSSIAN_LANGUAGES.split("+"), key=lambda language: language != "rus"))
     second = _run_tesseract(image, languages, deadline)
@@ -1040,6 +1074,7 @@ def _get_paddle_runtime() -> object:
                     recognition_model=PADDLE_RECOGNITION_MODEL,
                     detection_side_length=PADDLE_DETECTION_SIDE_LENGTH,
                     cpu_threads=PADDLE_CPU_THREADS,
+                    tables=TABLE_READER_ENABLED,
                 ),
                 failure_threshold=PADDLE_FAILURE_THRESHOLD,
                 cooldown_seconds=PADDLE_COOLDOWN_SECONDS,

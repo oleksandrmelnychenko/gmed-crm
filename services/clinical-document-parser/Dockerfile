@@ -119,6 +119,8 @@ ENV PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=1 \
 # only a change in that one file repeats the model download.
 COPY app/extraction.py ./app/
 RUN python -c "from app.extraction import _get_paddle_ocr; _get_paddle_ocr()"
+COPY app/cyrillic_reading.py ./app/
+RUN python -c "import numpy; from app.cyrillic_reading import CyrillicRecognizer; CyrillicRecognizer(2)([numpy.full((32, 96, 3), 255, 'uint8')])"
 RUN test -d /root/.paddlex \
     && addgroup --system --gid "${GMED_RUNTIME_GID}" gmed \
     && adduser --system --uid "${GMED_RUNTIME_UID}" --ingroup gmed --home /home/gmed gmed \

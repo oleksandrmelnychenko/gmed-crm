@@ -104,6 +104,9 @@ class PaddleRuntimeOptions:
     recognition_model: str
     detection_side_length: int
     cpu_threads: int
+    # For the table reader: a flat page is read as it lies, and letters the Latin
+    # model cannot spell are read by a second one.
+    tables: bool = False
 
 
 def _as_plain_value(value: object) -> object:
@@ -163,18 +166,37 @@ def _worker(connection: Connection, options: PaddleRuntimeOptions) -> None:
             enable_mkldnn=False,
             cpu_threads=max(1, options.cpu_threads),
         )
+        spell: Callable[[object], dict[str, object]] = _result_payload
+        if options.tables:
+            from .cyrillic_reading import CyrillicRecognizer, preprocessed_image, spelled_payload
+
+            recognizer = CyrillicRecognizer(options.cpu_threads)
+
+            def spell(result: object) -> dict[str, object]:
+                payload = _result_payload(result)
+                try:
+                    return spelled_payload(payload, preprocessed_image(result), recognizer)
+                except Exception:
+                    # The page as the first model read it is better than none.
+                    return payload
+
         connection.send(("ready", None))
         while True:
             request = connection.recv()
             if request is None:
                 return
             try:
-                results = pipeline.predict(
-                    request,
-                    text_det_limit_side_len=options.detection_side_length,
-                    text_det_limit_type="max",
-                )
-                connection.send(("ok", [_result_payload(result) for result in results]))
+                limits = {"text_det_limit_side_len": options.detection_side_length, "text_det_limit_type": "max"}
+                results = None
+                if options.tables:
+                    from .page_flatness import lies_flat
+
+                    results = list(pipeline.predict(request, use_doc_unwarping=False, **limits))
+                    if not all(lies_flat(_result_payload(result).get("rec_boxes") or []) for result in results):  # type: ignore[arg-type]
+                        results = None
+                if results is None:
+                    results = pipeline.predict(request, **limits)
+                connection.send(("ok", [spell(result) for result in results]))
             except BaseException as exc:
                 # Return only the exception class. Messages may contain local paths
                 # or OCR library diagnostics derived from document content.

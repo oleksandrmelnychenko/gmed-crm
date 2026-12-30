@@ -48,12 +48,22 @@ LAB_DATE_RE = re.compile(
 
 # Matched against lower-case text without diacritics.
 LAB_SAMPLE_DATE_LABEL_RE = re.compile(
-    r"(?:proben?|blut|material)?-?(?:entnahme|abnahme)(?:datum|zeitpunkt)?|sample date|collected(?: on)?|date collected|дата\s+(?:взятия|забора|сбора)(?:\s+\w+)?"
+    r"(?:proben?|blut|material)?-?(?:entnahme|abnahme)(?:datum|zeitpunkt)?|sample date|collected(?: on)?|date collected"
 )
 
 
 LAB_RECEIPT_DATE_LABEL_RE = re.compile(
-    r"(?:proben?|material|labor)?-?eingang(?:s?datum)?|received(?: on)?|date received|дата\s+поступления(?:\s+\w+)?"
+    r"(?:proben?|material|labor)?-?eingang(?:s?datum)?|received(?: on)?|date received"
+)
+
+
+# The day of the sample first, the day of its receipt second, as above.
+_RUSSIAN_DATE_LABELS = tuple(
+    re.compile(rf"(?:{label})[^\d\n]{{0,30}}(\d{{1,2}}\.\d{{1,2}}\.(?:\d{{4}}|\d{{2}}))(?!\d)", re.IGNORECASE)
+    for label in (
+        r"дата\s+(?:взятия|забора|сбора)|(?:взятие|забор)\s+(?:материала|биоматериала|крови|образца)",
+        r"дата\s+(?:поступления|регистрации)|(?:материал|образец)\s+(?:получен|поступил)",
+    )
 )
 
 
@@ -176,6 +186,10 @@ def _laboratory_date(text: str) -> str | None:
         dates = labelled_dates(text, labels)
         if dates:
             return next(iter(dates)).isoformat() if len(dates) == 1 else None
+    for pattern in _RUSSIAN_DATE_LABELS:
+        days = {_normalize_german_date(day) for day in pattern.findall(text)}
+        if days:
+            return days.pop() if len(days) == 1 else None
     return None
 
 

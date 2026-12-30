@@ -14,6 +14,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from statistics import median
 
 from .models import ClinicalCandidate
@@ -131,6 +132,9 @@ def _date(candidate: ClinicalCandidate, day: str) -> None:
 def _read_page(page: PageWords, text: str, heads: _Heads | None) -> tuple[list[ClinicalCandidate], _Heads | None]:
     lines = _lines(page.words)
     again = _SecondReading(lines, _lines(page.second)) if page.second else None
+    if again is not None and (level := again.name_levels()) is not None:
+        lines = _lines([level(word) for word in page.words])
+        again = _SecondReading(lines, _lines(page.second))
     if again is not None:
         again.name_unknown_print()
         text = f"{text}\n{again.text}"
@@ -241,6 +245,50 @@ class _SecondReading:
                 used.add(j)
         self._across, self._grow = _widths(first, self.pairs)
 
+    def name_levels(self) -> Callable[[PageWord], PageWord] | None:
+        """Puts names back beside their values where flattening the page has bent it.
+
+        The first engine straightens a sheet before it reads it and may shift one side
+        against the other by a whole row. The second reads the sheet as it lies.
+        """
+        names = [(line.middle, atom) for line in self.first for atom in line.of("name")[:1] if len(_LETTERS.findall(atom.text)) >= 3]
+        shifts: list[tuple[float, float]] = []
+        reach = 0.0
+        for line in self.first:
+            other = self.pairs.get(id(line))
+            values = line.of("number", "norm")
+            if other is None or len(values) < 2:
+                continue
+            wanted = _leading_name(other)
+            near = [
+                (middle, atom) for middle, atom in names
+                if abs(middle - line.middle) < 3.5 * line.height and atom.right <= values[0].left + line.height and _alike(atom.text, wanted) > 0.75
+            ]
+            if len(near) == 1:
+                shifts.append((line.middle, near[0][0] - line.middle))
+                reach = max(reach, near[0][1].right)
+        height = self.first[0].height if self.first else 1.0
+        if len(shifts) < 3 or median(abs(shift) for _, shift in shifts) < 0.3 * height:
+            return None
+
+        def level(word: PageWord) -> PageWord:
+            if word.left >= reach or not _LETTERS.search(word.text):
+                return word
+            below = [item for item in shifts if item[0] + item[1] >= word.middle]
+            above = [item for item in shifts if item[0] + item[1] < word.middle]
+            shift = median(item[1] for item in (*above[-2:], *below[:2]))
+            return PageWord(word.text, word.left, word.top - shift, word.right, word.bottom - shift, word.confidence)
+
+        return level
+
+    def disputes_name(self, line: _Line, name: str) -> bool:
+        """The other engine reads another name beside these values."""
+        other = self.pairs.get(id(line))
+        spelled = _leading_name(other) if other is not None else ""
+        return len(_LETTERS.findall(spelled)) >= 4 and _alike(name, spelled) < 0.5 and any(
+            _alike(_leading_name(near), spelled) > 0.75 for near in self.first if near is not line and abs(near.middle - line.middle) < 3.5 * line.height
+        )
+
     def name_unknown_print(self) -> None:
         """Names the first engine saw but could not spell."""
         blanks = [atom for line in self.first for atom in line.of("blank")]
@@ -311,6 +359,11 @@ class _SecondReading:
             return None
         units = {_unit_of(atom.text) for atom in other.of("unit")}
         return units.pop() if len(units) == 1 else None
+
+
+def _alike(one: str, other: str) -> float:
+    first, second = (re.sub(r"[\W_]+", "", text.casefold()) for text in (one, other))
+    return SequenceMatcher(None, first, second).ratio() if first and second else 0.0
 
 
 def _alignment(first: list[_Line], second: list[_Line]) -> Callable[[float], float]:
@@ -458,6 +511,10 @@ def _joined_halves(lines: list[_Line], height: float) -> list[_Line]:
     return result
 
 
+def _value(number: str) -> float:
+    return float(re.sub(r"[ .](?=\d{3}(?:\D|$))", "", number).replace(",", ".")) if "," in number else float(number.replace(" ", ""))
+
+
 def _kind(match: re.Match[str]) -> str:
     return "unit" if match.lastgroup == "power" else match.lastgroup or "name"
 
@@ -465,6 +522,8 @@ def _kind(match: re.Match[str]) -> str:
 def _atoms(word: PageWord) -> list[_Atom]:
     """What a piece of print holds; a norm with its unit is two things."""
     text = word.text.replace("μ", "µ").strip()
+    # «1,17ммоль/л»: the blank before the unit was too narrow to be seen.
+    text = re.sub(r"(\d\)?)(?=[^\W\d_]{1,6}/[^\W\d_]{1,3}(?:\s|$)|%)", r"\1 ", text)
     if not text:
         return [_Atom("blank", "", word.left, word.right)]
     width = (word.right - word.left) / max(1, len(text))
@@ -475,6 +534,9 @@ def _atoms(word: PageWord) -> list[_Atom]:
         end -= len(piece) - len(piece.rstrip())
         return _Atom(kind, text[start:end], word.left + start * width, word.left + end * width, not whole, word.confidence)
 
+    if (pair := re.fullmatch(rf"\(?\s*({_NUMBER})\s{{2,}}({_NUMBER})\s*\)?", text)) and _value(pair[1]) < _value(pair[2]):
+        # A dash the model has no sign for leaves a wide blank between the limits.
+        return [_Atom("norm", f"{pair[1]} - {pair[2]}", word.left, word.right, False, word.confidence)]
     found: list[_Atom] = []
     place = 0
     while place < len(text):
@@ -573,6 +635,9 @@ def _columns(lines: list[_Line], body: list[_Line]) -> _Columns | None:
         ]
     if not stacks:
         return None
+    stacks = _whole_columns(_outside_names(stacks, body), body)
+    if not stacks:
+        return None
     unit = _stack(atom for atom in units if not any(stack.holds(atom) for stack in stacks))
     first = min(column.left for column in (*stacks, norms, unit) if column is not None)
     names = [atom for line in body for atom in line.of("name") if len(_LETTERS.findall(atom.text)) >= 2 and atom.left < first]
@@ -580,6 +645,42 @@ def _columns(lines: list[_Line], body: list[_Line]) -> _Columns | None:
         return None
     name = _Column(median(atom.left for atom in names), first)
     return _Columns(name, norms, unit, sorted(stacks, key=lambda stack: stack.left))
+
+
+def _outside_names(stacks: list[_Column], body: list[_Line]) -> list[_Column]:
+    """A figure inside a few names («Свободный T 3») is no column of results."""
+    names = [line.of("name")[0] for line in body if line.of("name") and len(_LETTERS.findall(line.of("name")[0].text)) >= 3]
+    if not names:
+        return stacks
+    reach = median(atom.right for atom in names)
+    support = {id(stack): sum(stack.holds(atom) for line in body for atom in line.of("number")) for stack in stacks}
+    most = max(support.values(), default=0)
+    return [stack for stack in stacks if (stack.left + stack.right) / 2 > reach or support[id(stack)] * 2 > most]
+
+
+def _whole_columns(stacks: list[_Column], body: list[_Line]) -> list[_Column]:
+    """Results set in the middle with their unit wander; places never filled together are one column."""
+    stacks = sorted(stacks, key=lambda stack: stack.left)
+    filled: list[set[int]] = [set() for _ in stacks]
+    for index, line in enumerate(body):
+        for atom in line.of("number"):
+            if any(stack.holds(atom) for stack in stacks):
+                filled[stacks.index(_nearest(stacks, atom))].add(index)
+    result: list[_Column] = []
+    rows: list[set[int]] = []
+    for stack, lines in zip(stacks, filled, strict=True):
+        last = result[-1] if result else None
+        if (
+            last is not None and not rows[-1] & lines
+            and stack.left - last.right < max(stack.right - stack.left, last.right - last.left)
+            and len(rows[-1] | lines) > 0.6 * len(body)
+        ):
+            result[-1] = _Column(last.left, stack.right)
+            rows[-1] |= lines
+        else:
+            result.append(stack)
+            rows.append(set(lines))
+    return result
 
 
 def _within(body: list[_Line], columns: _Columns) -> list[_Line]:
@@ -669,6 +770,7 @@ def _rows_to_candidates(
     rows = {id(line) for line in body}
     first, last = body[0].middle, body[-1].middle
     panel = ""
+    cyrillic = sum(bool(re.search(r"[а-яё]{3}", _name_of(line, columns), re.IGNORECASE)) for line in body) >= 3
     found: list[ClinicalCandidate] = []
     for line in lines:
         if line.middle > last:
@@ -680,9 +782,12 @@ def _rows_to_candidates(
             continue
         if not name:
             continue
+        name, sure = _russian_short_name(name) if cyrillic else (name, True)
         cells = _cells(line, columns)
         for index, (atom, attached) in cells.values.items():
             reasons: list[str] = []
+            if not sure:
+                reasons.append("laboratory_name_requires_confirmation")
             if index in cells.doubtful:
                 reasons.append("laboratory_number_format_requires_confirmation")
             measured_on = sheet_date if dates is None else dates.get(index)
@@ -691,12 +796,16 @@ def _rows_to_candidates(
                 reasons.append("laboratory_columns_without_date")
             unit = _unit_of(attached or cells.unit)
             if again is not None:
-                if id(line) in again.unsure_names:
+                if id(line) in again.unsure_names or again.disputes_name(line, name):
                     reasons.append("laboratory_name_requires_confirmation")
                 if again.confirms(line, atom) is False:
                     reasons.append("laboratory_number_requires_confirmation")
-                if (unit is None or not _known_unit(unit)) and (other := again.unit(line)):
+                other = again.unit(line)
+                if other and (unit is None or not _known_unit(unit)):
                     unit = other
+                elif other and unit and _known_unit(other) and other.casefold() != unit.casefold():
+                    # «мг/л» for «мг/дл» is ten times off: both engines have to agree.
+                    reasons.append("laboratory_unit_requires_confirmation")
             if (columns.unit is not None or attached or cells.unit) and (unit is None or not _known_unit(unit)):
                 reasons.append("laboratory_unit_requires_confirmation")
             candidate = _lab_candidate(
@@ -707,6 +816,35 @@ def _rows_to_candidates(
             _check(candidate, cells.marks.get(index))
             found.append(candidate)
     return found
+
+
+_SHORT_NAMES = (
+    "АЛТ", "АСТ", "ГГТ", "ГГТП", "ТТГ", "ЛПНП", "ЛПВП", "ЛПОНП", "СОЭ", "СРБ", "СКФ", "ПСА", "МНО", "АЧТВ", "ПТИ", "ЛДГ", "ЩФ", "КФК", "АФП", "РЭА", "ХГЧ", "ЛГ", "ФСГ", "ДГЭА", "ГСПГ", "ОЖСС", "АТ-ТПО", "АТ-ТГ",
+)
+_SHORT_SHAPES = str.maketrans("ABCEHKMOPTXYJLГΓΠΤIrn", "АВСЕНКМОРТХУЛЛГГПТЛГП")
+
+
+def _russian_short_name(name: str) -> tuple[str, bool]:
+    """«AJIT» is «АЛТ». A short name one letter off is named only where a single one is near."""
+    head, blank, rest = name.partition(" ")
+    if not 2 <= len(head) <= 6 or not head.isalpha() or (len(rest) > 0 and not rest.startswith("(")):
+        return name, True
+    if re.fullmatch(r"[A-Za-z]+", head) and head.upper() in {"MCV", "MCH", "MCHC", "RDW", "MPV", "PDW", "PCT", "CRP", "INR", "TSH", "PSA", "HDL", "LDL", "CEA", "LH", "FSH", "SHBG"}:
+        return name, True
+    if re.search(r"[а-яё]{3}", head):
+        return name, True
+    shape = head.replace("JI", "Л").replace("ЛI", "Л").translate(_SHORT_SHAPES).upper()
+    if shape in _SHORT_NAMES:
+        return f"{shape}{blank}{rest}", True
+    near = [known for known in _SHORT_NAMES if _one_off(shape, known)]
+    return (f"{near[0]}{blank}{rest}", False) if len(near) == 1 else (name, False)
+
+
+def _one_off(one: str, other: str) -> bool:
+    if len(one) == len(other):
+        return sum(a != b for a, b in zip(one, other, strict=True)) == 1
+    short, long = sorted((one, other), key=len)
+    return len(long) - len(short) == 1 and any(long[:index] + long[index + 1 :] == short for index in range(len(long)))
 
 
 def _name_of(line: _Line, columns: _Columns) -> str:
@@ -746,7 +884,10 @@ def _cells(line: _Line, columns: _Columns) -> _Cells:
         in_unit = columns.unit is not None and columns.unit.holds(atom)
         in_norm = columns.norm is not None and columns.norm.holds(atom)
         in_results = any(column.holds(atom) for column in columns.results)
-        if in_unit and not in_results and atom.kind != "norm":
+        elsewhere = atom.kind == "number" and not any(
+            column.holds(other) for other in atoms if other is not atom and other.kind == "number" for column in columns.results
+        )
+        if in_unit and not in_results and atom.kind != "norm" and not elsewhere:
             if atom.kind != "mark" or atom.text in {"%", "*"}:
                 cells.unit = cells.unit or atom.text
         elif atom.kind == "norm":
@@ -815,12 +956,34 @@ def _unit_of(text: str | None) -> str | None:
     # There are no thousands in a picolitre: the micro sign lost its tail.
     raw = re.sub(r"^(Tsd\.?|Mio\.?)/[pu]l$", r"\1/µl", raw)
     raw = {"UA": "U/l", "f": "fl", "f1": "fl", "fI": "fl", "$": "%", "§": "%", "&": "%", "°/o": "%", "o/o": "%"}.get(raw, raw)
-    return _normalized_lab_unit(raw) or raw
+    raw = re.sub(r"(?<=/)([uµ])[1I|]$", r"\1l", raw)
+    return _normalized_lab_unit(raw) or _cyrillic_unit(raw) or raw
+
+
+# «мг/дл» in Latin letters of the same shape comes as «mr/an», «пг» as «nr».
+_UNIT_SHAPES = {
+    "mr": "мг", "r": "г", "г": "г", "мг": "мг", "мr": "мг", "nr": "пг", "нr": "нг", "hr": "нг", "нг": "нг", "пг": "пг", "мкr": "мкг", "мкг": "мкг", "e": "Ед", "ea": "Ед", "en": "Ед", "eд": "Ед", "ед": "Ед",
+    "ммоль": "ммоль", "mmоль": "ммоль", "mmonь": "ммоль", "мкмоль": "мкмоль", "ме": "МЕ", "мме": "мМЕ",
+}
+_VOLUME_SHAPES = {"an": "дл", "дn": "дл", "aл": "дл", "дл": "дл", "дп": "дл", "дπ": "дл", "п": "л", "n": "л", "л": "л", "mn": "мл", "мл": "мл", "мn": "мл", "мин": "мин", "мкл": "мкл"}
+
+
+def _cyrillic_unit(raw: str) -> str | None:
+    head, slash, tail = raw.casefold().replace(" ", "").partition("/")
+    if not slash:
+        return {"nr": "пг", "пг": "пг", "фл": "фл", "фn": "фл", "сек": "сек"}.get(head)
+    if (one := _UNIT_SHAPES.get(head) or ("мл" if head in {"мл", "mn", "мn"} else None)) and (other := _VOLUME_SHAPES.get(tail)):
+        return f"{one}/{other}"
+    if (power := re.fullmatch(r"([x×*]?10[\^*]*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})", head)) and tail in {"n", "л"}:
+        return f"{power[1]}/л"
+    return None
 
 
 def _known_unit(unit: str) -> bool:
+    if unit.casefold() == "u":
+        return False  # The litre behind it was lost.
     return _looks_like_lab_unit(unit) or bool(
-        re.fullmatch(r"[x×*]?\s?10\s?[\^*]*\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}\s?/\s?(?:[lLл]|[uµ]l|мкл)", unit)
+        re.fullmatch(r"[x×*]?\s?10\s?[\^*]*\s?(?:3|6|9|12|³|⁶|⁹|¹²)\s?/\s?(?:[lLл]|[uµ]l|мкл)", unit)
         or re.fullmatch(r"(?:м?к?г|мг|нг|пг|м?к?моль|ммоль|нмоль|пмоль|м?к?М?Ед|мМЕ|МЕ|мкМЕ|тыс\.?|млн\.?)/(?:л|мл|дл|мкл)|мм/ч(?:ас)?|фл|пг|сек|мл/мин(?:/1[.,]73\s?м[2²])?", unit, re.IGNORECASE)
         or re.fullmatch(r"mL?/min/1[.,]73\s?m[2²]|mm/h|ratio|INR|Index", unit, re.IGNORECASE)
     )

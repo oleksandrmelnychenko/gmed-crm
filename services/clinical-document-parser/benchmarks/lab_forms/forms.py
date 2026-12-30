@@ -124,11 +124,12 @@ def _reference(low: float | None, high: float | None, decimals: int, comma: bool
     return [f"> {one}", f">{one}", f">= {one}", f"ab {one}"][style % 4] if one else ""
 
 
-def draw_form(number: int, fonts: Path, out: Path) -> Form:
+def draw_form(number: int, fonts: Path, out: Path, spoken: int | None = None) -> Form:
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
     rng = random.Random(7000 + number)
     language = rng.choice([0, 0, 0, 0, 1, 2])
+    language = language if spoken is None else spoken
     comma = language != 1 and rng.random() < 0.7
     days = rng.choice([1, 1, 1, 1, 2, 3, 4])
     order = rng.choice(ORDERS if days == 1 else [("name", "reference", "unit", "result"), ("name", "unit", "reference", "result"), ("name", "result", "unit", "reference")])
@@ -314,9 +315,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--fonts", type=Path, required=True)
+    parser.add_argument("--russian", action="store_true", help="a series of 24 Russian forms instead")
     arguments = parser.parse_args()
     arguments.out.mkdir(parents=True, exist_ok=True)
-    forms = [draw_form(number, arguments.fonts, arguments.out) for number in range(1, FORMS + 1)]
+    forms = (
+        [draw_form(number, arguments.fonts, arguments.out, spoken=2) for number in range(101, 125)]
+        if arguments.russian else [draw_form(number, arguments.fonts, arguments.out) for number in range(1, FORMS + 1)]
+    )
     (arguments.out / "truth.json").write_text(json.dumps([asdict(form) for form in forms], ensure_ascii=False, indent=1), encoding="utf-8")
     print(len(forms), "forms", sum(len(form.rows) for form in forms), "values")
 

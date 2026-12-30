@@ -13,13 +13,15 @@ python -m benchmarks.lab_forms.score OUT --reader today|table|both
 A value is right only if name, number, unit, norm and date all are. Forms whose number
 divides by three are held out: look at their total only, and never tune to them.
 
-2026-12-29, held out (446 values):
+`forms --russian` draws a second series of 24 Russian forms.
 
-| Reader | Right | Lost | Wrong and ticked |
-| --- | --- | --- | --- |
-| today | 14.6 % | 68.2 % | 85 |
-| both | 93.5 % | 3.8 % | 4 |
+2026-12-30, held out:
 
-Sheets printed wholly in Cyrillic, units included, are the weak spot (a third to three
-quarters right, hardly anything wrong and ticked): the recognition model of the first
-engine knows Latin letters only.
+| Series | Reader | Right | Lost | Wrong and ticked |
+| --- | --- | --- | --- | --- |
+| 446 values, mostly German | rules alone (2026-12-29) | 14.6 % | 68.2 % | 85 |
+| 446 values, mostly German | both | 98.9 % | 0.2 % | 0 |
+| 199 values, Russian | both | 93.0 % | 5.5 % | 2 |
+
+What moved the numbers: a flat page is read as it lies (flattening shifted names by a
+row), shaded rows get an even background, and a second model spells Cyrillic.
