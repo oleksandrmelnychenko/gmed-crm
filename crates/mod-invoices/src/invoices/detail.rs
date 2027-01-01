@@ -222,7 +222,7 @@ pub(super) async fn load_invoice_detail<D: InvoicesDeps>(
     let patient_id = row
         .try_get::<Option<Uuid>, _>("patient_id")
         .unwrap_or_default();
-    ensure_invoice_access(state, auth, patient_id, deps).await?;
+    ensure_invoice_access(state, auth, invoice_id, patient_id, deps).await?;
 
     let total_gross = row
         .try_get::<Decimal, _>("total_gross")

@@ -12,8 +12,8 @@ use sqlx::{PgConnection, Row, postgres::PgRow};
 use uuid::Uuid;
 
 use super::{
-    InvoicesDeps, coded_err, document, ensure_invoice_access, err, load_invoice_detail,
-    normalize_optional,
+    InvoicesDeps, coded_err, document, ensure_invoice_access, ensure_patient_access, err,
+    load_invoice_detail, normalize_optional,
 };
 use gmed_domain::access::capabilities::Capability;
 use gmed_ops_core::contracting_party::{self, ContractingParty, PartyKind, is_minor_on};

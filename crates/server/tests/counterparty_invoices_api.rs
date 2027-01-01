@@ -417,7 +417,7 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
         &format!("/api/v1/invoices/{clinic_invoice_id}/draft"),
         &billing_auth,
         Some(json!({
-            "due_date": "2026-12-31",
+            "due_date": (gmed_server::app_time::today() + chrono::Duration::days(30)).to_string(),
             "notes": "Aktualisierte Kooperationsabrechnung",
             "recipient_language": "de",
             "free_form_lines": [

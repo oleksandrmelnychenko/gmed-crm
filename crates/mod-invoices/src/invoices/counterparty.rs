@@ -14,9 +14,9 @@ use uuid::Uuid;
 
 use super::{
     InvoiceCreationSnapshot, InvoicesDeps, JsonBody, MoneyInput, can_manage_invoice_finance,
-    compute_invoice_line_parts, decimal_to_string, document_terms, err, line_comments,
-    load_invoice_detail, normalize_optional, parse_optional_date, payer, read_json_body,
-    write_invoice_audit_tx,
+    compute_invoice_line_parts, decimal_to_string, document_terms, ensure_invoice_access,
+    ensure_patient_access, err, line_comments, load_invoice_detail, normalize_optional,
+    parse_optional_date, payer, read_json_body, write_invoice_audit_tx,
 };
 use gmed_server_core::auth::middleware::AuthUser;
 use gmed_server_core::state::AppState;
@@ -669,6 +669,17 @@ pub(super) async fn create_counterparty_invoice<D: InvoicesDeps>(
             "Specify at most one of provider_id, provider_doctor_id, or payer_patient_id",
         );
     }
+    for patient_id in [
+        payer_patient_id,
+        entity_id.filter(|_| entity_type.as_deref() == Some("patient")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Err(response) = ensure_patient_access(&state, &auth, patient_id, &deps).await {
+            return response;
+        }
+    }
 
     let mut contact_name = normalize_optional(body.contact_name.as_deref());
     let mut contact_email = normalize_optional(body.contact_email.as_deref());
@@ -1085,6 +1096,10 @@ pub(super) async fn update_counterparty_related_order<D: InvoicesDeps>(
         Err(response) => return response,
     };
 
+    if let Err(response) = ensure_invoice_access(&state, &auth, invoice_id, None, &deps).await {
+        return response;
+    }
+
     let mut transaction = match state.db.begin().await {
         Ok(tx) => tx,
         Err(error) => {
@@ -1188,10 +1203,11 @@ fn clinic_address_supplement(clinic: Option<&str>, supplement: Option<&str>) -> 
     }
 }
 
-pub(super) async fn search_recipient_directory(
+pub(super) async fn search_recipient_directory<D: InvoicesDeps>(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Query(query): Query<RecipientDirectoryQuery>,
+    deps: D,
 ) -> axum::response::Response {
     if !can_manage_invoice_finance(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
@@ -1205,6 +1221,11 @@ pub(super) async fn search_recipient_directory(
         normalize_optional(query.search.as_deref()).map(|value| format!("%{}%", value.trim()));
     let limit = query.limit.unwrap_or(25).clamp(1, 100);
     let include = |kind: &str| entity_type.as_deref().is_none_or(|wanted| wanted == kind);
+
+    let patient_shown = match deps.patient_not_denied_sql(&state, &auth, "id").await {
+        Ok(sql) => sql,
+        Err(response) => return response,
+    };
 
     let db = &state.db;
     let pattern = &search_pattern;
@@ -1367,20 +1388,21 @@ pub(super) async fn search_recipient_directory(
         if !include("patient") {
             return Ok(Vec::new());
         }
-        let rows = sqlx::query(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             r#"SELECT id, patient_id AS patient_pid, title, first_name, last_name,
                       email, phone_primary,
                       address_supplement, address_street, address_zip, address_city, address_country
                FROM patients
-               WHERE ($1::text IS NULL
+               WHERE {patient_shown}
+                 AND ($1::text IS NULL
                       OR patient_id ILIKE $1
                       OR concat_ws(' ', first_name, last_name) ILIKE $1
                       OR COALESCE(email, '') ILIKE $1
                       OR replace(concat_ws(' ', title, first_name, last_name), '.', '')
                          ILIKE replace($1, '.', ''))
                ORDER BY last_name, first_name
-               LIMIT $2"#,
-        )
+               LIMIT $2"#
+        )))
         .bind(pattern)
         .bind(limit)
         .fetch_all(db)

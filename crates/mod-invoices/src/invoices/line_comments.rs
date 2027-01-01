@@ -98,7 +98,8 @@ pub(crate) async fn update_invoice_line_comments<D: InvoicesDeps>(
             return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
         }
     };
-    if let Err(response) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await
+    {
         return response;
     }
 

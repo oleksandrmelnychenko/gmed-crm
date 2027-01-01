@@ -499,8 +499,8 @@ pub(super) async fn list_invoices<D: InvoicesDeps>(
     let overdue_filter = query.status.as_deref() == Some("overdue");
     let advance_covered_filter = query.status.as_deref() == Some(INVOICE_FILTER_ADVANCE_COVERED);
 
-    match sqlx::query(
-        r#"SELECT i.id, i.invoice_scope, i.quote_id, i.order_id, i.patient_id, i.invoice_number, i.invoice_type,
+    match sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"SELECT i.id, {ADDRESSED_PATIENT_SQL} AS addressed_patient_id, i.invoice_scope, i.quote_id, i.order_id, i.patient_id, i.invoice_number, i.invoice_type,
                   i.status, i.issued_at, i.due_date, i.total_net, i.total_vat, i.total_gross,
                   i.paid_amount, i.credited_amount, i.prepayment_applied_amount, i.paid_at, i.created_at, i.updated_at,
                   i.released_at,
@@ -594,8 +594,8 @@ pub(super) async fn list_invoices<D: InvoicesDeps>(
                   OR (i.status IN ('sent', 'partially_paid', 'overdue')
                       AND i.total_gross - i.credited_amount - i.paid_amount > 0))
              AND ($9::text IS NULL OR i.invoice_scope = $9)
-           ORDER BY i.issued_at DESC, i.created_at DESC"#,
-    )
+           ORDER BY i.issued_at DESC, i.created_at DESC"#
+    )))
     .bind(query.search.as_ref().map(|value| format!("%{}%", value.trim())))
     .bind(query.patient_id)
     .bind(query.order_id)
@@ -623,8 +623,13 @@ pub(super) async fn list_invoices<D: InvoicesDeps>(
                 let patient_id = row
                     .try_get::<Option<Uuid>, _>("patient_id")
                     .unwrap_or_default();
+                let addressed_patient_id = row
+                    .try_get::<Option<Uuid>, _>("addressed_patient_id")
+                    .unwrap_or_default();
                 if let Some(ref scope) = access_scope
-                    && !scope.can_access_invoice(patient_id)
+                    && !(scope.can_access_invoice(patient_id)
+                        && addressed_patient_id
+                            .is_none_or(|addressed| scope.can_access_invoice(Some(addressed))))
                 {
                     continue;
                 }

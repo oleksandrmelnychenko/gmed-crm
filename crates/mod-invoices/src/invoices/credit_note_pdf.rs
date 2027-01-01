@@ -607,7 +607,9 @@ pub(crate) async fn download_credit_note_pdf<D: InvoicesDeps>(
             );
         }
     };
-    if let Err(response) = ensure_invoice_access(&state, &auth, context.patient_id, &deps).await {
+    if let Err(response) =
+        ensure_invoice_access(&state, &auth, invoice_id, context.patient_id, &deps).await
+    {
         return response;
     }
     let context = std::sync::Arc::new(context);
@@ -723,7 +725,9 @@ pub(crate) async fn download_storno_pdf<D: InvoicesDeps>(
             );
         }
     };
-    if let Err(response) = ensure_invoice_access(&state, &auth, context.patient_id, &deps).await {
+    if let Err(response) =
+        ensure_invoice_access(&state, &auth, invoice_id, context.patient_id, &deps).await
+    {
         return response;
     }
     let context = std::sync::Arc::new(context);
@@ -929,7 +933,9 @@ pub(crate) async fn download_credit_note_zugferd_xml<D: InvoicesDeps>(
             );
         }
     };
-    if let Err(response) = ensure_invoice_access(&state, &auth, context.patient_id, &deps).await {
+    if let Err(response) =
+        ensure_invoice_access(&state, &auth, invoice_id, context.patient_id, &deps).await
+    {
         return response;
     }
     let (xml, source) = match correction_zugferd_xml(&mut conn, &context, &deps).await {
@@ -972,7 +978,9 @@ pub(crate) async fn download_storno_zugferd_xml<D: InvoicesDeps>(
             );
         }
     };
-    if let Err(response) = ensure_invoice_access(&state, &auth, context.patient_id, &deps).await {
+    if let Err(response) =
+        ensure_invoice_access(&state, &auth, invoice_id, context.patient_id, &deps).await
+    {
         return response;
     }
     let (xml, source) = match correction_zugferd_xml(&mut conn, &context, &deps).await {

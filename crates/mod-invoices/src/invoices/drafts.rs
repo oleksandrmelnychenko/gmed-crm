@@ -444,7 +444,9 @@ pub(super) async fn get_invoice_draft_editor<D: InvoicesDeps>(
         Ok(value) => value,
         Err(response) => return response,
     };
-    if let Err(response) = ensure_invoice_access(&state, &auth, draft.patient_id, &deps).await {
+    if let Err(response) =
+        ensure_invoice_access(&state, &auth, invoice_id, draft.patient_id, &deps).await
+    {
         return response;
     }
     if !draft.is_draft() {
@@ -768,7 +770,9 @@ pub(super) async fn update_invoice_draft<D: InvoicesDeps>(
         Ok(value) => value,
         Err(response) => return response,
     };
-    if let Err(response) = ensure_invoice_access(&state, &auth, draft.patient_id, &deps).await {
+    if let Err(response) =
+        ensure_invoice_access(&state, &auth, invoice_id, draft.patient_id, &deps).await
+    {
         return response;
     }
     if !draft.is_draft() {
@@ -1250,7 +1254,9 @@ pub(super) async fn discard_invoice_draft<D: InvoicesDeps>(
         Ok(value) => value,
         Err(response) => return response,
     };
-    if let Err(response) = ensure_invoice_access(&state, &auth, draft.patient_id, &deps).await {
+    if let Err(response) =
+        ensure_invoice_access(&state, &auth, invoice_id, draft.patient_id, &deps).await
+    {
         return response;
     }
     if !draft.is_draft() {

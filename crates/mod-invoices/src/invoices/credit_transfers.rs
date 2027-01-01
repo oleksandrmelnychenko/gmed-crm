@@ -364,7 +364,14 @@ pub(crate) async fn create_credit_transfer<D: InvoicesDeps>(
             return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
         }
     };
-    if let Err(response) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await
+    {
+        return response;
+    }
+    // Both invoices belong to the same patient or to none (checked below).
+    if let Err(response) =
+        ensure_invoice_access(&state, &auth, body.target_invoice_id, patient_id, &deps).await
+    {
         return response;
     }
 
@@ -653,7 +660,7 @@ pub(crate) async fn reverse_credit_transfer<D: InvoicesDeps>(
     };
     drop(conn);
     if let Err(response) =
-        ensure_invoice_access(&state, &auth, transfer_row.patient_id, &deps).await
+        ensure_invoice_access(&state, &auth, invoice_id, transfer_row.patient_id, &deps).await
     {
         return response;
     }

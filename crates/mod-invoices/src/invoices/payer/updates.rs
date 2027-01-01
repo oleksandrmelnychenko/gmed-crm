@@ -35,7 +35,8 @@ pub(crate) async fn update_invoice_payer<D: InvoicesDeps>(
     let invoice_scope: String = invoice_ctx
         .try_get("invoice_scope")
         .unwrap_or_else(|_| "patient".to_string());
-    if let Err(response) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await
+    {
         return response;
     }
 
@@ -67,8 +68,7 @@ pub(crate) async fn update_invoice_payer<D: InvoicesDeps>(
         }
     };
     if let Some(payer_patient_id) = record.payer_patient_id
-        && let Err(response) =
-            ensure_invoice_access(&state, &auth, Some(payer_patient_id), &deps).await
+        && let Err(response) = ensure_patient_access(&state, &auth, payer_patient_id, &deps).await
     {
         return response;
     }
@@ -233,6 +233,17 @@ async fn update_counterparty_invoice_recipient<D: InvoicesDeps>(
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
     let mut entity_id = body.recipient_entity_id;
+    for patient_id in [
+        body.payer_patient_id,
+        entity_id.filter(|_| entity_type.as_deref() == Some("patient")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Err(response) = ensure_patient_access(&state, &auth, patient_id, &deps).await {
+            return response;
+        }
+    }
 
     if contact_email
         .as_deref()

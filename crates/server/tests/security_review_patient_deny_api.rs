@@ -1575,3 +1575,139 @@ async fn documents_sort_by_document_date_and_mark_the_applied_import() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(order_of(&body), vec![newer.to_string(), older.to_string()]);
 }
+
+/// Security assessment 2027-01-01, AUTHZ-01..03: an invoice without a patient
+/// of its own may be addressed to one.
+#[tokio::test]
+async fn counterparty_invoices_to_a_denied_patient_are_closed() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let billing = seed_user(&pool, &tag, "billing").await;
+    let a = seed_patient(&pool, admin, &tag, "A").await;
+    let b = seed_patient(&pool, admin, &tag, "B").await;
+    sqlx::query("UPDATE patients SET address_street = $2, address_zip = '10115', address_city = 'Berlin', address_country = 'Germany' WHERE id = $1")
+        .bind(b)
+        .bind(format!("Lane {tag}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    deny(&pool, billing, "billing", b, admin).await;
+    let ceo = bearer(admin, "ceo");
+    let token = bearer(billing, "billing");
+    let invoice_to = |patient: Uuid| {
+        json!({
+            "payer_patient_id": patient,
+            "currency": "EUR",
+            "line_items": [{
+                "description": "Synthetic service",
+                "quantity": "1",
+                "unit_price_net": "10.00",
+                "vat_rate": "19",
+                "vat_category": "standard"
+            }]
+        })
+    };
+    let create = async |auth: &str, body: Value| {
+        let (status, body) = call(&app, "POST", "/api/v1/invoices", auth, Some(body)).await;
+        let id = serde_json::from_str::<Value>(&body)
+            .ok()
+            .and_then(|value| value["id"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        (status, body, id)
+    };
+
+    let (status, body, _) = create(&token, invoice_to(b)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body, _) = create(
+        &token,
+        json!({
+            "entity_type": "patient",
+            "entity_id": b,
+            "contact_name": "Synthetic",
+            "line_items": invoice_to(b)["line_items"]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let linked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM invoices WHERE payer_patient_id = $1 OR recipient_entity_id = $1 OR patient_id = $1",
+    )
+    .bind(b)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(linked, 0);
+
+    let (status, body, open) = create(&token, invoice_to(a)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body, closed) = create(&ceo, invoice_to(b)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    for suffix in [
+        "",
+        "/pdf",
+        "/draft",
+        "/payments",
+        "/refunds",
+        "/credit-notes",
+        "/dunning",
+    ] {
+        let path = format!("/api/v1/invoices/{closed}{suffix}");
+        let (status, body) = call(&app, "GET", &path, &token, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+    for (method, suffix, body) in [
+        ("PUT", "related-order", json!({ "related_order_id": null })),
+        (
+            "POST",
+            "payer",
+            json!({ "payer_contact_name": "Synthetic" }),
+        ),
+        ("POST", "internal-note", json!({ "internal_note": "x" })),
+    ] {
+        let path = format!("/api/v1/invoices/{closed}/{suffix}");
+        let (status, body) = call(&app, method, &path, &token, Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{open}/payer"),
+        &token,
+        Some(json!({ "payer_patient_id": b })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    for suffix in ["", "/pdf"] {
+        let path = format!("/api/v1/invoices/{open}{suffix}");
+        let (status, body) = call(&app, "GET", &path, &token, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        let path = format!("/api/v1/invoices/{closed}{suffix}");
+        let (status, body) = call(&app, "GET", &path, &ceo, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+
+    sqlx::query("UPDATE invoices SET status = 'sent', released_at = now(), invoice_number = 'DN-' || id::text WHERE id = ANY($1::uuid[])")
+        .bind(vec![
+            Uuid::parse_str(&open).unwrap(),
+            Uuid::parse_str(&closed).unwrap(),
+        ])
+        .execute(&pool)
+        .await
+        .unwrap();
+    for path in [
+        "/api/v1/invoices".to_string(),
+        format!("/api/v1/invoices/recipients/directory?search={tag}"),
+        "/api/v1/company-financial-position?currency=EUR".to_string(),
+    ] {
+        let (status, body) = call(&app, "GET", &path, &token, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert!(body.contains(&last_name(&tag, "A")), "{path}: {body}");
+        assert!(!body.contains(&last_name(&tag, "B")), "{path}: {body}");
+        let (status, body) = call(&app, "GET", &path, &ceo, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert!(body.contains(&last_name(&tag, "B")), "{path}: {body}");
+    }
+}

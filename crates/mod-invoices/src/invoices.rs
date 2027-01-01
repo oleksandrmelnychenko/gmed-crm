@@ -424,7 +424,8 @@ pub fn router_with_deps<D: InvoicesDeps>(deps: D) -> Router<AppState> {
     let d54 = deps.clone();
     let d55 = deps.clone();
     let d56 = deps.clone();
-    let d57 = deps;
+    let d57 = deps.clone();
+    let d58 = deps;
 
     Router::new()
         .merge(termination_settlements::router_with_deps(d1))
@@ -493,7 +494,9 @@ pub fn router_with_deps<D: InvoicesDeps>(deps: D) -> Router<AppState> {
         )
         .route(
             "/invoices/recipients/directory",
-            get(counterparty::search_recipient_directory),
+            get(move |state, auth, query| {
+                counterparty::search_recipient_directory(state, auth, query, d58.clone())
+            }),
         )
         .route(
             "/invoices",

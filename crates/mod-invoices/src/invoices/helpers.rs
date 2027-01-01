@@ -737,28 +737,55 @@ pub(super) async fn ensure_patient_access<D: InvoicesDeps>(
     }
 }
 
+/// The patient a counterparty invoice (`invoices i`) is addressed to, if any.
+pub(super) const ADDRESSED_PATIENT_SQL: &str = "CASE WHEN i.patient_id IS NULL THEN COALESCE(i.payer_patient_id, \
+     CASE WHEN i.recipient_entity_type = 'patient' THEN i.recipient_entity_id END) END";
+
 pub(super) async fn can_access_invoice<D: InvoicesDeps>(
     state: &AppState,
     auth: &AuthUser,
+    invoice_id: Uuid,
     patient_id: Option<Uuid>,
     deps: &D,
 ) -> Result<bool, axum::response::Response> {
-    match patient_id {
+    if let Some(patient_id) = patient_id {
+        return can_access_patient(state, auth, patient_id, deps).await;
+    }
+    if !matches!(auth.role, Role::Ceo | Role::CeoAssistant | Role::Billing) {
+        return Ok(false);
+    }
+    // A counterparty invoice has no patient of its own, but it may be addressed
+    // to one and then carries their name and address: the caller's patient
+    // rules apply to that person (security assessment 2027-01-01, AUTHZ-02/03).
+    let addressed_patient = sqlx::query_scalar::<_, Option<Uuid>>(sqlx::AssertSqlSafe(format!(
+        "SELECT {} FROM invoices i WHERE i.id = $1",
+        ADDRESSED_PATIENT_SQL
+    )))
+    .bind(invoice_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, %invoice_id, "load the patient a counterparty invoice is addressed to");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate invoice access",
+        )
+    })?
+    .flatten();
+    match addressed_patient {
         Some(patient_id) => can_access_patient(state, auth, patient_id, deps).await,
-        None => Ok(matches!(
-            auth.role,
-            Role::Ceo | Role::CeoAssistant | Role::Billing
-        )),
+        None => Ok(true),
     }
 }
 
 pub(super) async fn ensure_invoice_access<D: InvoicesDeps>(
     state: &AppState,
     auth: &AuthUser,
+    invoice_id: Uuid,
     patient_id: Option<Uuid>,
     deps: &D,
 ) -> Result<(), axum::response::Response> {
-    match can_access_invoice(state, auth, patient_id, deps).await {
+    match can_access_invoice(state, auth, invoice_id, patient_id, deps).await {
         Ok(true) => Ok(()),
         Ok(false) => Err(err(StatusCode::FORBIDDEN, "Insufficient permissions")),
         Err(resp) => Err(resp),

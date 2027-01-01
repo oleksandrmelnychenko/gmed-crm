@@ -45,7 +45,7 @@ pub(super) async fn reverse_invoice_payment<D: InvoicesDeps>(
             );
         }
     };
-    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await {
         return resp;
     }
 
@@ -437,7 +437,7 @@ pub(super) async fn correct_invoice_payment<D: InvoicesDeps>(
             return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
         }
     };
-    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await {
         return resp;
     }
 

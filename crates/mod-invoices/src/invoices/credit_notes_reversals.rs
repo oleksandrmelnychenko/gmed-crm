@@ -541,7 +541,7 @@ pub(super) async fn reverse_invoice_credit_note<D: InvoicesDeps>(
             );
         }
     };
-    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await {
         return resp;
     }
 

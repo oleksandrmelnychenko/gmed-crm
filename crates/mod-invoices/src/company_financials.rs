@@ -391,6 +391,9 @@ fn counterparty_positions_sql() -> &'static str {
                   invoice.credited_amount,
                   invoice.paid_amount,
                   invoice.prepayment_applied_amount,
+                  COALESCE(invoice.payer_patient_id,
+                           CASE WHEN invoice.recipient_entity_type = 'patient'
+                                THEN invoice.recipient_entity_id END) AS addressed_patient_id,
                   COALESCE(invoice.recipient_snapshot, invoice_recipient_resolve(
                       invoice.patient_id, invoice.payer_patient_id, invoice.payer_patient_relation_id,
                       invoice.payer_contact_name, invoice.payer_contact_email,
@@ -406,6 +409,7 @@ fn counterparty_positions_sql() -> &'static str {
              AND UPPER(invoice.currency) = $1
        )
        SELECT COALESCE(invoice_recipient_identity(recipient), 'invoice:' || id::text) AS recipient_identity,
+              MAX(addressed_patient_id::text)::uuid AS addressed_patient_id,
               MAX(recipient ->> 'name') AS recipient_name,
               MAX(recipient ->> 'kind') AS recipient_kind,
               MAX(recipient ->> 'entity_type') AS entity_type,
@@ -914,6 +918,16 @@ async fn get_company_financial_position<D: CompanyFinancialsDeps>(
         }
         counterparty_overdue += overdue_due;
         if invoice_due == Decimal::ZERO && invoice_cash_credit == Decimal::ZERO {
+            continue;
+        }
+        // A patient the caller may not see stays in the totals and is not
+        // named, as in the patient positions above.
+        if row
+            .try_get::<Option<Uuid>, _>("addressed_patient_id")
+            .ok()
+            .flatten()
+            .is_some_and(|patient_id| view_rules.decision(patient_id) == Some(false))
+        {
             continue;
         }
         counterparty_balances.push(json!({

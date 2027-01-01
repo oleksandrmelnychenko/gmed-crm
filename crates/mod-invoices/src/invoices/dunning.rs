@@ -717,7 +717,8 @@ pub(super) async fn list_dunning_events<D: InvoicesDeps>(
         return err(StatusCode::NOT_FOUND, "Invoice not found");
     };
 
-    if let Err(resp) = ensure_invoice_access(&state, &auth, ctx.patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, ctx.patient_id, &deps).await
+    {
         return resp;
     }
 
@@ -758,7 +759,8 @@ pub(super) async fn create_dunning_event<D: InvoicesDeps>(
         return err(StatusCode::NOT_FOUND, "Invoice not found");
     };
 
-    if let Err(resp) = ensure_invoice_access(&state, &auth, ctx.patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, ctx.patient_id, &deps).await
+    {
         return resp;
     }
 
@@ -1104,7 +1106,8 @@ pub(super) async fn download_dunning_letter<D: InvoicesDeps>(
     }) else {
         return err(StatusCode::NOT_FOUND, "Invoice not found");
     };
-    if let Err(resp) = ensure_invoice_access(&state, &auth, ctx.patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, ctx.patient_id, &deps).await
+    {
         return resp;
     }
     let mut conn = match state.db.acquire().await {

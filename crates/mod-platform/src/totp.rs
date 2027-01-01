@@ -712,6 +712,10 @@ async fn reset_user_totp(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset");
         }
     };
+    let target_role = match users::lock_account_for_change(&mut tx, &auth, user_id).await {
+        Ok(role) => role,
+        Err(e) => return e,
+    };
     let removed = sqlx::query("DELETE FROM user_totp WHERE user_id = $1")
         .bind(user_id)
         .execute(&mut *tx)
@@ -736,7 +740,6 @@ async fn reset_user_totp(
         tracing::error!(error = %e, "reset totp revoke sessions");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset");
     }
-    let target_role = users::account_role(&state, user_id).await;
     if let Err(e) = audit::write_in_transaction(
         &mut tx,
         &audit::domain_event(

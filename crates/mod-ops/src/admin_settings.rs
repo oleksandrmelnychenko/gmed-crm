@@ -249,12 +249,30 @@ async fn revoke_user_sessions(
         return e;
     }
 
-    tokens::revoke_all_families(
-        &state.db,
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "begin force logout");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    if let Err(e) = super::users::lock_account_for_change(&mut tx, &auth, user_id).await {
+        return e;
+    }
+    if let Err(e) = tokens::revoke_all_families_in_tx(
+        &mut tx,
         user_id,
         &format!("admin_force_logout_by_{}", auth.user_id),
     )
-    .await;
+    .await
+    {
+        tracing::error!(error = %e, target = %user_id, "force logout");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "commit force logout");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
 
     tracing::info!(admin = %auth.user_id, target = %user_id, "Admin force-logout user");
 
@@ -980,7 +998,17 @@ async fn approve_pending(
         );
     }
 
-    match sqlx::query(
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "begin approve pending");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    if let Err(e) = super::users::lock_account_for_change(&mut tx, &auth, target_user_id).await {
+        return e;
+    }
+    let result = sqlx::query(
         "UPDATE pending_logins pl SET status = 'approved', approved_by = $2, resolved_at = now()
          FROM users u
          WHERE pl.id = $1 AND pl.user_id = u.id AND pl.status = 'pending'
@@ -988,9 +1016,13 @@ async fn approve_pending(
     )
     .bind(pending_id)
     .bind(auth.user_id)
-    .execute(&state.db)
-    .await
-    {
+    .execute(&mut *tx)
+    .await;
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "commit approve pending");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    match result {
         Ok(r) if r.rows_affected() > 0 => {
             let target_role = super::users::account_role(&state, target_user_id).await;
             state.audit_sender.try_send(audit::domain_event(
@@ -1043,14 +1075,33 @@ async fn reject_pending(
     if let Err(e) = auth.require_capability(Capability::AdminSecurity) {
         return e;
     }
-    if let Err(e) = ensure_can_resolve_pending_login(&state, &auth, pending_id).await {
+    let target_user_id = match ensure_can_resolve_pending_login(&state, &auth, pending_id).await {
+        Ok(user_id) => user_id,
+        Err(e) => return e,
+    };
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "begin reject pending");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    if let Err(e) = super::users::lock_account_for_change(&mut tx, &auth, target_user_id).await {
         return e;
     }
-
-    match sqlx::query!(
+    let result = sqlx::query!(
         "UPDATE pending_logins SET status = 'rejected', approved_by = $2, resolved_at = now() WHERE id = $1 AND status = 'pending'",
-        pending_id, auth.user_id
-    ).execute(&state.db).await {
+        pending_id,
+        auth.user_id
+    )
+    .execute(&mut *tx)
+    .await;
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "commit reject pending");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    match result {
         Ok(r) if r.rows_affected() > 0 => {
             state.audit_sender.try_send(audit::domain_event(
                 "mfa_reject",
@@ -1071,7 +1122,10 @@ async fn reject_pending(
             .await;
             Json(serde_json::json!({"ok": true})).into_response()
         }
-        Ok(_) => err(StatusCode::NOT_FOUND, "Pending login not found or already resolved"),
+        Ok(_) => err(
+            StatusCode::NOT_FOUND,
+            "Pending login not found or already resolved",
+        ),
         Err(e) => {
             tracing::error!(error = %e, "reject pending");
             err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
@@ -1129,14 +1183,28 @@ async fn toggle_mfa(
         return e;
     }
 
-    match sqlx::query!(
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "begin toggle mfa");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    if let Err(e) = super::users::lock_account_for_change(&mut tx, &auth, user_id).await {
+        return e;
+    }
+    let result = sqlx::query!(
         "UPDATE users SET mfa_required = $2 WHERE id = $1",
         user_id,
         body.enabled
     )
-    .execute(&state.db)
-    .await
-    {
+    .execute(&mut *tx)
+    .await;
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "commit toggle mfa");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    match result {
         Ok(r) if r.rows_affected() > 0 => {
             let target_role = super::users::account_role(&state, user_id).await;
             state.audit_sender.try_send(audit::domain_event(

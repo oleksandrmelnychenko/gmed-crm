@@ -60,7 +60,7 @@ pub(super) async fn update_invoice_status<D: InvoicesDeps>(
     let patient_id = current
         .try_get::<Option<Uuid>, _>("patient_id")
         .unwrap_or_default();
-    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await {
         return resp;
     }
     if body

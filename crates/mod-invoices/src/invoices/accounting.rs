@@ -1235,6 +1235,14 @@ pub(super) async fn export_accounting_ledger<D: InvoicesDeps>(
         Ok(sql) => sql,
         Err(response) => return response,
     };
+    // The recipient of a counterparty invoice may be a patient as well.
+    let recipient_shown = match deps
+        .patient_not_denied_sql(&state, &auth, &format!("({ADDRESSED_PATIENT_SQL})"))
+        .await
+    {
+        Ok(sql) => sql,
+        Err(response) => return response,
+    };
     let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT ae.entry_date, ae.direction, ae.category, ae.description,
                   ae.entry_kind, ae.metadata,
@@ -1243,7 +1251,7 @@ pub(super) async fn export_accounting_ledger<D: InvoicesDeps>(
                   CASE WHEN {patient_shown} THEN p.patient_id END AS patient_pid,
                   CASE WHEN {patient_shown} THEN p.first_name END AS first_name,
                   CASE WHEN {patient_shown} THEN p.last_name END AS last_name,
-                  CASE WHEN {patient_shown} THEN rcpt.value ->> 'name' END AS recipient_name
+                  CASE WHEN {patient_shown} AND {recipient_shown} THEN rcpt.value ->> 'name' END AS recipient_name
            FROM accounting_entries ae
            LEFT JOIN invoices i ON i.id = ae.source_invoice_id
            LEFT JOIN LATERAL (

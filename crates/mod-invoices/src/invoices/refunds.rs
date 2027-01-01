@@ -110,7 +110,7 @@ pub(super) async fn list_invoice_refunds<D: InvoicesDeps>(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load refunds");
         }
     };
-    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await {
         return resp;
     }
     match load_invoice_refund_history(&state, invoice_id, true).await {
@@ -247,7 +247,7 @@ pub(super) async fn create_invoice_refund<D: InvoicesDeps>(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to record refund");
         }
     };
-    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await {
         return resp;
     }
 
@@ -578,7 +578,7 @@ pub(super) async fn reverse_invoice_refund<D: InvoicesDeps>(
             );
         }
     };
-    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await {
         return resp;
     }
 

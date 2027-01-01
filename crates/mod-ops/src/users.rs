@@ -331,6 +331,37 @@ pub async fn ensure_can_act_on_account(
             tracing::error!(error = %e, target = %user_id, "Failed to load target user role");
             err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load user")
         })?;
+    ensure_can_act_on_role(auth, target_role.as_deref())
+}
+
+/// The check of [`ensure_can_act_on_account`] on the locked row. Every change
+/// of an account runs it in the transaction of its write: the role read before
+/// may be stale when a CEO promotes the account at the same moment (security
+/// assessment 2027-01-01, AUTHZ-04..06). Returns the locked role.
+#[allow(clippy::result_large_err)]
+pub async fn lock_account_for_change(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthUser,
+    user_id: Uuid,
+) -> Result<String, axum::response::Response> {
+    let role: Option<String> =
+        sqlx::query_scalar("SELECT role FROM users WHERE id = $1 FOR UPDATE")
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, target = %user_id, "Failed to lock target user");
+                err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load user")
+            })?;
+    ensure_can_act_on_role(auth, role.as_deref())?;
+    Ok(role.unwrap_or_default())
+}
+
+#[allow(clippy::result_large_err)]
+fn ensure_can_act_on_role(
+    auth: &AuthUser,
+    target_role: Option<&str>,
+) -> Result<(), axum::response::Response> {
     match target_role {
         None => Err(err(StatusCode::NOT_FOUND, "User not found")),
         Some(role) if role == PORTAL_ROLE => {
@@ -340,7 +371,7 @@ pub async fn ensure_can_act_on_account(
                 Err(portal_account_managed_elsewhere())
             }
         }
-        Some(role) => ensure_can_assign_role(auth, &role),
+        Some(role) => ensure_can_assign_role(auth, role),
     }
 }
 
@@ -845,6 +876,7 @@ async fn update_user(
     let current_email: String = current
         .try_get("email")
         .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update user"))?;
+    ensure_can_act_on_role(&auth, Some(&current_role))?;
     let new_name = body.name.as_deref().unwrap_or(&current_name);
     let new_role = body.role.as_deref().unwrap_or(&current_role);
     let new_email = body.email.as_deref().unwrap_or(&current_email);
@@ -1094,6 +1126,7 @@ async fn deactivate_user(
         .map_err(failed)?;
     if let Some(target) = target {
         let target_role: String = target.try_get("role").unwrap_or_default();
+        ensure_can_act_on_role(&auth, Some(&target_role))?;
         let target_is_active: bool = target.try_get("is_active").unwrap_or(false);
         let other_active_ceos = count_other_active_ceos(&mut *tx, user_id)
             .await
@@ -1297,12 +1330,19 @@ async fn activate_user(
 ) -> impl IntoResponse {
     ensure_can_manage_target(&state, &auth, user_id).await?;
 
+    let failed = |e: sqlx::Error| {
+        tracing::error!(error = %e, target = %user_id, "Failed to activate user");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to activate user")
+    };
+    let mut tx = state.db.begin().await.map_err(failed)?;
+    lock_account_for_change(&mut tx, &auth, user_id).await?;
     let result = sqlx::query!(
         "UPDATE users SET is_active = true WHERE id = $1 AND is_active = false",
         user_id
     )
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await;
+    tx.commit().await.map_err(failed)?;
 
     match result {
         Ok(r) if r.rows_affected() > 0 => {
@@ -1372,7 +1412,12 @@ async fn unlock_user(
         ));
     }
     ensure_can_manage_target(&state, &auth, user_id).await?;
-    clear_login_holds(&state, user_id).await;
+    let failed = |e: sqlx::Error| {
+        tracing::error!(error = %e, target = %user_id, "Failed to unlock user");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to unlock user")
+    };
+    let mut tx = state.db.begin().await.map_err(failed)?;
+    lock_account_for_change(&mut tx, &auth, user_id).await?;
 
     let result = sqlx::query(
         r#"UPDATE users
@@ -1384,8 +1429,10 @@ async fn unlock_user(
            WHERE id = $1"#,
     )
     .bind(user_id)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await;
+    tx.commit().await.map_err(failed)?;
+    clear_login_holds(&state, user_id).await;
 
     match result {
         Ok(row) if row.rows_affected() > 0 => {
@@ -1444,7 +1491,6 @@ async fn reset_password(
     }
     ensure_can_manage_target(&state, &auth, user_id).await?;
 
-    let target_role = account_role(&state, user_id).await;
     let (new_password, generated) = resolve_reset_password(body);
     let mut tx = state.db.begin().await.map_err(|e| {
         tracing::error!(error = %e, target = %user_id, "begin reset_password tx");
@@ -1453,6 +1499,7 @@ async fn reset_password(
             "Failed to reset password",
         )
     })?;
+    let target_role = lock_account_for_change(&mut tx, &auth, user_id).await?;
     match password_policy::replace_password_in_tx(&mut tx, user_id, &new_password, true).await {
         Ok(()) => {}
         Err(password_policy::PasswordChangeError::Rejected(message)) => {

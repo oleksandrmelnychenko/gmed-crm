@@ -159,7 +159,8 @@ async fn change_block<D: InvoicesDeps>(
         Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
         Err(error) => return failed(error),
     };
-    if let Err(response) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await
+    {
         return response;
     }
     let (action, block_id) = if set {

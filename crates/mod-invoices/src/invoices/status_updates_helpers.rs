@@ -54,7 +54,8 @@ pub(super) async fn update_invoice_internal_note<D: InvoicesDeps>(
     let patient_id = current
         .try_get::<Option<Uuid>, _>("patient_id")
         .unwrap_or_default();
-    if let Err(response) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await
+    {
         return response;
     }
     let previous = current
@@ -158,7 +159,7 @@ pub(super) async fn update_invoice_visibility<D: InvoicesDeps>(
     let patient_id = current
         .try_get::<Option<Uuid>, _>("patient_id")
         .unwrap_or_default();
-    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await {
         return resp;
     }
     if patient_id.is_none() {

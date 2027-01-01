@@ -381,7 +381,9 @@ pub(super) async fn download_invoice_pdf<D: InvoicesDeps>(
         return err(StatusCode::NOT_FOUND, "Invoice not found");
     };
 
-    if let Err(resp) = ensure_invoice_access(&state, &auth, context.patient_id, &deps).await {
+    if let Err(resp) =
+        ensure_invoice_access(&state, &auth, invoice_id, context.patient_id, &deps).await
+    {
         return resp;
     }
 
@@ -981,7 +983,7 @@ pub(super) async fn download_invoice_zugferd_xml<D: InvoicesDeps>(
     let patient_id = row
         .try_get::<Option<Uuid>, _>("patient_id")
         .unwrap_or_default();
-    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await {
         return resp;
     }
     let released_at = row

@@ -177,7 +177,17 @@ async fn unlock_user(
         return e;
     }
 
-    match sqlx::query(
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "begin unlock user");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    if let Err(e) = users::lock_account_for_change(&mut tx, &auth, user_id).await {
+        return e;
+    }
+    let result = sqlx::query(
         "UPDATE users
          SET failed_login_attempts = 0,
              locked_until = NULL,
@@ -186,9 +196,13 @@ async fn unlock_user(
          WHERE id = $1",
     )
     .bind(user_id)
-    .execute(&state.db)
-    .await
-    {
+    .execute(&mut *tx)
+    .await;
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "commit unlock user");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    match result {
         Ok(result) if result.rows_affected() > 0 => {}
         Ok(_) => return err(StatusCode::NOT_FOUND, "User not found"),
         Err(e) => {
@@ -244,6 +258,9 @@ async fn force_password_reset(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
+    if let Err(e) = users::lock_account_for_change(&mut tx, &auth, user_id).await {
+        return e;
+    }
 
     let result = sqlx::query(
         "UPDATE users SET password_reset_required = true, updated_at = now() WHERE id = $1",

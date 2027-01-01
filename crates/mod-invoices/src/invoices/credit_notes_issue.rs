@@ -166,7 +166,7 @@ pub(super) async fn list_invoice_credit_notes<D: InvoicesDeps>(
             );
         }
     };
-    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await {
         return resp;
     }
     match load_invoice_credit_note_history(&state, invoice_id, CreditNoteHistoryView::staff()).await
@@ -304,7 +304,7 @@ pub(super) async fn create_invoice_credit_note<D: InvoicesDeps>(
             );
         }
     };
-    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id, &deps).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, invoice_id, patient_id, &deps).await {
         return resp;
     }
 

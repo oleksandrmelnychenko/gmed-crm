@@ -1500,3 +1500,100 @@ async fn it_admin_security_actions_never_reach_an_existing_ceo() {
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {response}");
     }
 }
+
+/// Security assessment 2027-01-01, AUTHZ-04..06: the promotion is held open
+/// until the IT administrator's request has passed its first check and waits
+/// for the row; after the commit the account is a CEO's and stays untouched.
+#[tokio::test]
+async fn it_admin_change_is_refused_when_the_account_becomes_a_ceo_meanwhile() {
+    let Some((app, pool, _)) = test_context().await else {
+        return;
+    };
+    let it_admin_id = seed_user(&pool, "users-api-race-it", "it_admin").await;
+    let bearer = auth_header_for(it_admin_id, "it_admin");
+    for (path, body, active) in [
+        ("/api/v1/users/{id}/update", json!({ "name": "Race" }), true),
+        ("/api/v1/users/{id}/deactivate", json!(null), true),
+        ("/api/v1/users/{id}/activate", json!(null), false),
+        ("/api/v1/users/{id}/unlock", json!(null), true),
+        (
+            "/api/v1/users/{id}/reset-password",
+            json!({ "new_password": "Str0ng!Passw0rd" }),
+            true,
+        ),
+        ("/api/v1/users/{id}/totp/reset", json!(null), true),
+        ("/api/v1/admin/users/{id}/unlock", json!(null), true),
+        (
+            "/api/v1/admin/users/{id}/force-password-reset",
+            json!(null),
+            true,
+        ),
+        (
+            "/api/v1/admin/mfa/user/{id}/toggle",
+            json!({ "enabled": true }),
+            true,
+        ),
+        ("/api/v1/admin/sessions/user/{id}/revoke", json!(null), true),
+    ] {
+        let target = seed_user(&pool, "users-api-race-target", "sales").await;
+        sqlx::query("UPDATE users SET is_active = $2 WHERE id = $1")
+            .bind(target)
+            .bind(active)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut promotion = pool.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *promotion)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE users SET role = 'ceo' WHERE id = $1")
+            .bind(target)
+            .execute(&mut *promotion)
+            .await
+            .unwrap();
+        let state = "SELECT to_jsonb(u) - 'updated_at' FROM users u WHERE id = $1";
+        let before: Value = sqlx::query_scalar(state)
+            .bind(target)
+            .fetch_one(&mut *promotion)
+            .await
+            .unwrap();
+
+        let uri = path.replace("{id}", &target.to_string());
+        let request = {
+            let (app, bearer) = (app.clone(), bearer.clone());
+            tokio::spawn(async move { json_request(&app, "POST", &uri, &bearer, body).await })
+        };
+        let mut waiting = false;
+        for _ in 0..200 {
+            waiting = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(holder)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting || request.is_finished() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(waiting, "{path}: the request never waited for the account");
+        promotion.commit().await.unwrap();
+
+        let (status, body) = request.await.unwrap();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+        let after: Value = sqlx::query_scalar(state)
+            .bind(target)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(after, before, "{path}");
+        sqlx::query("UPDATE users SET role = 'sales' WHERE id = $1")
+            .bind(target)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+}
